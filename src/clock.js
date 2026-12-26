@@ -223,7 +223,7 @@ function plan(jobs, kept, liftSteps, stagger, scarce) {
       const id = open.pop(), c = id % NMAG, k = (id / NMAG) | 0;
       if (closed[id] === epoch) continue;
       closed[id] = epoch;
-      const done = job.kind === 'drop' ? rowOf(c) === BOTTOM : c === job.to && k > lastUse[c] + 1;
+      const done = job.kind === 'drop' ? rowOf(c) >= BOTTOM - (job.sweep ? 1 : 0) : c === job.to && k > lastUse[c] + 1;
       if (done) {
         const path = [c];
         let cur = id;
@@ -302,10 +302,10 @@ export function createClock(opts = {}) {
     riseBy: 0.01, fallFrom: 0.04, fallBy: 0.07,
     farPenalty: 3,
     // closed loop (volumes as fractions of volumePerBlob). Dead band: nothing is done between low and high.
-    lowFraction: 0.65, highFraction: 1.45, settleTime: 0.45, maxTries: 5, backoff: 30, budget: 60, refill: 0.3,
+    lowFraction: 0.63, highFraction: 1.48, settleTime: 0.35, maxTries: 5, backoff: 30, budget: 60, refill: 0.3,
     strayVolume: 1.5,                 // mm^3 in an unlit cell above the pool that is worth sweeping up
     // split / balance: the rich coil is nearly let go while its neighbour pulls, so the blob divides
-    shareCurrent: 0.25, shareTime: 0.35, dimCurrent: 0.8,
+    sinkCurrent: 0.3, shareCurrent: 0.25, shareTime: 0.35, dimCurrent: 0.8,
     ...opts,
   };
   const currents = new Float32Array(NMAG), want = new Float32Array(NMAG);
@@ -451,8 +451,8 @@ export function createClock(opts = {}) {
   }
 
   // Divide fluid between a rich cell and a poor or free neighbour.
-  function share(rich, poor, taken) {
-    const k = Math.min(2, tries[rich]);
+  // Pushed harder only when the same pair did not budge before: overdoing it just swaps which one is too full.
+  function share(rich, poor, taken, k = 0) {
     operate([rich, poor], [[o.shareTime * (1 + 0.3 * k), [[rich, o.shareCurrent - 0.06 * k], [poor, o.carryCurrent]]]],
       held.has(poor) ? null : [poor, rich], taken);
   }
@@ -488,7 +488,7 @@ export function createClock(opts = {}) {
         if (fromIsDonor) path.reverse();            // donor first
         for (let i = 0; i + 1 < path.length; i++) {
           const a = path[i], b = path[i + 1];
-          if (v[a] >= 0.9 * V && v[a] - v[b] >= 0.3 * V && (v[a] + v[b]) / 2 >= floor && (v[b] < o.lowFraction * V || (v[a] + v[b]) / 2 <= 1.5 * V)) return [a, b];
+          if (v[a] >= 0.9 * V && v[a] - v[b] >= 0.3 * V && (v[a] + v[b]) / 2 >= floor && (v[b] < o.lowFraction * V || (v[a] + v[b]) / 2 <= 1.85 * V)) return [a, b];
         }
       }
       for (const n of NB4[c]) if (held.has(n) && !prev.has(n)) { prev.set(n, c); q.push(n); }
@@ -519,7 +519,7 @@ export function createClock(opts = {}) {
       const stuck = was && now - was.t < 30 && diff > 0.75 * was.diff ? was.stuck + 1 : 0;
       if (stuck >= 2) return;
       pairs.set(key, { t: now, diff, stuck });
-      share(a, b, taken);
+      share(a, b, taken, stuck);
       spend(why, held.has(b) ? 'balance' : 'split');
       note(held.has(b) ? 'balance' : 'split', a, b);
     };
@@ -534,6 +534,8 @@ export function createClock(opts = {}) {
       }
       // and relieve the overfull ones along the stroke
       for (const r of g.filter(c => v[c] > o.highFraction * V && ready(c)).sort((a, b) => v[b] - v[a])) {
+        // far too much on the bottom stroke: that can be tipped out directly, which is quicker than passing it on
+        if (v[r] > 2.2 * V && rowOf(r) === LOW - 1 && free(r) && free(r + COLS)) { bleed(r, taken); spend(r, 'split'); note('split', r, r + COLS); continue; }
         const edge = step(v, V, r, c => v[c] < 1.1 * V, true, floor);
         if (edge) take(edge[0], edge[1], r);
       }
@@ -544,6 +546,14 @@ export function createClock(opts = {}) {
         const out = spare(r, taken);
         if (out >= 0) { take(r, out, r); break; }
       }
+    }
+    // a drop left lying just above the pool is taken back by a tap of the coil under it (measured: without that it
+    // stays there, held by the far field of the digit above; and a coil on the drop itself would scoop up the pool)
+    for (let c = (BOTTOM - 1) * COLS; c < BOTTOM * COLS; c++) {
+      if (held.has(c) || v[c] <= o.strayVolume || !ready(c) || !free(c) || !free(c + COLS)) continue;
+      operate([c + COLS], [[0.5, [[c + COLS, o.sinkCurrent]]]], null, taken);
+      spend(c, 'sweep');
+      note('sweep', c, c + COLS);
     }
     return taken;
   }
@@ -581,7 +591,8 @@ export function createClock(opts = {}) {
   function sweeps(v, V, room, taken) {
     const amount = c => v[c];
     const stray = [];
-    for (let i = 0; i < BOTTOM * COLS; i++) if (!held.has(i) && !taken.has(i) && v[i] > o.strayVolume && ready(i)) stray.push(i);
+    // (not the row on top of the pool: a coil there scoops up far more than it was sent for)
+    for (let i = 0; i < (BOTTOM - 1) * COLS; i++) if (!held.has(i) && !taken.has(i) && v[i] > o.strayVolume && ready(i)) stray.push(i);
     stray.sort((a, b) => amount(b) - amount(a));
     // neighbouring droplets are one job: the biggest goes now, and the next look finds what is left
     const grouped = new Set(), list = [];
@@ -591,7 +602,7 @@ export function createClock(opts = {}) {
       // below the digits there is only one place for it to go
       const to = rowOf(c) >= LOW ? -1 : destination(c, v[c], room, V, parked.get(c));
       if (to === null) continue;
-      const small = v[c] < 0.5 * V, wait = parked.has(c) ? 0 : 1;
+      const small = v[c] < 0.5 * V, wait = parked.has(c) ? 0 : 1 + Math.min(2, tries[c]);      // a stubborn one is given longer to gather
       if (to >= 0) room.set(to, room.get(to) + v[c]);
       list.push(to < 0 ? { kind: 'drop', from: c, to: -1, small, wait, sweep: true }
         : { kind: 'move', from: c, to, small, wait, sweep: true });

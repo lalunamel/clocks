@@ -191,7 +191,7 @@ async function measure(V) {
     above += v[i];
     if (!inLit.has(i) && v[i] > 1) unlit.push(`${(i / COLS) | 0}.${i % COLS}:${f1(v[i])}`);
   }
-  return { ...summary(v, lit, V), ok: lit.filter(i => v[i] >= 0.6 * V && v[i] <= 1.5 * V).length, strays: st.length,
+  return { ...summary(v, lit, V), ok: lit.filter(i => v[i] >= 0.6 * V && v[i] <= 1.5 * V).length, bad: lit.filter(i => v[i] < 0.6 * V || v[i] > 1.5 * V).map(i => `${(i / COLS) | 0}.${i % COLS}=${Math.round(v[i])}`).join(' '), strays: st.length,
     strayVols: st.map(c => `${Math.round(c.vol)}@${f1(4 - c.y / 14)}.${f1(c.x / 14 + 9)}h${f1(c.top)}`).slice(0, 14).join(' '), unlit: unlit.join(' '),
     pool: Math.round(stats.volume - above), vol: Math.round(stats.volume), nan: stats.nan, tiers: ck.stats.tiers.join(), repairs: JSON.stringify(ck.stats.repairs), dist: res.dist };
 }
