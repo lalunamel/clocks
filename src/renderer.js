@@ -3,6 +3,7 @@
 //   r.resize(w, h)                      // backing-store pixels
 //   r.render(encoder, targetView, {stateTexture, currents, camera:{yaw,pitch,dist,fov}, xray, time, quality})
 //   r.pick(px, py, camera, z=0) -> {x,y} mm | null      (px,py in backing-store pixels, origin top left)
+//   r.project(x, y, z, camera) -> {x,y} px | null      (the inverse of pick)
 //   r.defaultCamera() / fitDistance(aspect, fov)
 // camera: yaw>0 moves the eye right, pitch>0 up (radians); fov is vertical (radians, or degrees if > 3.2);
 // dist is from the panel centre in mm (omitted/0 = fit the frame); optional target [x,y,z] moves the orbit centre.
@@ -259,6 +260,15 @@ export async function createRenderer(device, canvas, format) {
       const d = [0, 1, 2].map(k => fwd[k] + right[k] * nx + up[k] * ny);
       const t = (z - eye[2]) / d[2];
       return t > 0 ? { x: eye[0] + d[0] * t, y: eye[1] + d[1] * t } : null;
+    },
+
+    /** Point in mm -> screen pixel. Null if it is behind the eye. */
+    project(x, y, z, camera) {
+      const w = width || canvas.width, h = height || canvas.height;
+      const { eye, right, up, fwd, tan, aspect } = basis(camera, w / h);
+      const v = [x - eye[0], y - eye[1], z - eye[2]], dot = a => a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
+      const f = dot(fwd);
+      return f > 0 ? { x: (dot(right) / (f * tan * aspect) + 1) / 2 * w, y: (1 - dot(up) / (f * tan)) / 2 * h } : null;
     },
 
     fitDistance: (fov, aspect) => fitDistance(aspect ?? (width || canvas.width) / (height || canvas.height), fov),

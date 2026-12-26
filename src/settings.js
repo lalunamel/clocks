@@ -1,0 +1,154 @@
+// The settings panel. Every row changes a real physical parameter (config.js PARAMS) or a controller option;
+// the solver picks it up at its next step. Values here are in display units.
+import { PARAMS, DEFAULTS, OV } from './config.js';
+
+const STORE = 'ferrofluid.settings';
+const MU0 = 4e-7 * Math.PI;
+const GAP = 30;           // kg/m^3, the carrier liquid stays this much lighter than the fluid
+
+// key, name, unit, min, max, step, scale (display -> SI), tooltip
+const GROUPS = [
+  ['Fluid', [
+    ['Ms', 'Magnetic strength', 'kA/m', 6, 20, 0.5, 1e3, 'Saturation magnetisation of the fluid. Stronger means sharper spikes.'],
+    ['sigma', 'Surface tension', 'mN/m', 7, 22, 0.5, 1e-3, 'Holds the surface smooth. Higher means fewer, wider spikes.'],
+    ['muR', 'Permeability', '', 1.3, 3.2, 0.1, 1, 'Relative permeability of the fluid.'],
+    ['rho', 'Fluid density', 'kg/m³', 1100, 1400, 10, 1, 'The carrier liquid is kept lighter than this.'],
+    ['contactAngle', 'Wetting angle', '°', 30, 110, 1, 1, 'Contact angle on the glass. Higher means the fluid wets it less.'],
+    ['drag', 'Viscous drag', '1/s', 5, 60, 1, 1, 'Braking by the surrounding liquid.'],
+    ['nu', 'Viscosity', 'mm²/s', 2, 30, 1, 1e-6, 'Internal viscosity of the fluid.'],
+  ]],
+  ['Environment', [
+    ['g', 'Gravity', 'm/s²', 2, 15, 0.01, 1, 'Acts on the density difference only: the fluid is buoyed up by the carrier.'],
+    ['rhoCarrier', 'Carrier liquid density', 'kg/m³', 950, 1350, 10, 1, 'The clear liquid around the fluid. Always below the fluid density.'],
+    ['H0', 'Magnet strength', 'kA/m', 50, 140, 1, 1e3, 'Pole strength of every electromagnet at full current.'],
+  ]],
+  ['Simulation', [
+    ['timeScale', 'Time speed', '×', 0.25, 1.15, 0.05, 1, 'Simulated seconds per second. Faster costs more graphics time.'],
+    ['induced', 'Induced magnetisation boost', '×', 0, 4, 0.1, 1, 'Fluid memory of magnetism: 1 = theory, the default 3 is boosted.'],
+  ]],
+  ['Clock', [
+    ['volumePerBlob', 'Blob size', 'mm³', 130, 230, 5, 1, 'Fluid the clock aims to keep on each magnet. Applies from the next time change.'],
+    ['hopTime', 'Travel time per magnet', 's', 0.45, 1.2, 0.05, 1, 'Longer is slower. Applies from the next time change.'],
+  ]],
+  ['Tank', [
+    ['poolHeight', 'Pool level', 'mm', 6, 11, 0.5, 1, 'Depth of the resting pool. Takes effect when you refill the tank.'],
+  ]],
+];
+export const SPECS = Object.fromEntries(GROUPS.flatMap(([group, rows]) => rows.map(([key, name, unit, min, max, step, scale, tip]) =>
+  [key, { key, group, name, unit, min, max, step, scale, tip }])));
+const CLOCK_KEYS = ['volumePerBlob', 'hopTime'];
+
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const readStore = () => {
+  try {
+    const data = JSON.parse(localStorage.getItem(STORE));
+    const out = {};
+    for (const [k, v] of Object.entries(data && typeof data === 'object' ? data : {})) {
+      const s = Object.hasOwn(SPECS, k) && SPECS[k];
+      if (s && typeof v === 'number' && v >= s.min && v <= s.max) out[k] = v;
+    }
+    return out;
+  } catch { return {}; }
+};
+
+/**
+ * clock: {volumePerBlob, hopTime} defaults; overrides: the same, from the URL (they win and are not stored).
+ * onClock(key, value) applies a controller option; onRefill() refills the tank.
+ */
+export function createSettings({ root, button, clock, overrides = {}, onClock, onRefill, onToggle }) {
+  const opts = { ...clock, ...overrides };
+  const user = readStore();               // only what the user set: this is all that is stored
+  const rows = {};
+
+  const si = key => CLOCK_KEYS.includes(key) ? opts[key] : PARAMS[key];
+  const get = key => +(si(key) / SPECS[key].scale).toPrecision(10);
+  const defaultOf = key => CLOCK_KEYS.includes(key) ? clock[key] : DEFAULTS[key];
+  const overridden = key => CLOCK_KEYS.includes(key) ? key in overrides : key in OV;
+
+  function write(key, value) {             // value in SI
+    if (CLOCK_KEYS.includes(key)) { opts[key] = value; onClock(key, value); } else PARAMS[key] = value;
+  }
+  function save() {
+    try {
+      if (Object.keys(user).length) localStorage.setItem(STORE, JSON.stringify(user));
+      else localStorage.removeItem(STORE);
+    } catch { /* storage may be unavailable */ }
+  }
+  // the carrier stays lighter than the fluid, whichever of the two was moved
+  function buoyancy() {
+    const max = PARAMS.rho - GAP;
+    if (PARAMS.rhoCarrier <= max) return;
+    PARAMS.rhoCarrier = max;
+    if ('rhoCarrier' in user) user.rhoCarrier = Math.max(SPECS.rhoCarrier.min, max);
+  }
+
+  function refresh() {
+    for (const key in rows) {
+      const s = SPECS[key], r = rows[key], v = get(key), digits = (String(s.step).split('.')[1] || '').length;
+      r.input.value = v;
+      r.output.textContent = `${v.toFixed(digits)}${s.unit ? ' ' + s.unit : ''}`;
+      r.row.classList.toggle('changed', Math.abs(si(key) - defaultOf(key)) > Math.abs(defaultOf(key)) * 1e-9);
+    }
+    const dg = (PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g;
+    lambda.textContent = `${(2e3 * Math.PI * Math.sqrt(PARAMS.sigma / dg)).toFixed(1)} mm`;
+    mc.textContent = `${(Math.sqrt(2 / MU0 * (1 + 1 / PARAMS.muR) * Math.sqrt(dg * PARAMS.sigma)) / 1e3).toFixed(2)} kA/m`;
+  }
+  function set(key, shown) {
+    const s = SPECS[key];
+    if (!s || !Number.isFinite(+shown)) return;
+    let v = Math.min(s.max, Math.max(s.min, +shown));
+    if (key === 'rhoCarrier') v = Math.min(v, PARAMS.rho / s.scale - GAP);
+    user[key] = v;
+    write(key, v * s.scale);
+    buoyancy(); save(); refresh();
+  }
+  function reset(key) {
+    for (const k of key ? [key] : Object.keys(SPECS)) { delete user[k]; write(k, defaultOf(k)); }
+    buoyancy(); save(); refresh();
+  }
+
+  // ---- panel
+  const close = el('button', { type: 'button', textContent: 'Close', title: 'Close (Esc)' });
+  const body = el('div', { className: 'rows' });
+  for (const [group, list] of GROUPS) {
+    const section = el('fieldset', { className: group.toLowerCase() }, el('legend', { textContent: group }));
+    for (const [key] of list) {
+      const s = SPECS[key], id = `set-${key}`;
+      const input = el('input', { type: 'range', id, min: s.min, max: s.max, step: s.step });
+      const output = el('output', { htmlFor: id, title: 'Double-click to reset' });
+      const row = el('div', { className: 'row', title: s.tip }, el('label', { htmlFor: id, textContent: s.name }), output, input);
+      input.oninput = () => set(key, input.value);
+      output.ondblclick = () => reset(key);
+      section.append(row);
+      rows[key] = { row, input, output };
+    }
+    if (group === 'Tank') section.append(el('button', { type: 'button', id: 'refill', textContent: 'Refill tank', title: 'Empty the panel back into a pool of the chosen level', onclick: () => onRefill() }));
+    body.append(section);
+  }
+  const lambda = el('output', { id: 'lambdaC' }), mc = el('output', { id: 'critM' });
+  const derived = el('dl', { title: 'Rosensweig instability threshold of a deep layer, with buoyancy-reduced gravity' },
+    el('dt', {}, 'Critical spike spacing ', el('span', { textContent: 'λc' })), el('dd', {}, lambda),
+    el('dt', {}, 'Critical magnetisation ', el('span', { textContent: 'Mc' })), el('dd', {}, mc));
+  const defaults = el('button', { type: 'button', id: 'defaults', textContent: 'Reset to defaults', onclick: () => reset() });
+  root.append(el('header', {}, el('h2', { textContent: 'Settings' }), close), body, el('footer', {}, derived, defaults));
+
+  function toggle(open = root.hidden) {
+    root.hidden = !open;
+    button.setAttribute('aria-pressed', String(open));
+    if (open) refresh(); else if (root.contains(document.activeElement)) button.focus();
+    onToggle?.(open);
+  }
+  close.onclick = () => toggle(false);
+  button.onclick = () => toggle();
+
+  // apply what was stored, except where the URL says otherwise
+  for (const k in user) if (!overridden(k)) write(k, user[k] * SPECS[k].scale);
+  buoyancy(); refresh();
+
+  return {
+    specs: SPECS, set, get, reset, toggle, refresh,
+    get open() { return !root.hidden; },
+    get options() { return opts; },
+    setFreeform(on) { for (const k of CLOCK_KEYS) { rows[k].input.disabled = on; rows[k].row.closest('fieldset').classList.toggle('off', on); } },
+  };
+}

@@ -1,0 +1,75 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>settings stability sweep</title>
+<script type="module">
+// Each setting at its ends (others default) and random combinations: digits formed, 6 s simulated, then check for NaN,
+// volume drift and runaway. ?only=a,b restricts the cases by name prefix, ?n=10 random combinations, ?seed=1.
+import { PARAMS, DEFAULTS, COLS, magX, magY } from '../src/config.js';
+import { SPECS } from '../src/settings.js';
+import { createSolver } from '../src/solver.js';
+import { createClock } from '../src/clock.js';
+
+const q = new URLSearchParams(location.search), DT = 1 / 60;
+const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+device.addEventListener('uncapturederror', e => console.error(e.error.message));
+const solver = await createSolver(device);
+let seed = +(q.get('seed') ?? 1);
+const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+const snap = (s, v) => +(s.min + Math.round((v - s.min) / s.step) * s.step).toFixed(4);
+
+const cases = [['default', {}]];
+for (const s of Object.values(SPECS)) cases.push([`${s.key}=min`, { [s.key]: s.min }], [`${s.key}=max`, { [s.key]: s.max }]);
+for (let k = 0; k < +(q.get('n') ?? 10); k++) {
+  const set = {};
+  for (const s of Object.values(SPECS)) set[s.key] = snap(s, s.min + rand() * (s.max - s.min));
+  cases.push([`random${k}`, set]);
+}
+
+async function run(set) {
+  Object.assign(PARAMS, DEFAULTS);
+  const opt = { volumePerBlob: 180, hopTime: 0.5 };
+  for (const [k, v] of Object.entries(set)) if (k in opt) opt[k] = v; else PARAMS[k] = v * SPECS[k].scale;
+  PARAMS.rhoCarrier = Math.min(PARAMS.rhoCarrier, PARAMS.rho - 30);
+  const clock = createClock(opt);
+  clock.setTime('12:34', { instant: true });
+  solver.reset(clock.targetCells().map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: opt.volumePerBlob })));
+  solver.setCurrents(new Float32Array(171));
+  const first = await solver.stats();
+  let volumes = null, maxH = 0, maxSpeed = 0, nan = false, last;
+  const transition = 'volumePerBlob' in set || 'hopTime' in set || q.has('change');
+  const frames = Math.round((transition ? 20 : 6) / (DT * PARAMS.timeScale));   // simulated seconds
+  for (let f = 0; f < frames; f++) {
+    if (transition && f === Math.round(6 / (DT * PARAMS.timeScale))) clock.setTime('15:07');
+    solver.setCurrents(clock.update(DT * PARAMS.timeScale, volumes));
+    const enc = device.createCommandEncoder(); solver.step(enc, DT); device.queue.submit([enc.finish()]);
+    if (f % 15 === 14) volumes = await solver.readVolumes();
+    if (f % 60 === 59 || f === frames - 1) {
+      last = await solver.stats();
+      nan ||= last.nan; maxH = Math.max(maxH, last.maxH); maxSpeed = Math.max(maxSpeed, last.maxSpeed);
+    }
+  }
+  if (q.has('where')) {
+    const h = await solver.readHeight(), t = [];
+    for (let k = 0; k < h.length; k++) if (h[k] > 10.5) t.push(k);
+    const ys = t.map(k => Math.round((160 - ((k / 640 | 0) + 0.5)) * 0.42));
+    console.log('cells over 10.5 mm:', t.length, t.length ? `y ${Math.min(...ys)}..${Math.max(...ys)}` : '');
+  }
+  // how much of the fluid sits where it should
+  const cells = clock.targetCells(), held = cells.map(i => volumes[i]).sort((a, b) => a - b);
+  return { drift: Math.abs(last.volume / first.volume - 1) * 100, nan, maxH, maxSpeed, endSpeed: last.maxSpeed,
+    median: held[held.length >> 1], formed: held.filter(v => v > 0.4 * opt.volumePerBlob).length + '/' + cells.length };
+}
+
+const only = q.get('only')?.split(',');
+window.results = [];
+for (const [name, set] of cases) {
+  if (only && !only.some(p => name.startsWith(p))) continue;
+  const r = await run(set);
+  // The glass is at 10 mm and is a soft wall: above 10.5 a spike is pressing into it, above 12.5 that would show.
+  const bad = r.nan || r.drift > 0.1 || !Number.isFinite(r.maxH) || r.maxH > 12.5 || r.maxSpeed > 1500;
+  console.log(`${bad ? 'FAIL' : r.maxH > 10.5 ? 'warn' : 'ok  '} ${name} drift=${r.drift.toFixed(4)}% nan=${r.nan} maxH=${r.maxH.toFixed(1)} maxSpeed=${r.maxSpeed.toFixed(0)} end=${r.endSpeed.toFixed(0)} formed=${r.formed} median=${r.median.toFixed(0)}${name.startsWith('random') ? ' ' + JSON.stringify(set) : ''}`);
+  window.results.push({ name, bad });
+}
+window.done = true;
+</script>

@@ -1,6 +1,8 @@
 // App shell: device, frame loop, camera, input and UI. The physics lives in solver.js, the look in renderer.js.
-import { COLS, DEPTH, W, H, magX, magY } from './config.js';
+import { COLS, NMAG, DEPTH, W, H, PARAMS, POLE_Z, magX, magY } from './config.js';
 import { createClock } from './clock.js';
+import { createFreeform, magnetAt } from './freeform.js';
+import { createSettings } from './settings.js';
 
 const q = new URLSearchParams(location.search);
 const num = (k, d) => { const v = parseFloat(q.get(k)); return Number.isFinite(v) ? v : d; };
@@ -8,8 +10,12 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const $ = id => document.getElementById(id);
 const canvas = $('view'), panel = $('panel');
 
-const VOLUME = num('vol', 180);           // mm^3 of fluid per blob
-const HOP = clamp(num('hop', 0.5), 0.15, 4);  // s per magnet-to-magnet step
+let VOLUME = 180;                         // mm^3 of fluid per blob
+let HOP = 0.5;                            // s per magnet-to-magnet step
+const URL_CLOCK = {};
+if (Number.isFinite(num('vol', NaN))) URL_CLOCK.volumePerBlob = num('vol');
+if (Number.isFinite(num('hop', NaN))) URL_CLOCK.hopTime = clamp(num('hop'), 0.15, 4);
+const FALL = 1.5, REFILL_WAIT = 0.6;      // s of simulated time with the coils off before the clock starts over
 const HAND_STRENGTH = 0.9;
 const MAX_PIXELS = 3.6e6;
 // quality ladder: device pixel ratio cap and renderer quality
@@ -23,12 +29,16 @@ const parallax = { x: 0, y: 0 };
 let device, context, format, solver, renderer;
 let xray = clamp(num('xray', 0), 0, 1), power = 1;
 let hours12 = q.has('h') ? q.get('h') === '12' : localStorage.getItem('hours') === '12';
-let mode = q.has('time') ? 'manual' : 'live', manualTime = null, shown = null;
+let timeMode = q.has('time') ? 'manual' : 'live', manualTime = null, shown = null;
 const CLOCK_OV = JSON.parse(new URLSearchParams(location.search).get("c") || "{}"); // dev override of controller options
-let clock = createClock({ volumePerBlob: VOLUME, hopTime: HOP, ...CLOCK_OV });
+const newClock = () => createClock({ volumePerBlob: VOLUME, hopTime: HOP, ...CLOCK_OV });
+let clock;
+let view = 'clock';          // 'clock' | 'freeform'
+let resume = null;           // {t, coils}: all coils off, a fresh clock in t seconds (coils: what freeform had lit)
+let xrayBefore = null;       // X-ray to go back to when freeform raised it
 let ready = false, raf = 0, lastT = 0, simTime = 0, startAt = 0, fps = 0, frameMs = 16.7;
 let volumes = null, volumesBusy = false, volumesAt = 0, healthAt = 0, inFlight = 0, lost = 0;
-const scaled = new Float32Array(171);
+const scaled = new Float32Array(NMAG);
 
 // ---------------------------------------------------------------- time
 const pad = n => String(n).padStart(2, '0');
@@ -40,28 +50,35 @@ function parseTime(str) {
   return m && +m[1] < 24 && +m[2] < 60 ? [+m[1], +m[2]] : null;
 }
 function currentTime() {
-  if (mode === 'manual' && manualTime) return manualTime;
+  if (timeMode === 'manual' && manualTime) return manualTime;
   const d = new Date();
   return [d.getHours(), d.getMinutes()];
 }
 function syncTime(opts) {
+  if (view !== 'clock' || resume) return;       // no clock running
   const str = format24(...currentTime());
   if (str === shown && !opts) return;
   shown = str;
   clock.setTime(str, opts);
-  canvas.setAttribute('aria-label', `Ferrofluid clock showing ${str.trim()}. Drag to orbit, scroll or pinch to zoom.`);
+  label();
+}
+function label() {
+  const on = freeform.coils.reduce((n, v) => n + (v > 0), 0);
+  canvas.setAttribute('aria-label', view === 'freeform'
+    ? `Ferrofluid tank, freeform mode, ${on} magnets on. Click or drag across magnets to switch them; right-drag to orbit, scroll or pinch to zoom.`
+    : `Ferrofluid clock${shown ? ` showing ${shown.trim()}` : ''}. Drag to orbit, scroll or pinch to zoom.`);
 }
 function setTime(str) {
   const t = parseTime(str);
   if (!t) return false;
-  mode = 'manual'; manualTime = t; startAt = 0;
+  timeMode = 'manual'; manualTime = t; startAt = 0;
   $('time').value = `${pad(t[0])}:${pad(t[1])}`;
   $('live').setAttribute('aria-pressed', 'false');
   syncTime();
   return true;
 }
 function goLive() {
-  mode = 'live'; startAt = 0;
+  timeMode = 'live'; startAt = 0;
   $('live').setAttribute('aria-pressed', 'true');
   syncTime();
 }
@@ -80,7 +97,57 @@ function labelHours() {
   $('hours').textContent = hours12 ? '12h' : '24h';
   $('hours').setAttribute('aria-label', `${hours12 ? 12 : 24} hour display`);
 }
-const targetBlobs = () => clock.targetCells().map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: VOLUME }));
+// what the tank is refilled with after trouble: the digits in place, or just the pool
+const targetBlobs = () => view !== 'clock' || resume ? null
+  : clock.targetCells().map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: VOLUME }));
+
+// ---------------------------------------------------------------- modes
+function hint() {
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const h = $('hint');
+  h.textContent = view === 'freeform'
+    ? `Click or drag across magnets to switch them. ${coarse ? 'Drag outside them to orbit.' : 'Right-drag to orbit.'}`
+    : 'Drag to orbit, scroll or pinch to zoom.';
+  h.classList.remove('show'); void h.offsetWidth; h.classList.add('show');
+}
+function setMode(m) {
+  if ((m !== 'clock' && m !== 'freeform') || m === view) return;
+  freeform.end(); drag = null; hand.pointer = null;
+  view = m;
+  if (m === 'freeform') {
+    if (resume) freeform.coils.set(resume.coils ?? new Float32Array(NMAG));     // flipped straight back
+    else if (clock) {
+      // the magnets that hold the digits stay on
+      freeform.currents.set(clock.currents);
+      clock.currents.forEach((v, i) => { freeform.coils[i] = v > 0.5 ? 1 : 0; });
+    }
+    resume = null;
+    xrayBefore = xray < 0.6 ? xray : null;
+    if (xray < 0.6) setXray(0.6);
+  } else {
+    resume = { t: FALL, coils: freeform.coils.slice() };
+    freeform.coils.fill(0);
+    shown = null;
+    if (xrayBefore !== null) setXray(xrayBefore);
+    xrayBefore = null;
+  }
+  document.body.dataset.mode = m;
+  $('modeClock').setAttribute('aria-pressed', String(m === 'clock'));
+  $('modeFree').setAttribute('aria-pressed', String(m === 'freeform'));
+  settings.setFreeform(m === 'freeform');
+  label(); hint();
+}
+function refill() {
+  if (!solver) return;
+  solver.reset(null);
+  volumes = null;
+  if (view === 'clock') {
+    if (!resume) freeform.currents.set(clock.currents);
+    freeform.coils.fill(0);
+    resume = { t: REFILL_WAIT, coils: null };
+    shown = null;
+  }
+}
 
 // ---------------------------------------------------------------- device
 function fail(title, detail) {
@@ -117,9 +184,12 @@ async function init() {
   resize();
 
   // a fresh controller (also after device loss, so coils and fluid agree)
-  clock = createClock({ volumePerBlob: VOLUME, hopTime: HOP, ...CLOCK_OV });
-  volumes = null; volumesBusy = false; inFlight = 0; shown = null; simTime = 0;
-  if (q.has('instant') || lost) {
+  clock = newClock();
+  volumes = null; volumesBusy = false; inFlight = 0; shown = null; simTime = 0; resume = null;
+  if (view === 'freeform') {
+    solver.reset(null);          // the lit coils are kept
+    startAt = 0;
+  } else if (q.has('instant') || lost) {
     syncTime({ instant: true });
     solver.reset(targetBlobs());
     startAt = 0;
@@ -161,7 +231,9 @@ function adapt(dt) {
 const fit = () => renderer.fitDistance(camera.fov, canvas.width / canvas.height);
 function updateCamera(dt) {
   const k = 1 - Math.exp(-dt * 12);
-  const px = drag || q.has('instant') ? 0 : parallax.x, py = drag || q.has('instant') ? 0 : parallax.y;
+  // (no parallax while painting: the magnets must not move under the pointer)
+  const still = drag || q.has('instant') || view === 'freeform';
+  const px = still ? 0 : parallax.x, py = still ? 0 : parallax.y;
   camera.yaw += (goal.yaw + px * 0.045 - camera.yaw) * k;
   camera.pitch += (goal.pitch + py * 0.03 - camera.pitch) * k;
   camera.zoom += (goal.zoom - camera.zoom) * k;
@@ -188,7 +260,24 @@ const resetCamera = () => Object.assign(goal, DEF, { x: 0, y: 0 });
 // ---------------------------------------------------------------- pointer
 const pointers = new Map();
 const hand = { mode: false, pointer: null, x: 0, y: 0, sent: null };
-let drag = null, pinch = 0, lastTap = 0, moved = 0;
+let drag = null, pinch = 0, lastTap = 0, moved = 0, hover = null;
+
+const magnetUnder = (x, y) => {
+  const p = renderer?.pick(...toPixels(x, y), camera, POLE_Z);   // the pole faces, as seen through X-ray
+  return p ? magnetAt(p.x, p.y) : -1;
+};
+const freeform = createFreeform({ hit: magnetUnder, ring: $('ring'), onChange: () => label() });
+function projectCss(x, y, z) {
+  const p = renderer.project(x, y, z, camera);
+  if (!p) return null;
+  const r = canvas.getBoundingClientRect();
+  return [r.left + p.x * r.width / canvas.width, r.top + p.y * r.height / canvas.height];
+}
+function updateRing() {
+  const show = view === 'freeform' && hover && drag === null && hand.pointer === null && !hand.mode && pointers.size < 2
+    && !document.body.classList.contains('idle');
+  freeform.showRing(show ? magnetUnder(hover.x, hover.y) : -1, projectCss);
+}
 
 function updateHand() {
   let next = { x: 0, y: 0, strength: 0 };
@@ -205,23 +294,28 @@ function updateHand() {
 }
 
 canvas.addEventListener('pointerdown', e => {
-  if (e.button > 0) return;
+  const free = view === 'freeform';
+  if (e.button > 0 && !(free && e.button === 2)) return;
   wake();
   try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   moved = 0;
+  hover = e.pointerType === 'touch' ? null : { x: e.clientX, y: e.clientY };
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     pinch = Math.hypot(a.x - b.x, a.y - b.y);
     hand.pointer = null; drag = null;
-  } else if (hand.mode || e.shiftKey) hand.pointer = e.pointerId;
-  else drag = e.pointerId;
+    freeform.revert();               // it was a pinch all along
+  } else if (pointers.size > 2) return;
+  else if (e.button === 0 && (hand.mode || e.shiftKey)) hand.pointer = e.pointerId;
+  else if (!free || e.button === 2 || e.altKey || e.ctrlKey || !freeform.begin(e)) drag = e.pointerId;
 });
 canvas.addEventListener('pointermove', e => {
   if (e.pointerType === 'mouse') {
     parallax.x = e.clientX / innerWidth * 2 - 1;
     parallax.y = e.clientY / innerHeight * 2 - 1;
   }
+  if (e.pointerType !== 'touch') hover = { x: e.clientX, y: e.clientY };
   const p = pointers.get(e.pointerId);
   if (!p) return;
   const dx = e.clientX - p.x, dy = e.clientY - p.y;
@@ -231,13 +325,15 @@ canvas.addEventListener('pointermove', e => {
     const [a, b] = [...pointers.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
     if (pinch > 0 && d > 0) zoomAt(d / pinch, (a.x + b.x) / 2, (a.y + b.y) / 2);
     pinch = d;
-  } else if (drag === e.pointerId) {
+  } else if (freeform.move(e)) return;
+  else if (drag === e.pointerId) {
     goal.yaw = clamp(goal.yaw - dx * 0.004, -0.8, 0.8);
     goal.pitch = clamp(goal.pitch + dy * 0.003, -0.35, 0.6);
   }
 });
 function release(e) {
-  if (e.type === 'pointerup' && e.pointerType === 'touch' && pointers.size === 1 && moved < 8 && hand.pointer === null) {
+  freeform.end(e);
+  if (view === 'clock' && e.type === 'pointerup' && e.pointerType === 'touch' && pointers.size === 1 && moved < 8 && hand.pointer === null) {
     if (e.timeStamp - lastTap < 320) resetCamera();
     lastTap = e.timeStamp;
   }
@@ -248,7 +344,9 @@ function release(e) {
 }
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
-canvas.addEventListener('dblclick', () => { if (!hand.mode) resetCamera(); });
+canvas.addEventListener('dblclick', () => { if (!hand.mode && view === 'clock') resetCamera(); });
+canvas.addEventListener('contextmenu', e => { if (view === 'freeform') e.preventDefault(); });
+canvas.addEventListener('pointerleave', () => { hover = null; });
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
   const scale = e.deltaMode === 1 ? 30 : 1;
@@ -262,12 +360,17 @@ function wake() {
   document.body.classList.remove('idle');
   clearTimeout(idleTimer);
   idleTimer = setTimeout(function sleep() {
-    if (panel.matches(':hover') || panel.querySelector(':focus-visible')) idleTimer = setTimeout(sleep, 1500);
+    if (settings.open || panel.matches(':hover') || panel.querySelector(':focus-visible')) idleTimer = setTimeout(sleep, 1500);
     else document.body.classList.add('idle');
   }, 3500);
 }
 for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) addEventListener(type, wake, { passive: true });
 
+function setClockOption(key, v) {
+  if (key === 'volumePerBlob') VOLUME = v; else HOP = v;
+  // the running controller reads its options as it goes; a plan already under way keeps its hop time
+  if (clock) clock.options[key] = v;
+}
 function setXray(v) { xray = clamp(+v || 0, 0, 1); $('xray').value = xray; }
 function setPower(v) {
   power = clamp(+v || 0, 0, 1.2);
@@ -283,12 +386,22 @@ function fullscreen() {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen?.()?.catch(() => {});
 }
+function setBrush(v) {
+  freeform.brush = clamp(+v || 1, 0.2, 1.3);
+  $('brush').value = freeform.brush;
+  $('brushOut').textContent = freeform.brush.toFixed(2);
+}
+const userXray = v => { xrayBefore = null; setXray(v); };
+$('modeClock').onclick = () => setMode('clock');
+$('modeFree').onclick = () => setMode('freeform');
+$('allOff').onclick = () => freeform.clear();
+$('brush').oninput = e => setBrush(e.target.value);
 $('live').onclick = goLive;
 $('plus').onclick = addMinute;
 $('shuffle').onclick = shuffle;
 $('time').onchange = e => setTime(e.target.value);
 $('hours').onclick = toggleHours;
-$('xray').oninput = e => setXray(e.target.value);
+$('xray').oninput = e => userXray(e.target.value);
 $('power').oninput = e => setPower(e.target.value);
 $('hand').onclick = () => setHandMode(!hand.mode);
 $('full').onclick = fullscreen;
@@ -296,18 +409,25 @@ if (!document.documentElement.requestFullscreen) $('full').hidden = true;
 
 addEventListener('keydown', e => {
   if (e.key === 'Shift') canvas.classList.add('magnet');
-  if (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === 'INPUT') return;
-  const actions = {
-    l: goLive, '+': addMinute, '=': addMinute, s: shuffle, f: fullscreen, r: resetCamera, '0': resetCamera,
-    x: () => setXray(xray > 0.5 ? 0 : 1), m: () => setHandMode(!hand.mode), h: () => { panel.hidden = !panel.hidden; },
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape' && settings.open) { e.preventDefault(); settings.toggle(false); return; }
+  // sliders keep their own keys, but must not swallow the panel's
+  if (e.target.tagName === 'INPUT' && !(e.target.type === 'range' && e.key.toLowerCase() === 'p')) return;
+  const clockKeys = view !== 'clock' ? {} : {
+    l: goLive, '+': addMinute, '=': addMinute, s: shuffle,
     t: () => { $('time').focus(); try { $('time').showPicker?.(); } catch { /* needs a gesture */ } },
+  };
+  const actions = {
+    ...clockKeys, f: fullscreen, r: resetCamera, '0': resetCamera,
+    c: () => setMode(view === 'clock' ? 'freeform' : 'clock'), p: () => settings.toggle(),
+    x: () => userXray(xray > 0.5 ? 0 : 1), m: () => setHandMode(!hand.mode), h: () => { panel.hidden = !panel.hidden; },
     ArrowUp: () => setPower(power + 0.05), ArrowDown: () => setPower(power - 0.05),
   };
   const act = actions[e.key.length === 1 ? e.key.toLowerCase() : e.key];
   if (act) { e.preventDefault(); act(); }
 });
 addEventListener('keyup', e => { if (e.key === 'Shift') canvas.classList.toggle('magnet', hand.mode); });
-addEventListener('blur', () => { hand.pointer = null; drag = null; pointers.clear(); canvas.classList.toggle('magnet', hand.mode); });
+addEventListener('blur', () => { freeform.end(); hover = null; hand.pointer = null; drag = null; pointers.clear(); canvas.classList.toggle('magnet', hand.mode); });
 
 // ---------------------------------------------------------------- loop
 function readBack(now) {
@@ -348,14 +468,25 @@ function frame(now) {
   const dt = stepFor(real);
   simTime += dt;
 
-  if (simTime >= startAt) syncTime();
-  // closed loop only while the coils can actually hold what they are asked to
-  const trusted = power > 0.8 && hand.pointer === null ? volumes : null;
-  const currents = clock.update(dt, trusted);
+  const fluidDt = dt * PARAMS.timeScale;           // coil timing follows the fluid's clock
+  let currents;
+  if (view === 'freeform' || resume) {
+    currents = freeform.update(fluidDt);
+    if (resume && (resume.t -= fluidDt) <= 0) {
+      resume = null; clock = newClock(); volumes = null; shown = null; startAt = 0;
+      syncTime();
+    }
+  } else {
+    if (simTime >= startAt) syncTime();
+    // closed loop only while the coils can actually hold what they are asked to
+    const trusted = power > 0.8 && hand.pointer === null ? volumes : null;
+    currents = clock.update(fluidDt, trusted);
+  }
   for (let i = 0; i < scaled.length; i++) scaled[i] = Math.min(1.3, currents[i] * power);
 
   updateCamera(dt);
   updateHand();
+  updateRing();
   solver.setCurrents(scaled);
   const encoder = device.createCommandEncoder();
   solver.step(encoder, dt);
@@ -386,15 +517,31 @@ window.app = {
   get ready() { return ready; }, get xray() { return xray; }, set xray(v) { setXray(v); },
   get power() { return power; }, set power(v) { setPower(v); },
   get quality() { return { level, dprCap: LEVELS[level][0], quality: LEVELS[level][1] }; },
-  setTime, goLive, camera, goal, fps: () => fps,
+  setTime, goLive, camera, goal, fps: () => fps, setMode, get settings() { return settings; },
+  get mode() { return view; }, get coils() { return freeform.coils; }, get freeform() { return freeform; },
 };
+
+const settings = createSettings({
+  root: $('settings'), button: $('settingsBtn'), clock: { volumePerBlob: VOLUME, hopTime: HOP }, overrides: URL_CLOCK,
+  onClock: setClockOption, onRefill: refill, onToggle: wake,
+});
+({ volumePerBlob: VOLUME, hopTime: HOP } = settings.options);
+clock = newClock();
+// the settings panel ends above the toolbar, whatever height that wraps to
+new ResizeObserver(() => {
+  const bar = panel.offsetHeight ? innerHeight - panel.getBoundingClientRect().top : 0;
+  document.documentElement.style.setProperty('--bar', `${Math.round(bar)}px`);
+}).observe(panel);
 
 labelHours();
 setXray(xray);
+setBrush(1);
+document.body.dataset.mode = view;
 if (q.has('time')) {
   manualTime = parseTime(q.get('time'));
-  if (manualTime) { $('live').setAttribute('aria-pressed', 'false'); $('time').value = manualTime.map(pad).join(':'); } else mode = 'live';
+  if (manualTime) { $('live').setAttribute('aria-pressed', 'false'); $('time').value = manualTime.map(pad).join(':'); } else timeMode = 'live';
 }
 if (q.get('ui') === '0') panel.hidden = true;
+if (q.get('mode') === 'freeform') setMode('freeform');
 wake();
 init().catch(crash);

@@ -3,7 +3,7 @@ export const W = NX * DX, H = NY * DX, DEPTH = 10;    // panel size and tank dep
 export const COLS = 19, ROWS = 9, PITCH = 14, NMAG = COLS * ROWS;
 // magnet pole geometry chosen for lateral reach (so that a blob follows a crossfade to the next coil, 14 mm away)
 // Dev override: ?p={"sigma":0.03,"POLE_R":5} replaces any value below.
-const OV = (() => { try { return JSON.parse(new URLSearchParams(globalThis.location?.search ?? '').get('p') || '{}'); } catch { return {}; } })();
+export const OV = (() => { try { return JSON.parse(new URLSearchParams(globalThis.location?.search ?? '').get('p') || '{}'); } catch { return {}; } })();
 export const POLE_Z = OV.POLE_Z ?? -3, POLE_R = OV.POLE_R ?? 6, POLE_BACK = OV.POLE_BACK ?? 25;
 // Pot magnet: this fraction of the flux returns through the outer steel cup (ring RING_IN..RING_OUT), which localises the field.
 export const POLE_RET = OV.POLE_RET ?? 0.4, RING_IN = 6, RING_OUT = 7;
@@ -39,4 +39,5 @@ export const PARAMS = {
   fluxSteps: 1,        // transport sub-steps per momentum step
   timeScale: 1,        // simulated seconds per wall second
 };
+export const DEFAULTS = { ...PARAMS };
 for (const k in OV) if (k in PARAMS) PARAMS[k] = OV[k];
