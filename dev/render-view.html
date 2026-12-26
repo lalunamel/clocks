@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8"><title>renderer view / bench on a captured state</title>
+<style>html,body{margin:0;height:100%;overflow:hidden}canvas{width:100%;height:100%;display:block}</style>
+<canvas></canvas>
+<script type="module">
+// Renders dev/out/rr-state.bin (a raw rgba16float NX x NY read-back of solver.stateTexture).
+// ?old=1 uses the copy in dev/out/old. yaw pitch zoom tx ty xray quality state=path
+// window.bench(w,h,n) -> ms per pass (timestamp queries) and total.
+const q = new URLSearchParams(location.search), num = (k, d) => q.has(k) ? +q.get(k) : d;
+const base = q.has('old') ? './out/old/' : '../src/';
+const { NX, NY, NMAG, COLS } = await import(base + 'config.js');
+const { createRenderer, fitDistance, DEFAULT_FOV } = await import(base + 'renderer.js');
+const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+const features = adapter.features.has('timestamp-query') ? ['timestamp-query'] : [];
+const device = await adapter.requestDevice({ requiredFeatures: features });
+device.onuncapturederror = e => console.error(e.error.message);
+const canvas = document.querySelector('canvas'), ctx = canvas.getContext('webgpu');
+const format = navigator.gpu.getPreferredCanvasFormat();
+ctx.configure({ device, format, alphaMode: 'opaque' });
+const r = await createRenderer(device, canvas, format);
+const data = await (await fetch(q.get('state') || './out/rr-state.bin')).arrayBuffer();
+const state = device.createTexture({ size: [NX, NY], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+device.queue.writeTexture({ texture: state }, data, { bytesPerRow: NX * 8 }, [NX, NY]);
+const D = ['111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001'];
+const currents = new Float32Array(NMAG);
+[[1, 1], [2, 5], [3, 11], [4, 15]].forEach(([d, c0]) => { for (let y = 0; y < 5; y++) for (let x = 0; x < 3; x++) if (D[d][y * 3 + x] === '1') currents[(y + 1) * COLS + c0 + x] = 1; });
+currents[2 * COLS + 9] = currents[4 * COLS + 9] = 1;
+canvas.width = innerWidth; canvas.height = innerHeight; r.resize(innerWidth, innerHeight);
+const camera = (w, h) => ({ yaw: num('yaw', 0), pitch: num('pitch', 0.06), fov: DEFAULT_FOV, target: [num('tx', 0), num('ty', 0), 0],
+  dist: fitDistance(w / h, DEFAULT_FOV) / num('zoom', 1) });
+const opts = (w, h) => ({ stateTexture: state, currents, camera: camera(w, h), xray: num('xray', 0), quality: num('quality', 2), time: 1 });
+const frame = () => { const e = device.createCommandEncoder(); r.render(e, ctx.getCurrentTexture().createView(), opts(canvas.width, canvas.height)); device.queue.submit([e.finish()]); };
+window.bench = async (w = 1920, h = 1200, n = 30) => {
+  const out = device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+  r.resize(w, h);
+  const N = 40, qs = device.createQuerySet({ type: 'timestamp', count: N * 2 });
+  const res = device.createBuffer({ size: N * 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+  const read = device.createBuffer({ size: N * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const sums = [], totals = []; let wall = 0;
+  const one = (timed) => {
+    const e = device.createCommandEncoder(); let k = 0; const names = [];
+    const wrap = timed ? new Proxy(e, { get(t, p) {
+      if (p === 'beginRenderPass' || p === 'beginComputePass') return d => { names.push(p[5]); return t[p]({ ...d, timestampWrites: { querySet: qs, beginningOfPassWriteIndex: k * 2, endOfPassWriteIndex: k++ * 2 + 1 } }); };
+      const v = t[p]; return typeof v === 'function' ? v.bind(t) : v;
+    } }) : e;
+    r.render(wrap, out.createView(), opts(w, h));
+    if (timed) { e.resolveQuerySet(qs, 0, k * 2, res, 0); e.copyBufferToBuffer(res, 0, read, 0, k * 16); }
+    device.queue.submit([e.finish()]); return names;
+  };
+  for (let k = 0; k < 5; k++) one(false);
+  await device.queue.onSubmittedWorkDone();
+  const t0 = performance.now(); for (let k = 0; k < n; k++) one(false); await device.queue.onSubmittedWorkDone(); wall = (performance.now() - t0) / n;
+  let names;
+  for (let k = 0; k < 12; k++) {
+    names = one(true); await read.mapAsync(GPUMapMode.READ);
+    const t = new BigUint64Array(read.getMappedRange().slice(0)); read.unmap();
+    let lo = t[0], hi = t[0];
+    names.forEach((_, i) => { (sums[i] ||= []).push(Number(t[i * 2 + 1] - t[i * 2]) / 1e6); if (t[i * 2] < lo) lo = t[i * 2]; if (t[i * 2 + 1] > hi) hi = t[i * 2 + 1]; });
+    totals.push(Number(hi - lo) / 1e6);
+  }
+  const med = a => +a.sort((x, y) => x - y)[a.length >> 1].toFixed(2);
+  return { wallPerFrame: +wall.toFixed(2), gpuSpan: med(totals), passes: sums.map((a, i) => names[i] + i + ':' + med(a)).join(' ') };
+};
+frame(); setTimeout(() => { frame(); window.ready = true; }, 200);
+</script>

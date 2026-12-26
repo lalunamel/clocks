@@ -6,10 +6,11 @@
 //   r.defaultCamera() / fitDistance(aspect, fov)
 // camera: yaw>0 moves the eye right, pitch>0 up (radians); fov is vertical (radians, or degrees if > 3.2);
 // dist is from the panel centre in mm (omitted/0 = fit the frame); optional target [x,y,z] moves the orbit centre.
-import { NX, NY, W, H, DEPTH, NMAG } from './config.js';
-import { prepWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL } from './render/shaders.js';
+import { NX, NY, DX, W, H, DEPTH, NMAG } from './config.js';
+import { cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL } from './render/shaders.js';
 
 export const DEFAULT_FOV = 26 * Math.PI / 180;
+const MAX_SUB = 4, CELLS = (NX + 1) * (NY + 1);
 const BORDER = 11.5, FRONT_Z = DEPTH + 4, BACK_Z = -34, NEAR = 20, FAR = 4000;
 
 const rad = fov => !fov ? DEFAULT_FOV : fov > 3.2 ? fov * Math.PI / 180 : fov;
@@ -64,32 +65,36 @@ function frameMesh() {
 
 export async function createRenderer(device, canvas, format) {
   const module = code => device.createShaderModule({ code });
-  const [prepM, geomM, blurM, shadeM, postM] = [prepWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL].map(module);
-  for (const m of [prepM, geomM, blurM, shadeM, postM]) {
+  const [cullM, geomM, blurM, shadeM, postM] = [cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL].map(module);
+  for (const m of [cullM, geomM, blurM, shadeM, postM]) {
     const info = await m.getCompilationInfo();
     const errs = info.messages.filter(x => x.type === 'error');
     if (errs.length) throw new Error('WGSL: ' + errs.map(e => `${e.lineNum}:${e.linePos} ${e.message}`).join('; '));
   }
   const T = GPUTextureUsage, B = GPUBufferUsage;
   const tex = (w, h, fmt, usage, samples = 1) => device.createTexture({ size: [w, h], format: fmt, usage, sampleCount: samples });
-  const store = () => tex(NX, NY, 'rgba16float', T.TEXTURE_BINDING | T.STORAGE_BINDING);
-  const texO = store(), texDx = store(), texDy = store();
   const zmap = tex(NX, NY, 'r16float', T.TEXTURE_BINDING | T.RENDER_ATTACHMENT);
   const zb1 = tex(NX / 2, NY / 2, 'rgba16float', T.TEXTURE_BINDING | T.STORAGE_BINDING);
   const zb2 = tex(NX / 4, NY / 4, 'rgba16float', T.TEXTURE_BINDING | T.STORAGE_BINDING);
   const zb3 = tex(NX / 8, NY / 8, 'rgba16float', T.TEXTURE_BINDING | T.STORAGE_BINDING);
   const lin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const ubuf = device.createBuffer({ size: 160, usage: B.UNIFORM | B.COPY_DST });
+  const ubuf = device.createBuffer({ size: 176, usage: B.UNIFORM | B.COPY_DST });
   const curBuf = device.createBuffer({ size: NMAG * 4, usage: B.STORAGE | B.COPY_DST });
   const postBuf = device.createBuffer({ size: 16, usage: B.UNIFORM | B.COPY_DST });
 
   const comp = m => device.createComputePipelineAsync({ layout: 'auto', compute: { module: m, entryPoint: 'main' } });
-  const [prepP, blurP] = await Promise.all([comp(prepM), comp(blurM)]);
+  const [cullP, blurP] = await Promise.all([comp(cullM), comp(blurM)]);
+  // wet-cell lists (all, and those in view) and their indirect draw arguments
+  const allBuf = device.createBuffer({ size: CELLS * 4, usage: B.STORAGE });
+  const visBuf = device.createBuffer({ size: CELLS * 4, usage: B.STORAGE });
+  const argBuf = device.createBuffer({ size: 40, usage: B.STORAGE | B.INDIRECT | B.COPY_DST });
+  const args = new Uint32Array(10);
 
   // shared explicit layout for the mesh pipelines
   const geomBGL = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
     { binding: 1, visibility: GPUShaderStage.VERTEX, texture: {} },
+    { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
   ] });
   const geomLayout = device.createPipelineLayout({ bindGroupLayouts: [geomBGL] });
   const ms = { count: 4 };
@@ -117,22 +122,35 @@ export async function createRenderer(device, canvas, format) {
     full(postM, 'vs', 'up', 'rgba16float', addBlend), full(postM, 'vs', 'final_', format),
   ]);
 
-  // grid index buffer
-  const idx = new Uint32Array((NX - 1) * (NY - 1) * 6);
-  for (let j = 0, k = 0; j < NY - 1; j++) for (let i = 0; i < NX - 1; i++) {
-    const a = j * NX + i, b = a + 1, c = a + NX, d = c + 1;
-    idx.set([a, c, b, b, c, d], k); k += 6;
+  // one index buffer per subdivision level of a cell
+  const grids = [];
+  for (let n = 1; n <= MAX_SUB; n++) {
+    const idx = new Uint16Array(n * n * 6);
+    for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1;
+      idx.set([a, c, b, b, c, d], k); k += 6;
+    }
+    const buffer = device.createBuffer({ size: idx.byteLength + 3 & ~3, usage: B.INDEX | B.COPY_DST });
+    device.queue.writeBuffer(buffer, 0, new Uint16Array([...idx, ...(idx.length % 2 ? [0] : [])]));
+    grids[n] = { buffer, count: idx.length };
   }
-  const ibuf = device.createBuffer({ size: idx.byteLength, usage: B.INDEX | B.COPY_DST });
-  device.queue.writeBuffer(ibuf, 0, idx);
   const fm = frameMesh();
   const fbuf = device.createBuffer({ size: fm.byteLength, usage: B.VERTEX | B.COPY_DST });
   device.queue.writeBuffer(fbuf, 0, fm);
 
   const bind = (layout, res) => device.createBindGroup({ layout, entries: res.map((r, i) => r && ({ binding: i, resource: r.createView ? r.createView() : r })).filter(Boolean) });
-  const geomBG = bind(geomBGL, [{ buffer: ubuf }, texO]);
   const blurBG = [[zmap, zb1], [zb1, zb2], [zb2, zb3]].map(([s, d]) => bind(blurP.getBindGroupLayout(0), [s, lin, d]));
-  const prepBGs = new WeakMap();
+  const stateBGs = new WeakMap();
+  function stateGroups(state) {
+    let s = stateBGs.get(state);
+    if (!s) stateBGs.set(state, s = {
+      cull: bind(cullP.getBindGroupLayout(0), [{ buffer: ubuf }, state, { buffer: allBuf }, { buffer: visBuf }, { buffer: argBuf }]),
+      all: bind(geomBGL, [{ buffer: ubuf }, state, { buffer: allBuf }]),
+      vis: bind(geomBGL, [{ buffer: ubuf }, state, { buffer: visBuf }]),
+      shade: new WeakMap(),
+    });
+    return s;
+  }
 
   let width = 0, height = 0, targets = null;
   function destroyTargets() { if (targets) for (const t of targets.all) t.destroy(); targets = null; }
@@ -142,16 +160,14 @@ export async function createRenderer(device, canvas, format) {
     const g = tex(w, h, 'rgba16float', RT, 4), d = tex(w, h, 'depth32float', RT, 4), hdr = tex(w, h, 'rgba16float', RT);
     const mips = [];
     for (let k = 1; k <= 5; k++) mips.push(tex(Math.max(1, w >> k), Math.max(1, h >> k), 'rgba16float', RT));
-    // zb3 is the widest blur, used for large soft occlusion
-    const shadeBG = bind(shadeP.getBindGroupLayout(0), [{ buffer: ubuf }, g, d, texO, texDx, texDy, zmap, zb1, zb3, lin, { buffer: curBuf }]);
     const chain = [hdr, ...mips];
     const downBG = mips.map((_, k) => bind(downP.getBindGroupLayout(0), [chain[k], lin]));
     const upBG = mips.slice(1).map(m => bind(upP.getBindGroupLayout(0), [m, lin]));
     const finalBG = bind(finalP.getBindGroupLayout(0), [hdr, lin, mips[0], { buffer: postBuf }]);
-    targets = { w, h, g, d, hdr, mips, shadeBG, downBG, upBG, finalBG, all: [g, d, hdr, ...mips] };
+    targets = { w, h, g, d, hdr, mips, downBG, upBG, finalBG, all: [g, d, hdr, ...mips] };
   }
 
-  const u = new Float32Array(40);
+  const u = new Float32Array(44);
   const cur = new Float32Array(NMAG);
 
   function writeUniforms(cam, o, w, h) {
@@ -171,7 +187,12 @@ export async function createRenderer(device, canvas, format) {
     u.set([...fwd, 0], 28);
     u.set([w, h, 1 / w, 1 / h], 32);
     u.set([Math.max(0, Math.min(1, o.xray ?? 0)), o.quality ?? 2, NEAR, FAR], 36);
+    // subdivide wet cells to about 2.5 px per triangle edge at the panel
+    const pxPerCell = DX * h / (2 * tan * Math.max(1, Math.hypot(...eye) - 4));
+    const sub = Math.max((o.quality ?? 2) < 1.5 ? 1 : 2, Math.min(MAX_SUB, Math.round(pxPerCell / 2.5)));
+    u.set([sub, 0, 0, 0], 40);
     device.queue.writeBuffer(ubuf, 0, u);
+    return sub;
   }
 
   function pass(encoder, view, pipeline, bg, load = 'clear') {
@@ -188,17 +209,22 @@ export async function createRenderer(device, canvas, format) {
       const scale = q < 0.5 ? 0.75 : 1;
       const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
       if (!targets || targets.w !== w || targets.h !== h) makeTargets(w, h);
-      writeUniforms(basis(o.camera, width / height), o, w, h);
+      const sub = writeUniforms(basis(o.camera, width / height), o, w, h);
       if (o.currents) { cur.set(o.currents.subarray ? o.currents.subarray(0, NMAG) : o.currents); device.queue.writeBuffer(curBuf, 0, cur); }
       device.queue.writeBuffer(postBuf, 0, new Float32Array([q < 0.5 ? 0 : 0.012, (o.time ?? 0) % 64, format.endsWith('-srgb') ? 0 : 1, 0]));
 
-      let prepBG = prepBGs.get(o.stateTexture);
-      if (!prepBG) prepBGs.set(o.stateTexture, prepBG = bind(prepP.getBindGroupLayout(0), [o.stateTexture, texO, texDx, texDy]));
+      const sg = stateGroups(o.stateTexture);
+      let shadeBG = sg.shade.get(targets);
+      // zb3 is the widest blur, used for large soft occlusion
+      if (!shadeBG) sg.shade.set(targets, shadeBG = bind(shadeP.getBindGroupLayout(0),
+        [{ buffer: ubuf }, targets.g, targets.d, o.stateTexture, null, null, zmap, zb1, zb3, lin, { buffer: curBuf }]));
+      args.set([grids[1].count, 0, 0, 0, 0, grids[sub].count, 0, 0, 0, 0]);
+      device.queue.writeBuffer(argBuf, 0, args);
       let c = encoder.beginComputePass();
-      c.setPipeline(prepP); c.setBindGroup(0, prepBG); c.dispatchWorkgroups(NX / 8, NY / 8); c.end();
+      c.setPipeline(cullP); c.setBindGroup(0, sg.cull); c.dispatchWorkgroups(Math.ceil((NX + 1) / 8), Math.ceil((NY + 1) / 8)); c.end();
 
       const top = encoder.beginRenderPass({ colorAttachments: [{ view: zmap.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
-      top.setPipeline(topP); top.setBindGroup(0, geomBG); top.setIndexBuffer(ibuf, 'uint32'); top.drawIndexed(idx.length); top.end();
+      top.setPipeline(topP); top.setBindGroup(0, sg.all); top.setIndexBuffer(grids[1].buffer, 'uint16'); top.drawIndexedIndirect(argBuf, 0); top.end();
 
       c = encoder.beginComputePass();
       c.setPipeline(blurP);
@@ -211,12 +237,12 @@ export async function createRenderer(device, canvas, format) {
         colorAttachments: [{ view: targets.g.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [-1, 0, 0, 0] }],
         depthStencilAttachment: { view: targets.d.createView(), depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1 },
       });
-      g.setBindGroup(0, geomBG);
+      g.setBindGroup(0, sg.vis);
       g.setPipeline(frameP); g.setVertexBuffer(0, fbuf); g.draw(fm.length / 6);
-      g.setPipeline(fluidP); g.setIndexBuffer(ibuf, 'uint32'); g.drawIndexed(idx.length);
+      g.setPipeline(fluidP); g.setIndexBuffer(grids[sub].buffer, 'uint16'); g.drawIndexedIndirect(argBuf, 20);
       g.end();
 
-      pass(encoder, targets.hdr.createView(), shadeP, targets.shadeBG);
+      pass(encoder, targets.hdr.createView(), shadeP, shadeBG);
       const m = targets.mips;
       if (q >= 0.5) {
         m.forEach((t, k) => pass(encoder, t.createView(), downP, targets.downBG[k]));
@@ -239,7 +265,7 @@ export async function createRenderer(device, canvas, format) {
     defaultCamera(aspect) {
       return { yaw: 0, pitch: 0.06, fov: DEFAULT_FOV, dist: fitDistance(aspect ?? (width || canvas.width) / (height || canvas.height), DEFAULT_FOV) };
     },
-    destroy() { destroyTargets(); for (const t of [texO, texDx, texDy, zmap, zb1, zb2, zb3]) t.destroy(); for (const b of [ubuf, curBuf, postBuf, ibuf, fbuf]) b.destroy(); },
+    destroy() { destroyTargets(); for (const t of [zmap, zb1, zb2, zb3]) t.destroy(); for (const b of [ubuf, curBuf, postBuf, allBuf, visBuf, argBuf, fbuf, ...grids.slice(1).map(g => g.buffer)]) b.destroy(); },
   };
   return api;
 }

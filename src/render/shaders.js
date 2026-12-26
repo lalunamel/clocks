@@ -1,5 +1,5 @@
 // WGSL for the ferrofluid renderer. No procedural fluid detail here: fluid geometry comes only from the state texture.
-import { NX, NY, DX, W, H, DEPTH, COLS, ROWS, PITCH } from '../config.js';
+import { NX, NY, DX, W, H, DEPTH, COLS, ROWS, PITCH, POLE_Z, RING_IN, RING_OUT } from '../config.js';
 
 export const H0 = 0.35;                 // mm: below this there is no visible fluid (precursor film)
 export const GLASS_Z = DEPTH + 1.5;     // front glass reflection plane
@@ -16,100 +16,38 @@ struct U {
   fwd: vec4f,
   res: vec4f,      // w, h, 1/w, 1/h
   opt: vec4f,      // xray, quality, near, far
+  sub: vec4f,      // x: mesh subdivisions per wet cell
 }
 `;
 
-// ---- state -> geometry textures (offset vector O = h'*(tx,ty,1) and its world-space derivatives) ----
-export const prepWGSL = COMMON + /* wgsl */`
-@group(0) @binding(0) var state: texture_2d<f32>;
-@group(0) @binding(1) var outO: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(2) var outDx: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(3) var outDy: texture_storage_2d<rgba16float, write>;
-
-// rounded meniscus: the rendered surface meets the glass steeply, like a non-wetting drop
-fn offs(p: vec2i) -> vec4f {
-  let s = textureLoad(state, clamp(p, vec2i(0), vec2i(${NX - 1}, ${NY - 1})), 0);
-  var h = s.r; var t = s.gb;
+// ---- the fluid surface, defined once: cubic B-spline of the state, then lifted into a rounded meniscus ----
+// g is in cell units (texel centres at k+0.5). s = smoothed h; z = lift(s); surface = (X + z*tilt, z).
+const surfWGSL = (name) => /* wgsl */`
+const LIFT_C = 0.14;
+fn lift(h: f32) -> vec2f {          // height and d(height)/dh
+  let e = h * h - H0 * H0;
+  if (e <= 0.0) { return vec2f(0.0); }
+  let q = e + LIFT_C; let r = sqrt(q);
+  return vec2f(e / r, 2.0 * h * (0.5 * e + LIFT_C) / (q * r));
+}
+fn texel(p: vec2i) -> vec3f {       // h, tilt
+  let v = textureLoad(${name}, clamp(p, vec2i(0), vec2i(${NX - 1}, ${NY - 1})), 0);
+  var h = v.r; var t = v.gb;
   if (!(h >= 0.0 && h < 40.0)) { h = 0.0; }
   if (!(dot(t, t) < 16.0)) { t = vec2f(0.0); }
-  let e = max(h * h - H0 * H0, 0.0);
-  let hr = e / sqrt(e + 0.3);          // finite slope: no sawtooth on the grid
-  return vec4f(hr * t, hr, h);
+  return vec3f(h, t);
 }
-@compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) id: vec3u) {
-  let p = vec2i(id.xy);
-  if (p.x >= ${NX} || p.y >= ${NY}) { return; }
-  let c = offs(p);
-  let e = offs(p + vec2i(1, 0)); let w = offs(p - vec2i(1, 0));
-  let s = offs(p + vec2i(0, 1)); let n = offs(p - vec2i(0, 1));
-  let ne = offs(p + vec2i(1, -1)); let nw = offs(p + vec2i(-1, -1));
-  let se = offs(p + vec2i(1, 1)); let sw = offs(p + vec2i(-1, 1));
-  // isotropic (Scharr-like) gradient; texel y runs downwards, world y upwards
-  var dx = ((e.xyz - w.xyz) * 10.0 + (ne.xyz - nw.xyz + se.xyz - sw.xyz) * 3.0) / (32.0 * DX);
-  var dy = ((n.xyz - s.xyz) * 10.0 + (ne.xyz - se.xyz + nw.xyz - sw.xyz) * 3.0) / (32.0 * DX);
-  dx = clamp(dx, vec3f(-6.0), vec3f(6.0)); dy = clamp(dy, vec3f(-6.0), vec3f(6.0));
-  textureStore(outO, p, c);
-  textureStore(outDx, p, vec4f(dx, 0.0));
-  textureStore(outDy, p, vec4f(dy, 0.0));
+fn weights(f: f32) -> vec4f {
+  let f2 = f * f; let f3 = f2 * f;
+  return vec4f(1.0 - 3.0 * f + 3.0 * f2 - f3, 4.0 - 6.0 * f2 + 3.0 * f3, 1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3, f3) / 6.0;
+}
+fn dweights(f: f32) -> vec4f {
+  let f2 = f * f;
+  return vec4f(-1.0 + 2.0 * f - f2, -4.0 * f + 3.0 * f2, 1.0 + 2.0 * f - 3.0 * f2, f2) * 0.5;
 }
 `;
 
-// ---- geometry: fluid mesh (G-buffer + top-down height map) and frame mesh ----
-export const geomWGSL = COMMON + /* wgsl */`
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var texO: texture_2d<f32>;
-
-struct V { @builtin(position) pos: vec4f, @location(0) g: vec2f, @location(1) h: f32 }
-
-fn vert(vi: u32) -> vec4f {          // xyz world, w raw h
-  let i = i32(vi % ${NX}u); let j = i32(vi / ${NX}u);
-  let p = vec2i(i, j);
-  // 3x3 B-spline filter, identical to cubic B-spline evaluation at the texel centre
-  var o = vec4f(0.0);
-  for (var b = -1; b <= 1; b++) { for (var a = -1; a <= 1; a++) {
-    let wt = select(1.0, 4.0, a == 0) * select(1.0, 4.0, b == 0) / 36.0;
-    o += wt * textureLoad(texO, clamp(p + vec2i(a, b), vec2i(0), vec2i(${NX - 1}, ${NY - 1})), 0);
-  } }
-  var x = (f32(i) + 0.5 - NX * 0.5) * DX; var y = (NY * 0.5 - (f32(j) + 0.5)) * DX;
-  if (i == 0) { x = -W * 0.5; } if (i == ${NX - 1}) { x = W * 0.5; }
-  if (j == 0) { y = H * 0.5; } if (j == ${NY - 1}) { y = -H * 0.5; }
-  var q = vec3f(x, y, 0.0) + o.xyz;
-  q.x = clamp(q.x, -W * 0.5, W * 0.5); q.y = clamp(q.y, -H * 0.5, H * 0.5); q.z = min(q.z, DEPTH);
-  return vec4f(q, o.w);
-}
-fn gcoord(vi: u32) -> vec2f { return vec2f(f32(vi % ${NX}u) + 0.5, f32(vi / ${NX}u) + 0.5); }
-
-@vertex fn vs(@builtin(vertex_index) vi: u32) -> V {
-  let q = vert(vi);
-  var o: V; o.pos = u.viewProj * vec4f(q.xyz, 1.0); o.g = gcoord(vi); o.h = q.w;
-  return o;
-}
-struct FO { @location(0) g: vec4f, @builtin(sample_mask) mask: u32 }
-@fragment fn fs(v: V) -> FO {
-  let fw = max(fwidth(v.h), 0.004);
-  let cov = clamp((v.h - H0 - 0.015) / fw + 0.5, 0.0, 1.0);
-  let n = u32(round(cov * 4.0));
-  if (n == 0u) { discard; }
-  var o: FO;
-  o.g = vec4f(floor(v.g.x), fract(v.g.x), floor(v.g.y), fract(v.g.y));
-  var m = array<u32, 5>(0u, 1u, 9u, 11u, 15u);
-  o.mask = m[n];
-  return o;
-}
-
-// top-down orthographic height of the displaced surface (max blend)
-@vertex fn vsTop(@builtin(vertex_index) vi: u32) -> V {
-  let q = vert(vi);
-  var o: V; o.pos = vec4f(q.x / (W * 0.5), q.y / (H * 0.5), 0.5, 1.0); o.g = gcoord(vi); o.h = q.w;
-  o.g.x = q.z;
-  return o;
-}
-@fragment fn fsTop(v: V) -> @location(0) vec4f {
-  if (v.h < H0 + 0.02) { discard; }
-  return vec4f(v.g.x, 0.0, 0.0, 1.0);
-}
-
+const frameWGSL = /* wgsl */`
 struct FV { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) p: vec3f }
 @vertex fn vsFrame(@location(0) p: vec3f, @location(1) n: vec3f) -> FV {
   var o: FV; o.pos = u.viewProj * vec4f(p, 1.0); o.n = n; o.p = p; return o;
@@ -123,6 +61,95 @@ struct FV { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) p
   return vec4f(-2.0, normalize(v.n));
 }
 `;
+
+// ---- wet-cell list: only cells whose B-spline support holds fluid get geometry ----
+export const cullWGSL = COMMON + /* wgsl */`
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var state: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read_write> all_: array<u32>;
+@group(0) @binding(3) var<storage, read_write> vis: array<u32>;
+@group(0) @binding(4) var<storage, read_write> args: array<atomic<u32>, 10>;
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x > ${NX}u || id.y > ${NY}u) { return; }
+  let c = vec2i(id.xy) - vec2i(1);
+  var m = 0.0;
+  for (var b = -1; b <= 2; b++) { for (var a = -1; a <= 2; a++) {
+    let h = textureLoad(state, clamp(c + vec2i(a, b), vec2i(0), vec2i(${NX - 1}, ${NY - 1})), 0).r;
+    if (h < 40.0) { m = max(m, h); }
+  } }
+  if (m <= H0 + 0.01) { return; }
+  let cell = id.x | (id.y << 16u);
+  all_[atomicAdd(&args[1], 1u)] = cell;
+  // conservative frustum test (spikes can lean far from their cell)
+  let p = vec4f((f32(c.x) + 1.0 - NX * 0.5) * DX, (NY * 0.5 - f32(c.y) - 1.0) * DX, 4.0, 1.0);
+  let q = u.viewProj * p;
+  let M = u.viewProj;
+  let mx = 14.0 * length(vec3f(M[0].x, M[1].x, M[2].x));
+  let my = 14.0 * length(vec3f(M[0].y, M[1].y, M[2].y));
+  if (abs(q.x) < q.w + mx && abs(q.y) < q.w + my) { vis[atomicAdd(&args[6], 1u)] = cell; }
+}
+`;
+
+// ---- geometry: fluid mesh (G-buffer + top-down height map) and frame mesh ----
+export const geomWGSL = COMMON + surfWGSL('state') + /* wgsl */`
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var state: texture_2d<f32>;
+@group(0) @binding(2) var<storage, read> cells: array<u32>;
+
+struct V { @builtin(position) pos: vec4f, @location(0) g: vec2f, @location(1) h: f32 }
+
+struct P { q: vec3f, g: vec2f, s: f32 }
+fn vert(vi: u32, ii: u32, n: u32) -> P {
+  let cell = cells[ii];
+  let c = vec2i(i32(cell & 0xffffu), i32(cell >> 16u)) - vec2i(1);
+  let f = vec2f(f32(vi % (n + 1u)), f32(vi / (n + 1u))) / f32(n);
+  // evaluate on the lattice point itself so that neighbouring cells agree exactly
+  let gg = vec2f(c) + 0.5 + f;
+  let g = clamp(gg, vec2f(0.0), vec2f(NX, NY));
+  let p = g - 0.5; let i = floor(p); let fr = p - i;
+  let wx = weights(fr.x); let wy = weights(fr.y);
+  var v = vec3f(0.0);
+  for (var b = 0; b < 4; b++) {
+    var row = vec3f(0.0);
+    for (var a = 0; a < 4; a++) { row += wx[a] * texel(vec2i(i) + vec2i(a - 1, b - 1)); }
+    v += wy[b] * row;
+  }
+  let z = lift(v.x).x;
+  var q = vec3f((g.x - NX * 0.5) * DX + z * v.y, (NY * 0.5 - g.y) * DX + z * v.z, min(z, DEPTH));
+  q.x = clamp(q.x, -W * 0.5, W * 0.5); q.y = clamp(q.y, -H * 0.5, H * 0.5);
+  return P(q, g, v.x);
+}
+
+@vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V {
+  let p = vert(vi, ii, u32(u.sub.x));
+  var o: V; o.pos = u.viewProj * vec4f(p.q, 1.0); o.g = p.g; o.h = p.s;
+  return o;
+}
+struct FO { @location(0) g: vec4f, @builtin(sample_mask) mask: u32 }
+@fragment fn fs(v: V) -> FO {
+  let fw = max(fwidth(v.h), 0.004);
+  let cov = clamp((v.h - H0 - 0.012) / fw + 0.5, 0.0, 1.0);
+  let n = u32(round(cov * 4.0));
+  if (n == 0u) { discard; }
+  var o: FO;
+  o.g = vec4f(floor(v.g.x), fract(v.g.x), floor(v.g.y), fract(v.g.y));
+  var m = array<u32, 5>(0u, 1u, 9u, 11u, 15u);
+  o.mask = m[n];
+  return o;
+}
+
+// top-down orthographic height of the displaced surface (max blend)
+@vertex fn vsTop(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V {
+  let p = vert(vi, ii, 1u);
+  var o: V; o.pos = vec4f(p.q.x / (W * 0.5), p.q.y / (H * 0.5), 0.5, 1.0); o.g = vec2f(p.q.z, 0.0); o.h = p.s;
+  return o;
+}
+@fragment fn fsTop(v: V) -> @location(0) vec4f {
+  if (v.h < H0 + 0.012) { discard; }
+  return vec4f(v.g.x, 0.0, 0.0, 1.0);
+}
+` + frameWGSL;
 
 // ---- separable-ish blur of the height map ----
 export const blurWGSL = /* wgsl */`
@@ -147,13 +174,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 `;
 
 // ---- fullscreen deferred shading ----
-export const shadeWGSL = COMMON + /* wgsl */`
+export const shadeWGSL = COMMON + surfWGSL('texS') + /* wgsl */`
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var gbuf: texture_multisampled_2d<f32>;
 @group(0) @binding(2) var gdepth: texture_depth_multisampled_2d;
-@group(0) @binding(3) var texO: texture_2d<f32>;
-@group(0) @binding(4) var texDx: texture_2d<f32>;
-@group(0) @binding(5) var texDy: texture_2d<f32>;
+@group(0) @binding(3) var texS: texture_2d<f32>;
 @group(0) @binding(6) var zmap: texture_2d<f32>;
 @group(0) @binding(7) var zblur1: texture_2d<f32>;
 @group(0) @binding(8) var zblur2: texture_2d<f32>;
@@ -192,6 +217,31 @@ fn env(d: vec3f, rough: f32) -> vec3f {
   return c;
 }
 
+// What the black liquid mirrors: a dark studio with a few narrow softboxes that fall off across their width.
+fn strip(d: vec3f, c: vec3f, half: vec2f, soft: f32, grad: vec2f) -> f32 {
+  let n = normalize(c);
+  let z = dot(d, n);
+  if (z <= 0.05) { return 0.0; }
+  let r = normalize(cross(vec3f(0.0, 1.0, 0.0), n));
+  let t = cross(n, r);
+  let p = vec2f(dot(d, r), dot(d, t)) / z;
+  let q = p / half;
+  let e = box(p.x, half.x, soft) * box(p.y, half.y, soft);
+  return e * clamp(0.6 + 0.4 * dot(q, grad), 0.08, 1.0) * (1.0 - 0.45 * min(dot(q, q) * 0.5, 1.0));
+}
+fn envF(d: vec3f, rough: f32) -> vec3f {
+  let soft = 0.018 + rough * 0.6;
+  var c = mix(vec3f(0.012, 0.0105, 0.0095), vec3f(0.07, 0.066, 0.062), smoothstep(-0.5, 0.9, d.y));
+  // overhead softbox: hot along its lower edge, fading away upwards
+  c += vec3f(1.0, 0.975, 0.95) * 9.0 * strip(d, vec3f(-0.08, 0.84, 0.54), vec2f(0.80, 0.30), soft, vec2f(0.0, -1.3));
+  c += vec3f(0.92, 0.95, 1.0) * 7.0 * strip(d, vec3f(0.90, 0.10, 0.42), vec2f(0.10, 0.85), soft, vec2f(-1.2, 0.3));
+  c += vec3f(1.0, 0.9, 0.8) * 3.5 * strip(d, vec3f(-0.93, 0.0, 0.34), vec2f(0.12, 0.70), soft, vec2f(1.2, 0.3));
+  c += vec3f(1.0, 0.98, 0.95) * 8.0 * strip(d, vec3f(-0.36, 0.38, 0.85), vec2f(0.10, 0.07), soft, vec2f(0.0, 1.0));
+  // broad scrim round the camera side: a graded sheen that models the faces turned to the viewer
+  c += vec3f(1.5, 1.44, 1.38) * pow(max(dot(d, normalize(vec3f(-0.55, 0.60, 0.58))), 0.0), 5.0);
+  return c;
+}
+
 // ---------- fluid sampling ----------
 fn bspl(t: texture_2d<f32>, g: vec2f) -> vec4f {   // cubic B-spline with 4 bilinear taps; g in cell units
   let p = g - 0.5; let i = floor(p); let f = p - i;
@@ -212,6 +262,8 @@ fn mapUV(p: vec2f) -> vec2f { return vec2f(p.x / W + 0.5, 0.5 - p.y / H); }
 fn hz(p: vec2f) -> f32 { return textureSampleLevel(zmap, lin, mapUV(p), 0.0).r; }
 fn hb1(p: vec2f) -> f32 { return textureSampleLevel(zblur1, lin, mapUV(p), 0.0).r; }
 fn hb2(p: vec2f) -> f32 { return textureSampleLevel(zblur2, lin, mapUV(p), 0.0).r; }
+// C2-smooth height map for ray marching: the raw texels have cliffs that alias into hatching
+fn hs(p: vec2f) -> f32 { return bspl(zmap, mapUV(p) * vec2f(NX, NY)).r; }
 
 // ---------- rear panel ----------
 fn panelLum(p: vec2f) -> vec3f {
@@ -223,68 +275,86 @@ fn panelLum(p: vec2f) -> vec3f {
 }
 fn panelShadowed(p: vec2f) -> vec3f {
   // contact occlusion + soft offset shadow of the light from above-left
-  let contact = smoothstep(0.0, 2.6, hb1(p));
-  let near = smoothstep(0.0, 3.5, hb1(p + vec2f(-0.6, 1.4)));
-  let cast_ = smoothstep(0.0, 3.6, hb2(p + vec2f(-1.6, 3.6)));
+  let b1 = hb1(p);
+  var foot = 0.0;                      // tight seating shadow, only worth sampling next to fluid
+  if (b1 > 0.01) { foot = smoothstep(0.0, 1.6, hs(p + vec2f(-0.15, 0.35))); }
+  let contact = smoothstep(0.0, 2.4, b1);
+  let near = smoothstep(0.0, 3.2, hb1(p + vec2f(-0.7, 1.5)));
+  let cast_ = smoothstep(0.0, 3.4, hb2(p + vec2f(-1.7, 3.8)));
   let wide = smoothstep(0.0, 2.5, hb2(p));
-  let occ = (1.0 - 0.45 * contact) * (1.0 - 0.28 * near) * (1.0 - 0.48 * cast_) * (1.0 - 0.18 * wide);
+  let occ = (1.0 - 0.22 * foot) * (1.0 - 0.50 * contact) * (1.0 - 0.34 * near) * (1.0 - 0.56 * cast_) * (1.0 - 0.22 * wide);
   return panelLum(p) * pow(vec3f(occ), vec3f(0.96, 1.0, 1.06));
 }
 
 fn fresnel(c: f32, f0: f32) -> f32 { let m = 1.0 - clamp(c, 0.0, 1.0); let m2 = m * m; return f0 + (1.0 - f0) * m2 * m2 * m; }
 
-// reflected ray inside the tank: other spikes, the white panel, else out through the glass into the studio
+// reflected ray inside the tank: other spikes, the white panel (grazing, near the base), else the studio.
+// The height map is marched as a soft cone: the penumbra widens with distance, so no step edges show.
 fn traceEnv(P: vec3f, R: vec3f, N: vec3f) -> vec3f {
   let q = u.opt.y;
-  let steps = select(select(16, 11, q < 1.5), 7, q < 0.5);
-  let grow = select(select(1.27, 1.42, q < 1.5), 1.75, q < 0.5);
-  var t = 0.45; var hit = 0.0; var hq = vec3f(0.0);
-  let O = P + N * 0.18;
+  let steps = select(select(11, 9, q < 1.5), 7, q < 0.5);
+  let grow = select(select(1.38, 1.5, q < 1.5), 1.75, q < 0.5);
+  var t = 0.4; var hit = 0.0; var hq = vec3f(0.0);
+  let O = P + N * 0.25;
+  // where the surface overhangs (or the map is smoothed) the start point lies below the map: ignore that much nearby
+  let d0 = max(hs(P.xy) - P.z, 0.0);
   for (var i = 0; i < steps; i++) {
     let Q = O + R * t;
     if (Q.z <= 0.0 || Q.z > DEPTH) { break; }
-    let d = hz(Q.xy) - Q.z;
-    let a = clamp(d / (0.12 + t * 0.10), 0.0, 1.0);
+    let d = hs(Q.xy) - Q.z - d0 * exp(-t * 0.5);
+    let a = smoothstep(-0.1, 0.35 + t * 0.4, d);
     if (a > hit) { hit = a; hq = Q; }
     if (hit >= 1.0) { break; }
-    t = t * grow + 0.05;
+    t = t * grow + 0.08;
   }
-  var far: vec3f;
-  let out_ = env(R, 0.06);
+  var far = envF(R, 0.02);
   if (R.z < 0.0) {
     let tp = O.z / max(-R.z, 1e-3);
     let pp = O.xy + R.xy * tp;
     let inside = box(pp.x, W * 0.5, 1.0) * box(pp.y, H * 0.5, 1.0);
-    let pc = panelShadowed(pp) * 0.85;
-    let side = vec3f(0.30, 0.29, 0.27);
-    far = mix(side, pc, inside);
-    far = mix(out_, far, smoothstep(0.0, 0.14, -R.z));
-  } else { far = out_; }
+    let pick = smoothstep(0.02, 0.3, -R.z) * (1.0 - smoothstep(0.45, 0.95, -R.z) * 0.6) * exp(-max(P.z - 0.5, 0.0) / 2.2);
+    far = mix(far, panelShadowed(pp) * 0.8, inside * pick);
+  }
   if (hit > 0.0) {
     // neighbouring fluid: black with a weak second bounce off its own surface
     let e = 0.6;
-    let gx = hz(hq.xy + vec2f(e, 0.0)) - hz(hq.xy - vec2f(e, 0.0));
-    let gy = hz(hq.xy + vec2f(0.0, e)) - hz(hq.xy - vec2f(0.0, e));
+    let gx = hs(hq.xy + vec2f(e, 0.0)) - hs(hq.xy - vec2f(e, 0.0));
+    let gy = hs(hq.xy + vec2f(0.0, e)) - hs(hq.xy - vec2f(0.0, e));
     let n2 = normalize(vec3f(-gx, -gy, 2.0 * e));
     let R2 = reflect(R, n2);
-    let c2 = env(R2, 0.15) * fresnel(dot(n2, -R), 0.03) + vec3f(0.004, 0.0035, 0.003);
+    let c2 = envF(R2, 0.1) * fresnel(dot(n2, -R), 0.035) + vec3f(0.003, 0.0026, 0.0022);
     far = mix(far, c2, hit);
   }
   return far;
 }
 
 fn shadeFluid(g: vec2f, V: vec3f) -> vec3f {
-  let O = bspl(texO, g);
-  let Dx = bspl(texDx, g).xyz; let Dy = bspl(texDy, g).xyz;
+  // exact value and derivatives of the surface the mesh approximates
+  let p = g - 0.5; let i = floor(p); let f = p - i;
+  let wx = weights(f.x); let wy = weights(f.y); let dwx = dweights(f.x); let dwy = dweights(f.y);
+  var v = vec3f(0.0); var vx = vec3f(0.0); var vy = vec3f(0.0);
+  for (var b = 0; b < 4; b++) {
+    var row = vec3f(0.0); var drow = vec3f(0.0);
+    for (var a = 0; a < 4; a++) {
+      let s = texel(vec2i(i) + vec2i(a - 1, b - 1));
+      row += wx[a] * s; drow += dwx[a] * s;
+    }
+    v += wy[b] * row; vx += wy[b] * drow; vy += dwy[b] * row;
+  }
+  vx /= DX; vy /= -DX;                 // per mm; texel y runs downwards
+  let L = lift(v.x);
+  let z = L.x;
+  let zx = L.y * vx.x; let zy = L.y * vy.x;
   let xy = vec2f((g.x - NX * 0.5) * DX, (NY * 0.5 - g.y) * DX);
-  let P = vec3f(xy, 0.0) + O.xyz;
-  var N = cross(vec3f(1.0, 0.0, 0.0) + Dx, vec3f(0.0, 1.0, 0.0) + Dy);
-  N = normalize(N + vec3f(0.0, 0.0, 1e-4));
+  let P = vec3f(xy + z * v.yz, min(z, DEPTH));
+  let Qx = vec3f(1.0 + zx * v.y + z * vx.y, zx * v.z + z * vx.z, zx);
+  let Qy = vec3f(zy * v.y + z * vy.y, 1.0 + zy * v.z + z * vy.z, zy);
+  var N = normalize(cross(Qx, Qy) + vec3f(0.0, 0.0, 1e-5));
   let ndv = dot(N, V);
   if (ndv < 0.04) { N = normalize(N + V * (0.04 - ndv)); }   // folded / grazing: keep a valid reflection
   let NV = max(dot(N, V), 0.04);
   let R = reflect(-V, N);
-  let h = max(O.w, H0);
+  let h = max(v.x, H0);
 
   // ambient occlusion between spikes
   let q = P + N * 1.6;
@@ -293,91 +363,99 @@ fn shadeFluid(g: vec2f, V: vec3f) -> vec3f {
   let occ2 = clamp((hb2(q2.xy) - q2.z + 0.5) / 4.0, 0.0, 1.0);
   let ao = (1.0 - 0.75 * occ1) * (1.0 - 0.5 * occ2);
 
-  let F = min(fresnel(NV, 0.032), 0.55);
-  var spec = traceEnv(P, R, N) * F * mix(1.0, ao, 0.45);
-  // broad oily lobe
-  spec += env(normalize(mix(R, N, 0.25)), 0.45) * F * 0.08 * ao;
+  let F = min(fresnel(NV, 0.04), 0.6);
+  let spec = traceEnv(P, R, N) * F * mix(1.0, ao, 0.35);
 
   // body: nearly black, a whisper of brown from bounce light
-  var col = vec3f(0.0042, 0.0032, 0.0028) * (0.4 + 0.6 * ao) + spec;
+  var col = vec3f(0.0036, 0.0028, 0.0024) * (0.4 + 0.6 * ao) + spec;
 
   // thin films transmit the backlight as dark amber
   let thick = max(h - 0.15, 0.0) / max(N.z, 0.5);
   let T = exp(-thick * vec3f(4.5, 7.5, 11.0));
-  col += panelShadowed(xy) * T * 0.4 * (1.0 - F);
+  col += panelShadowed(xy) * T * 0.3 * (1.0 - F);
   return col;
 }
 
 // ---------- electromagnets behind the panel ----------
-// capped cylinder along z (caps at z0<z1); front face and side only, updates the nearest hit
-fn cyl(ro: vec3f, rd: vec3f, c: vec2f, r: f32, z0: f32, z1: f32, mat: f32, best: ptr<function, vec4f>, bm: ptr<function, f32>) {
-  let o = ro.xy - c;
-  let tc = (z1 - ro.z) / rd.z;
-  let q = o + rd.xy * tc;
-  if (dot(q, q) <= r * r) {
-    if (tc > 0.0 && tc < (*best).x) { *best = vec4f(tc, 0.0, 0.0, 1.0); *bm = mat; }
-    return;
-  }
-  let A = dot(rd.xy, rd.xy); let B = dot(o, rd.xy); let D = B * B - A * (dot(o, o) - r * r);
-  if (D <= 0.0 || A < 1e-7) { return; }
-  let t = (-B - sqrt(D)) / A;
-  let z = ro.z + rd.z * t;
-  if (t > 0.0 && t < (*best).x && z >= z0 && z <= z1) { *best = vec4f(t, (o + rd.xy * t) / r, 0.0); *bm = mat; }
+// Pot magnets: steel cup (return ring RING_IN..RING_OUT), copper winding, iron centre pole. Antialiased analytically:
+// px is the pixel footprint in mm; material boundaries are filtered and each silhouette gets partial coverage.
+const POLE_Z = ${POLE_Z.toFixed(2)}; const RING_IN = ${RING_IN.toFixed(2)}; const RING_OUT = ${RING_OUT.toFixed(2)};
+const CORE_R = 2.7;
+// cheap room for the metal behind the panel: the same overhead box and right strip, without their rectangles
+fn envMetal(d: vec3f) -> vec3f {
+  let a = max(dot(d, vec3f(-0.12, 0.83, 0.54)), 0.0); let b = max(dot(d, vec3f(0.82, 0.08, 0.56)), 0.0);
+  let a4 = a * a * a * a; let b4 = b * b * b * b; let b16 = b4 * b4 * b4 * b4;
+  return vec3f(0.07, 0.062, 0.055) + vec3f(0.08) * max(d.y, 0.0) + vec3f(2.2, 2.15, 2.1) * a4 * a4 * a4 + vec3f(1.6, 1.68, 1.8) * b16;
 }
-fn curAt(p: vec2f) -> f32 {
-  let gx = i32(clamp(round(p.x / ${PITCH}.0 + ${(COLS - 1) / 2}.0), 0.0, ${COLS - 1}.0));
-  let gy = i32(clamp(round(p.y / ${PITCH}.0 + ${(ROWS - 1) / 2}.0), 0.0, ${ROWS - 1}.0));
-  return currents[(${ROWS - 1} - gy) * ${COLS} + gx];
-}
-fn magnets(ro: vec3f, rd: vec3f) -> vec3f {
-  var best = vec4f((-23.0 - ro.z) / rd.z, 0.0, 0.0, 1.0); var mat = 2.0;
-  var prev = vec2f(-100.0);
-  for (var k = 0; k < 3; k++) {       // coils under the ray at three depths (orbit angle is limited)
-    let zs = -5.0 - 8.0 * f32(k);
-    let q = ro.xy + rd.xy * ((zs - ro.z) / rd.z);
-    let id = clamp(round(q / 14.0 + vec2f(9.0, 4.0)), vec2f(0.0), vec2f(18.0, 8.0));
-    if (all(id == prev)) { continue; }
-    prev = id;
-    let c = (id - vec2f(9.0, 4.0)) * 14.0;
-    cyl(ro, rd, c, 5.8, -21.0, -4.5, 0.0, &best, &mat);
-    cyl(ro, rd, c, 2.7, -21.0, -2.4, 1.0, &best, &mat);
+fn curAt(id: vec2f) -> f32 { return currents[(${ROWS - 1} - i32(id.y)) * ${COLS} + i32(id.x)]; }
+fn aaStep(edge: f32, x: f32, px: f32) -> f32 { return clamp((x - edge) / px + 0.5, 0.0, 1.0); }
+fn capFace(q: vec2f, rd: vec3f, cur: f32, px: f32) -> vec3f {
+  let r = length(q);
+  let dir = q / max(r, 1e-3);
+  let hot = vec3f(1.0, 0.33, 0.06) * cur * cur;
+  let L = normalize(vec3f(-0.3, 0.6, 0.75));
+  let steel = vec3f(0.10, 0.105, 0.115);
+  let ww = aaStep(CORE_R, r, px); let wr = aaStep(RING_IN, r, px);
+  var col = vec3f(0.0);
+  if (ww < 1.0) {   // centre pole: turned iron with a fixing screw
+    let n0 = normalize(vec3f(q * 0.12, 1.0));
+    var pole = steel * (0.3 + 0.7 * max(dot(n0, L), 0.0)) + envMetal(reflect(rd, n0)) * 0.22 + hot * 0.06;
+    pole *= 0.93 + 0.07 * mix(cos(r * 11.0), 0.0, clamp(px * 3.5 - 0.3, 0.0, 1.0));
+    col = mix(vec3f(0.012), pole, aaStep(0.6, r, px)) * (1.0 - ww);
   }
-  let p = ro + rd * best.x;
-  let n = best.yzw;
-  let m = vec2f(0.0, mat);
-  let cur = curAt(p.xy);
-  let R = reflect(rd, n);
-  let cx = (fract(p.x / ${PITCH}.0 + 0.5) - 0.5) * ${PITCH}.0;
-  let cy = (fract(p.y / ${PITCH}.0 + 0.5) - 0.5) * ${PITCH}.0;
-  let r = length(vec2f(cx, cy));
-  let diff = 0.25 + 0.75 * max(dot(n, normalize(vec3f(-0.3, 0.6, 0.75))), 0.0);
-  let hot = vec3f(1.0, 0.33, 0.06);
-  var col: vec3f;
-  if (m.y < 0.5) {
-    // copper turns: rings on the end face, layers along the side
-    let s = select(p.z, r, n.z > 0.6);
-    let fw = length(p - ro) * length(u.up.xyz) * 2.0 * u.res.w;
-    let turns = mix(0.5 + 0.5 * cos(s * 7.5), 0.5, clamp(fw * 3.5 - 0.35, 0.0, 1.0));
+  if (ww > 0.0 && wr < 1.0) {   // winding: concentric copper turns, crowned
+    let turns = mix(0.5 + 0.5 * cos(r * 9.0), 0.5, clamp(px * 3.0 - 0.3, 0.0, 1.0));
+    let crown = clamp((r - 0.5 * (CORE_R + RING_IN)) / (0.5 * (RING_IN - CORE_R)), -1.0, 1.0);
+    let nw = normalize(vec3f(dir * crown * 0.7, 1.0));
     let cu = vec3f(0.92, 0.45, 0.22);
-    col = cu * (0.10 + 0.22 * diff) * (0.55 + 0.6 * turns) + env(R, 0.2) * cu * 0.22 * (0.4 + turns);
-    col += hot * cur * cur * (0.7 + 0.9 * turns) * 1.25;
-    if (n.z > 0.6) {   // black bobbin flange round the winding
-      col = mix(col, vec3f(0.012) + env(R, 0.15) * 0.05 + hot * cur * cur * 0.08, smoothstep(4.95, 5.15, r));
-      col *= 0.55 + 0.45 * smoothstep(2.7, 3.5, r);
-    }
-  } else if (m.y < 1.5) {
-    // turned iron pole face
-    col = vec3f(0.07, 0.074, 0.082) * diff + env(reflect(rd, normalize(n + vec3f(cx, cy, 0.0) * 0.16)), 0.2) * 0.22;
-    col *= 0.9 + 0.1 * cos(r * 9.0);
-    col *= 1.0 - 0.8 * (1.0 - smoothstep(0.45, 0.75, r)) * step(0.6, n.z);
-    col += hot * cur * 0.08;
-  } else {
-    col = vec3f(0.016, 0.03, 0.028) + env(R, 0.4) * 0.03;
-    let q = clamp(1.0 - (r - 5.6) / 1.4, 0.0, 1.0); let near = q * q;
-    col += hot * cur * cur * 0.6 * near;
-    col *= 0.55 + 0.45 * smoothstep(5.6, 7.5, r);
+    var w = cu * (0.06 + 0.2 * max(dot(nw, L), 0.0)) * (0.55 + 0.6 * turns) + envMetal(reflect(rd, nw)) * cu * 0.2 * (0.4 + turns);
+    w += hot * (0.7 + 0.9 * turns) * 1.25;
+    w *= 1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.7, min(r - CORE_R, RING_IN - r)));   // shaded in the slot
+    col += w * ww * (1.0 - wr);
+  }
+  if (wr > 0.0) {   // cup rim: ground steel ring with rounded edges
+    let t = clamp((r - 0.5 * (RING_IN + RING_OUT)) / (0.5 * (RING_OUT - RING_IN)), -1.0, 1.0);
+    let nr = normalize(vec3f(dir * t * t * t * 1.4, 1.0));
+    col += (steel * (0.5 + 0.8 * max(dot(nr, L), 0.0)) + envMetal(reflect(rd, nr)) * 0.3 + hot * 0.05) * wr;
   }
   return col;
+}
+fn magnets(ro: vec3f, rd: vec3f) -> vec3f {
+  let px = max(length((u.eye.xyz - ro) - rd * ((ro.z - POLE_Z) / rd.z)) * 2.0 * length(u.up.xyz) * u.res.w, 0.02);
+  var col = vec3f(0.0); var left = 1.0;     // front to back, until the pixel is covered
+  var prev = vec2f(-100.0);
+  for (var k = 0; k < 3; k++) {       // cups under the ray at three depths (orbit angle is limited)
+    let g = ro.xy + rd.xy * ((-4.0 - 8.0 * f32(k) - ro.z) / rd.z);
+    let id = clamp(round(g / ${PITCH}.0 + vec2f(${(COLS - 1) / 2}.0, ${(ROWS - 1) / 2}.0)), vec2f(0.0), vec2f(${COLS - 1}.0, ${ROWS - 1}.0));
+    if (all(id == prev)) { continue; }
+    prev = id;
+    let c = (id - vec2f(${(COLS - 1) / 2}.0, ${(ROWS - 1) / 2}.0)) * ${PITCH}.0;
+    let cur = curAt(id);
+    let o = ro.xy - c;
+    let qf = o + rd.xy * ((POLE_Z - ro.z) / rd.z);
+    let face = 1.0 - aaStep(RING_OUT, length(qf), px);
+    if (face > 0.0) { col += capFace(qf, rd, cur, px) * face * left; left *= 1.0 - face; }
+    if (left < 0.01) { return col; }
+    // side of the cup: distance of the ray (in projection) from the axis gives its coverage
+    let A = max(dot(rd.xy, rd.xy), 1e-7); let B = dot(o, rd.xy);
+    let miss = sqrt(max(dot(o, o) - B * B / A, 0.0));
+    let ts = (-B - sqrt(max(B * B - A * (dot(o, o) - RING_OUT * RING_OUT), 0.0))) / A;
+    let zs = ro.z + rd.z * ts;
+    let side = (1.0 - aaStep(RING_OUT, miss, px)) * aaStep(-21.0, zs, px) * (1.0 - aaStep(POLE_Z, zs, px));
+    if (side > 0.0) {
+      let nrm = vec3f((o + rd.xy * ts) / RING_OUT, 0.0);
+      let diff = 0.25 + 0.75 * max(dot(nrm, normalize(vec3f(-0.3, 0.6, 0.75))), 0.0);
+      var s = vec3f(0.07, 0.074, 0.082) * diff + envMetal(reflect(rd, normalize(nrm))) * 0.12;
+      s += vec3f(1.0, 0.33, 0.06) * cur * cur * 0.04;
+      col += s * (0.45 + 0.55 * smoothstep(-21.0, -8.0, zs)) * side * left; left *= 1.0 - side;
+      if (left < 0.01) { return col; }
+    }
+  }
+  // back plate
+  let back = ro.xy + rd.xy * ((-23.0 - ro.z) / rd.z);
+  let cell = (fract(back / ${PITCH}.0 + 0.5) - 0.5) * ${PITCH}.0;
+  let plate = vec3f(0.016, 0.03, 0.028) + envMetal(reflect(rd, vec3f(0.0, 0.0, 1.0))) * 0.03;
+  return col + plate * (0.55 + 0.45 * smoothstep(RING_OUT, RING_OUT + 2.0, length(cell))) * left;
 }
 
 // ---------- tank, frame, backdrop ----------
@@ -504,7 +582,7 @@ fn throughGlass(col: vec3f, ro: vec3f, rd: vec3f) -> vec3f {
       let p = ro.xy + rd.xy * t;
       if (abs(p.x) <= W * 0.5 + 0.6 && abs(p.y) <= H * 0.5 + 0.6) {
         inside = true;
-        c = panelShadowed(p);
+        if (u.opt.x < 0.99) { c = panelShadowed(p); } else { c = panelLum(p) * 0.6; }
         if (u.opt.x > 0.001) {
           let behind = magnets(ro, rd) + panelLum(p) * 0.012;
           c = mix(c, behind * mix(1.0, smoothstep(0.0, 2.0, hb1(p)) * -0.25 + 1.0, 0.5), u.opt.x * 0.97);
