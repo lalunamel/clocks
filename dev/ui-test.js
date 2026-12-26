@@ -441,6 +441,38 @@ await run(`app.settings.toggle(false); app.setMode('freeform')`);
 await run('T.sleep(1200)');
 await shot('ui-phone-freeform.png');
 
+// ---------------------------------------------------------------- the demos page
+await run('app.settings.toggle(true)');
+check('the settings link to the demos', await run(`document.getElementById('demosLink').getAttribute('href') === 'demos.html'`));
+await run(`localStorage.setItem('ferrofluid.tank', '{"depth":6,"grid":"25x12"}')`);
+await size(1280, 720);
+await send('Page.navigate', { url: new URL('demos.html', URL0 + 'x').href });
+const until = async code => { for (let i = 0; i < 300; i++) { if (await run(`!!(${code})`).catch(() => false)) return true; await sleep(100); } return false; };
+await until('window.demos && demos.ready');
+const text = () => run(`document.getElementById('readouts').innerText.replace(/\\n/g, ' ')`);
+const tab = id => run(`document.querySelector('#tabs [data-id=${id}]').click()`);
+const press = sel => run(`document.querySelector(${JSON.stringify(sel)}).click()`);
+check('demos open in the standard tank, on the film, with a link back', await run(`(async () => { const c = await import('./src/config.js'); return c.GRID === '19x9' && c.DEPTH === 10 && demos.scene === 'film' && document.getElementById('back').getAttribute('href') === './'; })()`));
+await until('demos.t > 4');
+r = await text(); await press('#controls .toggle'); await until('/100 %/.test(document.getElementById("readouts").innerText)'); const r2 = await text();
+check('film: tiles sleep, and all wake with sleeping off', +/AWAKE (\d+)/.exec(r)[1] < 40 && /AWAKE 100/.test(r2), `${r} | ${r2}`);
+for (const id of ['shape', 'sensing', 'glass', 'smoothing']) {
+  await tab(id); await until('demos.t > 2.5');
+  r = await run(`({ scene: demos.scene, t: demos.t, controls: document.querySelectorAll('#controls button, #controls input, #controls select').length, rows: document.querySelectorAll('#readouts dt').length, hash: location.hash })`);
+  check(`demo ${id} runs with its controls`, r.scene === id && r.controls > 0 && r.rows > 0 && r.hash === `#${id}`, JSON.stringify(r));
+}
+await press('[data-value=off]'); await until('demos.t > 6');
+r = +/ROUGHNESS (\d+)/i.exec(await text())[1];
+await press('[data-value=normal]'); await press('#restart'); await until('demos.t > 3 && demos.t < 4');
+const smooth = +/ROUGHNESS (\d+)/i.exec(await text())[1];
+check('smoothing: off roughens the surface, Restart with it normal is smooth', r > 1000 && smooth < 100, `${r} um, then ${smooth} um`);
+r = await run(`(async () => { const a = demos.frames; document.getElementById('stage').style.display = 'none'; await new Promise(f => setTimeout(f, 500)); const b = demos.frames; await new Promise(f => setTimeout(f, 500)); const c = demos.frames; document.getElementById('stage').style.display = ''; return [a, b, c]; })()`);
+check('nothing is simulated while the tank is out of sight', r[2] === r[1], JSON.stringify(r));
+await size(375, 812, true); await sleep(500);
+r = await run(`({ wide: document.documentElement.scrollWidth, card: document.getElementById('card').getBoundingClientRect().toJSON(), stage: document.getElementById('stage').clientHeight })`);
+check('375 px: demos fit', r.wide <= 375 && r.card.right <= 375 && r.card.bottom <= 812 && r.stage > 200, JSON.stringify(r));
+await run('localStorage.clear()');
+
 check('no console errors or warnings', problems.length === 0, problems.slice(0, 5).join(' | '));
 console.log(failures ? `${failures} FAILED` : 'all ui checks passed');
 finish();

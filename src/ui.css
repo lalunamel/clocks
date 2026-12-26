@@ -118,6 +118,7 @@ button:disabled { opacity: .35; cursor: default; }
 #settings dl output { color: var(--ink); text-transform: none; }
 #settings output { text-transform: none; }
 #defaults { width: 100%; border: 1px solid var(--rule); }
+#demosLink { display: block; padding: 8px 0 0; color: var(--ink); text-align: center; letter-spacing: .08em; text-transform: uppercase; }
 
 @media (max-width: 720px), (pointer: coarse) {
   #panel { width: calc(100vw - 16px); }

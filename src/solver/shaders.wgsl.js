@@ -5,7 +5,7 @@ export const COARSE = 4, CNX = 160, CNY = 80;
 export const ZS = [0, 2, 4, 7]; // mm: heights at which the applied field is sampled, then fitted by a cubic in h
 
 export const UNIFORMS = ['nx','ny','dx','dt', 'rho','sigma','drhog','selfK', 'hstar','contactC','glassH','glassA',
-  'drag0','filmNu','nu','umax', 'satK','mref','Ms','lang', 'w1','w2','w3','w4', 'w5','wlap','H0','handS', 'handX','handY','linear','fluxDt', 'deepH','invMb2','kap','s0', 'mb','contactM','indLo','indHi', 'glassZ','hsDrag', 'backK','alt'];
+  'drag0','filmNu','nu','umax', 'satK','mref','Ms','lang', 'w1','w2','w3','w4', 'w5','wlap','H0','handS', 'handX','handY','linear','fluxDt', 'deepH','invMb2','kap','s0', 'mb','contactM','indLo','indHi', 'glassZ','hsDrag', 'backK','alt','allAwake'];
 
 const U = `struct U { ${UNIFORMS.map(n => n + ':f32').join(', ')} };
 @group(0) @binding(0) var<uniform> u: U;
@@ -178,7 +178,7 @@ export const compact = `${U}
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
   let t = g.x; if (t >= ${TX * TY}u) { return; }
   let c = vec2i(i32(t % ${TX}u), i32(t / ${TX}u));
-  var a = select(0u, 1u, u.linear > 0.5);
+  var a = select(0u, 1u, u.linear > 0.5 || u.allAwake > 0.5);
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
       let q = c + vec2i(x, y); if (q.x < 0 || q.y < 0 || q.x >= ${TX} || q.y >= ${TY}) { continue; }
@@ -459,7 +459,7 @@ ${SPARSE_MAIN} let e = cl(p+vec2i(1,0)); let s = cl(p+vec2i(0,1));
 // The floor also sets how fast the 2-3 cell modes are. At 0.03 they were fast enough to be pumped by the self-field, which
 // is re-evaluated only every few substeps, and moving fluid came out dotted (dev/ripple.sh: 350 um rms, now 5).
 export const EPS = 0.005;
-export const blur = (dir) => `${sparse(3)}
+export const blur = (dir, eps = EPS) => `${sparse(3)}
 @group(0) @binding(0) var S: texture_2d<f32>;
 @group(0) @binding(1) var o: texture_storage_2d<rg32float,write>;
 ${dir === 'y' ? '@group(0) @binding(2) var R: texture_2d<f32>;' : ''}
@@ -467,7 +467,7 @@ fn at(p: vec2i) -> vec2f { return textureLoad(S, clamp(p, vec2i(0), vec2i(textur
 ${SPARSE_MAIN}
   let d = vec2i(${dir === 'x' ? '1, 0' : '0, 1'});
   var s = (6.0*at(p) + 4.0*(at(p+d) + at(p-d)) + at(p+2*d) + at(p-2*d))/16.0;
-  ${dir === 'y' ? `s += textureLoad(R, p, 0).xy*${EPS};` : ''}
+  ${dir === 'y' ? `s += textureLoad(R, p, 0).xy*${eps};` : ''}
   textureStore(o, p, vec4f(s, 0.0, 0.0));
 }`;
 

@@ -30,7 +30,7 @@ export async function createSolver(device, opts = {}) {
   const volB = buf(NMAG * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
   const statB = buf(NY * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
   const NT = W.TX * W.TY;
-  const flagB = buf(NT * 4, GPUBufferUsage.STORAGE), prevB = buf(NT * 4, GPUBufferUsage.STORAGE);
+  const flagB = buf(NT * 4, GPUBufferUsage.STORAGE), prevB = buf(NT * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
   const listB = buf(NT * 4, GPUBufferUsage.STORAGE), deadB = buf(NT * 4, GPUBufferUsage.STORAGE);
   const clistB = buf(NT, GPUBufferUsage.STORAGE);
   const argB = buf(36, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
@@ -55,6 +55,8 @@ export async function createSolver(device, opts = {}) {
     blurX: W.blur('x'), blurY: W.blur('y'), velocity: W.velocity, flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: W.energy };
   [1, 2, 3, 4, 5, 6].forEach(l => code['collapse' + l] = W.collapse(W.FARW[l - 1], l < 6));
   [1, 2, 3, 4, 5].forEach(l => code['band' + l] = W.collapse(W.BAND.w[l - 1], l < 5));
+  // for the demos page: the smoother with the floor it used to have (moving fluid came out dotted with it)
+  if (opts.demo) code.blurYfloor = W.blur('y', 0.03);
   const pl = Object.fromEntries(await Promise.all(Object.entries(code).map(async ([n, c]) =>
     [n, await mk(c, n)])));
   const bg = (p, res) => device.createBindGroup({ layout: pl[p].getBindGroupLayout(0),
@@ -84,8 +86,14 @@ export async function createSolver(device, opts = {}) {
     stats: two(i => bg('stats', [U, S[i], statB])),
     energy: two(i => bg('energy', [U, S[i], Lf, Pc, prevB, enB])),
   };
+  if (opts.demo) {
+    G.blurYfloor = bg('blurYfloor', [A[1], A[2], A[0], listB]);
+    G.velocityRaw = two(i => bg('velocity', [U, S[i], A[0], S[1 - i], listB]));      // the acceleration unsmoothed
+  }
   const err = await device.popErrorScope(); if (err) throw new Error(err.message);
 
+  // experiments (demos page); the defaults are the simulation as it is. smoother: 'normal' | 'floor' | 'off' (with opts.demo)
+  const options = { sleep: true, smoother: 'normal' };
   const currents = new Float32Array(NMAG);
   let cur = 0, fieldDirty = true, uniformField = null, hand = { x: 0, y: 0, strength: 0 }, lastKey = '';
   const uArr = new Float32Array(W.UNIFORMS.length);
@@ -101,7 +109,7 @@ export async function createSolver(device, opts = {}) {
       hsDrag: 12 * p.nu * 1e6 * (1 / (DEPTH * DEPTH) - 1 / 100), drag0: p.drag, filmNu: p.filmNu, nu: p.nu,
       umax: 0.23 * DX * 1e-3 / fluxDt, invMb2: 1 / (p.mbFrac * p.Ms * DX * 1e-3) ** 2, mb: p.mbFrac * p.Ms, s0: p.indSat,
       kap: MU0 * (p.mbFrac * p.Ms) ** 2 * p.muR * (p.muR - 1) / (2 * (p.muR + 1) ** 2) * p.induced / (2 * 2 * Math.PI / p.lambdaC) * (p.selfScale ?? 1), mref: p.wetRef, Ms: p.Ms, lang: 3 * (p.muR - 1) / p.Ms,
-      backK, alt: p.polarity === 'alternate' ? 1 : 0, 
+      backK, alt: p.polarity === 'alternate' ? 1 : 0, allAwake: options.sleep ? 0 : 1, 
       H0: p.H0, handS: hand.strength, handX: hand.x, handY: hand.y, linear, fluxDt, deepH: p.deepH,
     };
     W.UNIFORMS.forEach((n, i) => uArr[i] = v[n] || 0);
@@ -141,8 +149,10 @@ export async function createSolver(device, opts = {}) {
   const clearT = () => device.queue.writeTexture({ texture: Q }, zeroQ, { bytesPerRow: NX * 2 }, [NX / 2, NY / 2]);
   function substep(pass) {
     sparse(pass, 'pressure', G.pressure[cur]);
-    sparse(pass, 'accel', G.accel[cur]); sparse(pass, 'blurX', G.blurX); sparse(pass, 'blurY', G.blurY);
-    sparse(pass, 'velocity', G.velocity[cur]); cur ^= 1;
+    sparse(pass, 'accel', G.accel[cur]);
+    const raw = options.smoother === 'off' && G.velocityRaw;
+    if (!raw) { const y = options.smoother === 'floor' && G.blurYfloor ? 'blurYfloor' : 'blurY'; sparse(pass, 'blurX', G.blurX); sparse(pass, y, G[y]); }
+    sparse(pass, 'velocity', raw ? G.velocityRaw[cur] : G.velocity[cur]); cur ^= 1;
     for (let k = 0; k < PARAMS.fluxSteps; k++) { sparse(pass, 'flux', G.flux[cur]); cur ^= 1; }
   }
 
@@ -162,6 +172,7 @@ export async function createSolver(device, opts = {}) {
 
   const api = {
     stateTexture: out,
+    options,
     // the applied field itself, for the field view: per node of a COARSE-cell grid (row 0 at the top), one vec4 (Hx, Hy, Hz,
     // |H|) in A/m per sample height ZS, y up. Rewritten only when the coils or the hand magnet change.
     field: { buffer: hB, nx: W.CNX, ny: W.CNY, cell: W.COARSE * DX, z: W.ZS, version: 0 },
@@ -259,6 +270,11 @@ export async function createSolver(device, opts = {}) {
       let pot = 0, self = 0, kin = 0;
       for (let j = 0; j < NY; j++) { pot += d[4 * j]; self += d[4 * j + 1]; kin += d[4 * j + 2]; }
       return { pot: pot * 1e6, self: self * 1e6, kin: kin * 1e6, total: (pot + self) * 1e6 };
+    },
+    /** one flag per 8 x 8 tile (row 0 at the top): 1 where the last step simulated it */
+    async tileFlags() {
+      const d = await readback((enc, dst) => enc.copyBufferToBuffer(prevB, 0, dst, 0, NT * 4), NT * 4);
+      return new Uint32Array(d.buffer);
     },
     async activeTiles() {
       const d = await readback((enc, dst) => enc.copyBufferToBuffer(argB, 0, dst, 0, 36), 36);

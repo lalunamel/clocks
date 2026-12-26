@@ -264,7 +264,7 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     el('dt', {}, 'Critical spike spacing ', el('span', { textContent: 'λc' })), el('dd', {}, lambda),
     el('dt', {}, 'Critical magnetisation ', el('span', { textContent: 'Mc' })), el('dd', {}, mc));
   const defaults = el('button', { type: 'button', id: 'defaults', textContent: 'Reset to defaults', onclick: () => reset() });
-  root.append(el('header', {}, el('h2', { textContent: 'Settings' }), close), body, el('footer', {}, derived, defaults));
+  root.append(el('header', {}, el('h2', { textContent: 'Settings' }), close), body, el('footer', {}, derived, defaults, el('a', { href: 'demos.html', id: 'demosLink', textContent: 'How it works (live demos)' })));
 
   function toggle(open = root.hidden) {
     root.hidden = !open;

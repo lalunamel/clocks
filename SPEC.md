@@ -184,3 +184,26 @@ Drawn on the back panel, behind the fluid, from the solver's own field buffer (`
   fluid to spike.
 * Cost: the picture is baked into a texture (5 texels/mm) when the field or a parameter changes, at most every other frame.
   At 2048x1536: about 0.2 ms of GPU unchanged, 0.55 ms redrawn every frame, nothing when off.
+
+## Magnet shapes and polarity (`src/magnets.js`, Settings > Magnets; `?p={"magShape":"ring"}`)
+"Style default" is the style's own disc and return ring. The others (plain rod, pot, wide square, narrow tip, ring, bars)
+are uniform surface charge on the pole face at the same strength `H0`, radial ones by table, rectangles in closed form
+(2D table, `fieldCoarseRect`). Lateral sizes are for the 14 mm pitch and scale with it. Polarity "alternate" flips the sign
+in a checkerboard, in the field shader only (controller currents stay positive). The default shader text is kept word for
+word (the Metal compiler's arithmetic depends on it); variants are separate pipelines. The fluid's own magnetisation still
+uses |H| and treats M as normal to the glass, so where the field lies in the plane (checkerboard) it is overstated.
+
+## Movement settings (Settings > Clock, slug transport only)
+Slug length `span`, fluid per slug `maxClaim`, crossfade `fallFrom` (`fallBy` = +0.4), `launchGap`, current ramp (`slew`,
+shown as ms for a full coil). Extreme values are allowed to spoil the digits; the defaults recover them.
+
+## Fluid recipe (`src/fluid.js`)
+Concentration (nominal 2.1 vol % Ferrolic, 3.1 Spiky) moves Ms, muR, density and viscosity; surfactant (1 = usual dose)
+moves surface tension and wetting angle. Both are exact at the style defaults. The rows they set can then be changed by
+hand. `poolHeight` is shown as "Total fluid" and applies on refill.
+
+## Demos (`demos.html`, `src/demos/`; linked from the settings footer)
+Five scenes on one solver, always in the 19x9, 10 mm tank: film and sleeping tiles, magnet shape, volume sensing, front
+glass stiffness, acceleration smoothing. Only the chosen scene is simulated. `createSolver(device, {demo: true})` adds
+`options.sleep` and `options.smoother` ('normal' | 'floor' | 'off'); the defaults are the simulation as it is.
+`dev/identity.html` checks that the default simulation is unchanged bit for bit.

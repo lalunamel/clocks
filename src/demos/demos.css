@@ -1,0 +1,36 @@
+body.demos { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.demos header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 6px 10px; border-bottom: 1px solid var(--rule); }
+.demos h1, .demos h2 { margin: 0; font: inherit; letter-spacing: .14em; text-transform: uppercase; }
+.demos a { color: var(--dim); letter-spacing: .08em; text-transform: uppercase; padding: 8px 0; }
+.demos #tabs { display: flex; flex-wrap: wrap; margin-left: auto; }
+.demos main { flex: 1; min-height: 0; display: flex; }
+.demos #stage { position: relative; flex: 1; min-width: 0; min-height: 0; }
+.demos #view, .demos #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+.demos #view { cursor: default; touch-action: auto; }
+.demos #overlay { pointer-events: none; }
+.demos #card { width: 320px; overflow-y: auto; padding: 12px 14px; border-left: 1px solid var(--rule); background: #1a1b1b; }
+.demos #card p { font-size: 13px; line-height: 1.5; margin: 8px 0 10px; }
+.demos #controls > * { margin-bottom: 8px; }
+.demos .control { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.demos .control > span { flex: 1 0 100%; color: var(--dim); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+.demos .control .segmented { display: flex; flex: 1; }
+.demos .control .segmented button { flex: 1; }
+.demos .control select { flex: 1; min-width: 0; height: 28px; font: inherit; color: var(--ink); background: #1d1e1e; border: 1px solid var(--rule); border-radius: 2px; }
+.demos .control input[type="range"] { flex: 1; min-width: 80px; }
+.demos .toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 32px; border: 1px solid var(--rule); }
+.demos .toggle b { font: inherit; font-family: var(--mono); }
+.demos #chart { display: block; width: 100%; height: 190px; margin-bottom: 8px; background: #151616; border: 1px solid var(--rule); }
+.demos #readouts { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin: 0 0 10px; color: var(--dim); }
+.demos #readouts dt { letter-spacing: .08em; text-transform: uppercase; font-size: 10px; }
+.demos #readouts dd { margin: 0; text-align: right; font-family: var(--mono); color: var(--ink); }
+.demos .scale { height: 8px; }
+.demos .ticks { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--dim); }
+.demos #restart { width: 100%; border: 1px solid var(--rule); }
+@media (max-width: 720px) {
+  .demos main { flex-direction: column; }
+  .demos #stage { flex: 0 0 34dvh; }
+  .demos #card { width: auto; flex: 1; min-height: 0; border-left: 0; border-top: 1px solid var(--rule); }
+  .demos #tabs { margin-left: 0; width: 100%; }
+  .demos #tabs button { flex: 1; height: 38px; }
+}
+@media (pointer: coarse) { .demos button, .demos .control select, .demos .control input[type="range"], .demos .toggle { height: 38px; } }
