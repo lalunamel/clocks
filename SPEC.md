@@ -134,3 +134,17 @@ Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical param
 * Known limits: 2 mm^3 droplets thin away into a sub-threshold film; some drops stay levitated as needles by the far field of lit
   coils; repair lifts make some transitions exceed 12 s.
 * Measuring: `dev/bench.sh drop|col|hop|seq|carry|lift|group|start|change` (deterministic, no renderer).
+
+## Tank depth (`config.DEPTH`, Settings > Tank; `?depth=`)
+* 4..20 mm between the glasses, default 10. Read once at module load (URL, then `localStorage['ferrofluid.tank']`); the
+  settings panel stores it and reloads the page, carrying mode, time, view and panel over in `sessionStorage`.
+* It sets: the front-glass penalty (starts `GLASS_GAP` = min(1.5, 0.15 D) mm before the glass, stiffened in proportion),
+  the friction zone under it (`GLASS_ZONE` = min(2, 0.2 D) mm), the pool's thickness (`POOL_FILL`), the renderer and picking.
+* Two walls: fluid in that zone gets 12 nu / D^2 on top of the old glass friction, counted relative to 10 mm (so 10 mm is
+  exactly as before): +13 1/s at 4 mm, -2 1/s at 20 mm. Spikes flatten against the glass through the penalty.
+* **A thin tank is an approximation.** The model is a height field grown from the back glass: it has no film on the front
+  glass, no bridge between the glasses as a separate surface and no Hele-Shaw flow profile. Below about 6 mm the shapes are
+  indicative only. Deep tanks show another limit: a drop held up by the far field of lit coils stands as a long needle.
+* Calibration (measured with `dev/bench.sh start|change`): pool level raised by 0.7 mm per mm under 10 and lowered by 0.15
+  per mm over (`POOL_SHIFT`); first guess of a draw's yield `DRAW_PRIOR`; draws made gentler above 12 mm (`DRAW_GAIN`).
+  Every depth from 4 to 20 forms digits; per-cell spread is widest at the two ends (worst cell about 2.6 times the target).

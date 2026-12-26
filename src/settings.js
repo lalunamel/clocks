@@ -1,6 +1,6 @@
 // The settings panel. Every row changes a real physical parameter (config.js PARAMS) or a controller option;
 // the solver picks it up at its next step. Values here are in display units.
-import { PARAMS, DEFAULTS, OV } from './config.js';
+import { PARAMS, DEFAULTS, OV, DEPTH, DEPTH_SPEC, POOL_SHIFT } from './config.js';
 import { STYLES, DEFAULT_STYLE } from './styles.js';
 
 const STORE = 'ferrofluid.settings.v2', OLD_STORE = 'ferrofluid.settings';   // v1 held changes to what is now 'spiky'
@@ -32,7 +32,7 @@ const GROUPS = [
     ['hopTime', 'Travel time per magnet', 's', 0.4, 1.2, 0.01, 1, 'Longer is slower. Applies from the next time change.'],
   ]],
   ['Tank', [
-    ['poolHeight', 'Pool level', 'mm', 6, 11, 0.5, 1, 'Depth of the resting pool. Takes effect when you refill the tank.'],
+    ['poolHeight', 'Pool level', 'mm', 6, 14, 0.5, 1, 'Height of the resting pool. Takes effect when you refill the tank.'],
   ]],
 ];
 export const SPECS = Object.fromEntries(GROUPS.flatMap(([group, rows]) => rows.map(([key, name, unit, min, max, step, scale, tip]) =>
@@ -60,9 +60,10 @@ function readStore() {
 
 /**
  * overrides: controller options from the URL (they win and are not stored), style: the same for the style.
- * onClock(key, value) applies a controller option; onStyle(name) a change of style; onRefill() refills the tank.
+ * onClock(key, value) applies a controller option; onStyle(name) a change of style; onRefill() refills the tank;
+ * onTank({depth}) rebuilds the tank (the page reloads).
  */
-export function createSettings({ root, button, style: urlStyle, overrides = {}, onClock, onStyle, onRefill, onToggle }) {
+export function createSettings({ root, button, style: urlStyle, overrides = {}, onClock, onStyle, onRefill, onTank, onToggle }) {
   const stored = readStore();
   let style = Object.hasOwn(STYLES, urlStyle) ? urlStyle : stored.style;
   let user = stored.user[style];
@@ -71,7 +72,8 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
 
   const si = key => CLOCK_KEYS.includes(key) ? opts[key] : PARAMS[key];
   const get = key => +(si(key) / SPECS[key].scale).toPrecision(10);
-  const defaultOf = key => CLOCK_KEYS.includes(key) ? STYLES[style].clock[key] : STYLES[style].params[key] ?? DEFAULTS[key];
+  const defaultOf = key => CLOCK_KEYS.includes(key) ? STYLES[style].clock[key]
+    : key === 'poolHeight' ? Math.round((STYLES[style].params.poolHeight + POOL_SHIFT) * 2) / 2 : STYLES[style].params[key] ?? DEFAULTS[key];
   const overridden = key => CLOCK_KEYS.includes(key) ? key in overrides : key in OV;
 
   function write(key, value) {             // value in SI
@@ -131,6 +133,7 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   function reset(key) {
     for (const k of key ? [key] : Object.keys(SPECS)) { delete user[k]; write(k, defaultOf(k)); }
     buoyancy(); save(); refresh();
+    if (!key && DEPTH !== DEPTH_SPEC.def) onTank({ depth: DEPTH_SPEC.def });
   }
 
   // ---- panel
@@ -141,6 +144,15 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     styles.append(styleButtons[name] = el('button', { type: 'button', id: `style-${name}`, textContent: s.name, onclick: () => setStyle(name) }));
   }
   body.append(styles);
+  // the tank build: applied when the slider is let go, by rebuilding the tank
+  const depthIn = el('input', { type: 'range', id: 'set-depth', min: DEPTH_SPEC.min, max: DEPTH_SPEC.max, step: DEPTH_SPEC.step, value: DEPTH });
+  const depthOut = el('output', { htmlFor: 'set-depth', title: 'Double-click to reset', textContent: `${DEPTH} mm` });
+  const depthRow = el('div', { className: 'row', title: 'Gap between the glasses. Thin: flat, slow fluid. Thick: taller spikes. Refills the tank.' },
+    el('label', { htmlFor: 'set-depth', textContent: 'Tank depth' }), depthOut, depthIn);
+  depthRow.classList.toggle('changed', DEPTH !== DEPTH_SPEC.def);
+  depthIn.oninput = () => { depthOut.textContent = `${depthIn.value} mm`; };
+  depthIn.onchange = () => { if (+depthIn.value !== DEPTH) onTank({ depth: +depthIn.value }); };
+  depthOut.ondblclick = () => { if (DEPTH !== DEPTH_SPEC.def) onTank({ depth: DEPTH_SPEC.def }); };
   for (const [group, list] of GROUPS) {
     const section = el('fieldset', { className: group.toLowerCase() }, el('legend', { textContent: group }));
     for (const [key] of list) {
@@ -153,6 +165,7 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
       section.append(row);
       rows[key] = { row, input, output };
     }
+    if (group === 'Tank') section.prepend(section.firstChild, depthRow);
     if (group === 'Tank') section.append(el('button', { type: 'button', id: 'refill', textContent: 'Refill tank', title: 'Empty the panel back into a pool of the chosen level', onclick: () => onRefill() }));
     body.append(section);
   }

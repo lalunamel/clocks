@@ -1,7 +1,7 @@
 // Slug transport (the "Ferrolic" style): the clock moves a few cells' worth of fluid at a time, held by two neighbouring
 // coils. The slug advances by switching on the coil ahead and then letting go of the tail; coils of the digit that it
 // passes stay on, so the fluid strings out over them. Coil currents only, like clock.js. No GPU, no DOM.
-import { COLS, ROWS, NMAG, W, DEPTH, PARAMS } from './config.js';
+import { COLS, ROWS, NMAG, W, POOL_FILL, DRAW_PRIOR, DRAW_GAIN, PARAMS } from './config.js';
 import { timeCells } from './clock.js';
 
 const BOTTOM = ROWS - 1, POOLSIDE = 6;      // row 8 sits in the pool; rows from 6 down are only passed through
@@ -78,7 +78,7 @@ export function createSlugClock(opts = {}) {
   const o = {
     volumePerBlob: 230, hopTime: 0.48, holdCurrent: 0.95, carryCurrent: 1.3, slew: 40,
     maxClaim: 5,                  // cells' worth of fluid in one slug
-    drawTime: 0.5, drawGain: 1, drawYield: 1, fetchCurrent: 0.65, maxExcess: 0.12, drainRounds: 2, drainTakes: 2, drainHeads: [1, 0.65, 0.08], reuse: 0.7, minReuse: 0.55,
+    drawTime: 0.5, drawGain: DRAW_GAIN, drawYield: DRAW_PRIOR, fetchCurrent: 0.65, maxExcess: 0.12, drainRounds: 2, drainTakes: 2, drainHeads: [1, 0.65, 0.08], reuse: 0.7, minReuse: 0.55,
     fallFrom: 0.75, fallBy: 1.15,  // tail release, as fractions of a hop
     level: 0.45, levelLow: 0.62, levelHigh: 1.2,   // coil trim that evens out the fluid along a stroke
     settleTime: 1.0, trimFor: 6, dropVolume: 3, tapCurrent: 0.07, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
@@ -423,7 +423,7 @@ export function createSlugClock(opts = {}) {
     let out = 0;
     if (volumes) for (let i = 0; i < BOTTOM * COLS; i++) out += volumes[i];
     else out = held.size * o.volumePerBlob;
-    return PARAMS.poolHeight - out / (W * (DEPTH - 1.8));
+    return PARAMS.poolHeight - out / (W * POOL_FILL);
   }
 
   const put = (c, v) => { if (v > want[c]) want[c] = v; };
@@ -471,7 +471,7 @@ export function createSlugClock(opts = {}) {
             const k = o.drawGain;
             const vol = j.vol / gain;
             drawn.add(colOf(j.path[0]));
-            j.asked = vol; j.draw = k * interp(DRAW, vol, 1); j.first = interp(DRAW, vol, 2);
+            j.asked = vol; j.draw = k * interp(DRAW, vol, 1); j.first = k * interp(DRAW, vol, 2);
           }
           put(j.path[0], j.draw);
           state.carriers.push({ r: rowOf(j.path[0]), c: colOf(j.path[0]), kind: 'lift', id: live });

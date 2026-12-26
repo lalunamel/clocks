@@ -1,9 +1,26 @@
 export const NX = 640, NY = 320, DX = 0.42;           // sim grid, mm per cell
-export const W = NX * DX, H = NY * DX, DEPTH = 10;    // panel size and tank depth, mm
+export const W = NX * DX, H = NY * DX;                // panel size, mm
+const QUERY = new URLSearchParams(globalThis.location?.search ?? '');
+// The tank build is read once, when this module loads (URL, then storage); changing it reloads the page. Anything bad
+// falls back to the default. (Node has no location: the tests get the defaults.)
+export const TANK_KEY = 'ferrofluid.tank';
+export const DEPTH_SPEC = { min: 4, max: 20, step: 1, def: 10 };
+const stored = (() => { try { const d = globalThis.location && JSON.parse(localStorage.getItem(TANK_KEY)); return d && typeof d === 'object' ? d : {}; } catch { return {}; } })();
+export const depthOk = v => typeof v === 'number' && v >= DEPTH_SPEC.min && v <= DEPTH_SPEC.max;
+export const DEPTH = [QUERY.has('depth') ? +QUERY.get('depth') : NaN, stored.depth].find(depthOk) ?? DEPTH_SPEC.def;   // mm, between the glasses
+// (at 10 mm: 8.2, 1.5 and 2; in thinner tanks they shrink in proportion)
+export const POOL_FILL = DEPTH - Math.min(1.8, DEPTH * 18 / 100);    // mm, thickness of the resting pool
+export const GLASS_GAP = Math.min(1.5, DEPTH * 15 / 100);            // mm from the front glass where its penalty starts
+export const GLASS_ZONE = Math.min(2, DEPTH * 20 / 100);             // mm below that over which its friction comes in
+// A thin tank's pool holds little: its resting level is raised so that there is enough for the digits (and lowered a
+// little in a deep one). A deeper pool also yields more to a draw: the clock's first guess (it learns the rest).
+export const POOL_SHIFT = DEPTH < 10 ? (10 - DEPTH) * 0.7 : (10 - DEPTH) * 0.15;                    // mm
+export const DRAW_PRIOR = POOL_FILL / (10 - 1.8) * (1 + 0.015 * Math.max(0, DEPTH - 10));
+export const DRAW_GAIN = 1 - 0.025 * Math.max(0, DEPTH - 12);      // and in a very deep one the draws are made gentler
 export const COLS = 19, ROWS = 9, PITCH = 14, NMAG = COLS * ROWS;
 // magnet pole geometry chosen for lateral reach (so that a blob follows a crossfade to the next coil, 14 mm away)
 // Dev override: ?p={"sigma":0.03,"POLE_R":5} replaces any value below.
-export const OV = (() => { try { return JSON.parse(new URLSearchParams(globalThis.location?.search ?? '').get('p') || '{}'); } catch { return {}; } })();
+export const OV = (() => { try { return JSON.parse(QUERY.get('p') || '{}'); } catch { return {}; } })();
 export const POLE_Z = OV.POLE_Z ?? -3, POLE_BACK = OV.POLE_BACK ?? 25;
 // Pot magnet: this fraction of the flux returns through the outer steel cup (ring RING_IN..RING_OUT), which localises the field.
 export const RING_IN = 6, RING_OUT = 7;

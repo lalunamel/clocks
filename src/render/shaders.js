@@ -6,7 +6,7 @@ export const GLASS_Z = DEPTH + 1.5;     // front glass reflection plane
 
 const COMMON = /* wgsl */`
 const NX = ${NX}.0; const NY = ${NY}.0; const DX = ${DX};
-const W = ${W}; const H = ${H}; const DEPTH = ${DEPTH}.0;
+const W = ${W}; const H = ${H}; const DEPTH = ${DEPTH.toFixed(3)};
 const H0 = ${H0}; const GLASS_Z = ${GLASS_Z};
 struct U {
   viewProj: mat4x4f,

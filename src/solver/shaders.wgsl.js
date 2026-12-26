@@ -1,10 +1,10 @@
 // WGSL for the ferrofluid solver. Internal units are SI (h in metres). Texel (i,j): j=0 is the top row, v is +j (downward).
-import { NX, NY, POLE_Z, POLE_BACK } from '../config.js';
+import { NX, NY, DEPTH, POLE_Z, POLE_BACK } from '../config.js';
 export const COARSE = 4, CNX = 160, CNY = 80;
 export const ZS = [0, 2, 4, 7]; // mm: heights at which the applied field is sampled, then fitted by a cubic in h
 
 export const UNIFORMS = ['nx','ny','dx','dt', 'rho','sigma','drhog','selfK', 'hstar','contactC','glassH','glassA',
-  'drag0','filmNu','nu','umax', 'satK','mref','Ms','lang', 'w1','w2','w3','w4', 'w5','wlap','H0','handS', 'handX','handY','linear','fluxDt', 'deepH','invMb2','kap','s0', 'mb','contactM','indLo','indHi'];
+  'drag0','filmNu','nu','umax', 'satK','mref','Ms','lang', 'w1','w2','w3','w4', 'w5','wlap','H0','handS', 'handX','handY','linear','fluxDt', 'deepH','invMb2','kap','s0', 'mb','contactM','indLo','indHi', 'glassZ','hsDrag'];
 
 const U = `struct U { ${UNIFORMS.map(n => n + ':f32').join(', ')} };
 @group(0) @binding(0) var<uniform> u: U;
@@ -59,7 +59,7 @@ const ZS = array<f32,4>(${ZS.map(z => z.toFixed(1)).join(',')});
     for (var k = 0; k < 4; k++) {
       // strength>0: magnet held in front of the glass (pole at z=D+4); <0: behind (z=-6)
       let front = u.handS > 0.0;
-      let dist = select(ZS[k] + 6.0, 14.0 - ZS[k], front);
+      let dist = select(ZS[k] + 6.0, ${(DEPTH + 4).toFixed(2)} - ZS[k], front);
       let v = (discAt(rr, dist) - discAt(rr, dist + 25.0))*(abs(u.handS)*u.H0*2.0);
       acc[k] += vec3f(dir*v.x, select(v.y, -v.y, front));
     }
@@ -467,7 +467,8 @@ ${SPARSE_MAIN}
     v += u.dt*(a[k]*w + u.nu*lap/(u.dx*u.dx));
     let m = max(max(c.x, nb) - u.hstar, 0.0) + 1.0e-4;
     // fluid touching the front glass as well (the pool) has friction on two walls
-    let drag = u.drag0 + min(3.0*u.filmNu/(m*m), 4000.0) + 80.0*smoothstep(u.glassH - 2.0e-3, u.glassH, max(c.x, nb));
+    let both = smoothstep(u.glassH - u.glassZ, u.glassH, max(c.x, nb));
+    let drag = u.drag0 + min(3.0*u.filmNu/(m*m), 4000.0) + (80.0 + u.hsDrag)*both;
     out[k] = clamp(v/(1.0 + u.dt*drag), -u.umax, u.umax);
     // a face whose donor cell is dry carries nothing: do not let a velocity build up there
     if (select(nb, c.x, out[k] > 0.0) - u.hstar < 1.0e-7) { out[k] = 0.0; }

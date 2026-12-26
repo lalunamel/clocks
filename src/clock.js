@@ -1,6 +1,6 @@
 // Clock controller: drives coil currents only. The fluid does whatever physics makes it do.
 // Pure JS (no DOM, no GPU) so it can be unit tested in node.
-import { COLS, ROWS, NMAG, W, DEPTH, PARAMS } from './config.js';
+import { COLS, ROWS, NMAG, W, POOL_FILL, PARAMS } from './config.js';
 import { createSlugClock } from './slug.js';
 
 const FONT = [
@@ -670,7 +670,7 @@ export function createClock(opts = {}) {
     let out = 0;
     if (volumes) for (let i = 0; i < BOTTOM * COLS; i++) out += volumes[i];
     else out = (held.size + jobs.filter(j => j.kind !== 'lift').length) * o.volumePerBlob;
-    return PARAMS.poolHeight - out / (W * (DEPTH - 1.8));
+    return PARAMS.poolHeight - out / (W * POOL_FILL);
   }
 
   // and how it stands under one column compared with the whole (row 8 cells hold about 115 mm^3 per mm of pool)

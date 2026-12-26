@@ -139,7 +139,7 @@ if (t === 'col') {
   const R = [0.8, 1.2, 2, 3], xs = [-75, -25, 25, 75];
   s.reset(null); const h = await s.readHeight();
   for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const x = (i + .5 - NX / 2) * DX, y = (NY / 2 - j - .5) * DX;
-    R.forEach((r, k) => { if (Math.hypot(x - xs[k], y - 30) < r) h[j * NX + i] = 8.5; }); }
+    R.forEach((r, k) => { if (Math.hypot(x - xs[k], y - 30) < r) h[j * NX + i] = +(q.get('ch') || 8.5); }); }
   s.writeHeight(h);
   for (let n = 0; n <= 6; n++) { const c = comps(await s.readHeight(), 0.3).filter(c => !c.pool); res['t' + n * 0.5] = c.map(c => `${f1(c.x)},${f1(c.y)} v${f1(c.vol)} ${f1(c.w)}x${f1(c.hgt)} h${f1(c.top)}`).join(' ; '); await frames(30); }
   await draw();

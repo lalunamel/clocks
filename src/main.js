@@ -1,5 +1,5 @@
 // App shell: device, frame loop, camera, input and UI. The physics lives in solver.js, the look in renderer.js.
-import { COLS, NMAG, DEPTH, W, H, PARAMS, POLE_Z, magX, magY } from './config.js';
+import { COLS, NMAG, DEPTH, DEPTH_SPEC, TANK_KEY, W, H, PARAMS, POLE_Z, magX, magY } from './config.js';
 import { createClock } from './clock.js';
 import { createFreeform, magnetAt } from './freeform.js';
 import { createSettings } from './settings.js';
@@ -147,6 +147,32 @@ function refill() {
     resume = { t: REFILL_WAIT, coils: null };
     shown = null;
   }
+}
+
+// A new tank build is read at load: store it, note where we are, and start the page again.
+const RESUME_KEY = 'ferrofluid.resume';
+function rebuild(change) {
+  const tank = { depth: DEPTH, ...change }, url = new URL(location.href);
+  url.searchParams.delete('depth');
+  try {
+    if (tank.depth === DEPTH_SPEC.def) localStorage.removeItem(TANK_KEY); else localStorage.setItem(TANK_KEY, JSON.stringify(tank));
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ mode: view, timeMode, manualTime, xray: xrayBefore ?? xray, power, brush: freeform.brush,
+      settings: settings.open, coils: view === 'freeform' ? [...freeform.coils] : null }));
+  } catch {
+    url.searchParams.set('depth', tank.depth);      // no storage: carry it in the address
+  }
+  location.replace(url);
+}
+function restore() {
+  let s = null;
+  try { s = JSON.parse(sessionStorage.getItem(RESUME_KEY)); sessionStorage.removeItem(RESUME_KEY); } catch { /* nothing to restore */ }
+  if (!s || typeof s !== 'object') return;
+  if (s.timeMode === 'manual' && Array.isArray(s.manualTime)) setTime(s.manualTime.join(':').replace(/:(\d)$/, ':0$1'));
+  else if (s.timeMode === 'live') goLive();
+  setXray(s.xray); setPower(s.power ?? 1); setBrush(s.brush ?? 1);
+  setMode(s.mode);
+  if (view === 'freeform' && s.coils?.length === NMAG) freeform.coils.set(s.coils);
+  if (s.settings) settings.toggle(true);
 }
 
 // ---------------------------------------------------------------- device
@@ -529,7 +555,7 @@ function setStyle() {
 }
 const settings = createSettings({
   root: $('settings'), button: $('settingsBtn'), style: q.get('style'), overrides: URL_CLOCK,
-  onClock: setClockOption, onStyle: setStyle, onRefill: refill, onToggle: wake,
+  onClock: setClockOption, onStyle: setStyle, onRefill: refill, onTank: rebuild, onToggle: wake,
 });
 ({ volumePerBlob: VOLUME, hopTime: HOP } = settings.options);
 clock = newClock();
@@ -549,5 +575,6 @@ if (q.has('time')) {
 }
 if (q.get('ui') === '0') panel.hidden = true;
 if (q.get('mode') === 'freeform') setMode('freeform');
+restore();
 wake();
 init().catch(crash);

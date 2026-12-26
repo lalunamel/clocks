@@ -1,6 +1,6 @@
 // Thin-layer ferrofluid solver (WebGPU). See SPEC.md. Pressure is the variational derivative of the free energy; the
 // spikes are the Rosensweig instability of that pressure. No procedural detail anywhere.
-import { NX, NY, DX, DEPTH, H as PANEL_H, COLS, ROWS, NMAG, RING_IN, RING_OUT, PARAMS } from './config.js';
+import { NX, NY, DX, DEPTH, POOL_FILL, GLASS_GAP, GLASS_ZONE, H as PANEL_H, COLS, ROWS, NMAG, RING_IN, RING_OUT, PARAMS } from './config.js';
 import * as W from './solver/shaders.wgsl.js';
 
 const MU0 = 4e-7 * Math.PI;
@@ -118,7 +118,9 @@ export async function createSolver(device, opts = {}) {
     const v = {
       nx: NX, ny: NY, dx: DX * 1e-3, dt, rho: p.rho + p.addedMass * p.rhoCarrier, sigma: p.sigma,
       drhog: (p.rho - p.rhoCarrier) * p.g, selfK: 0.5 * MU0 * muFac * (p.selfScale ?? 1), hstar: p.hFilm, contactC: p.sigma * (1 - Math.cos(p.contactAngle * Math.PI / 180)) / (Math.E * p.contactM), contactM: p.contactM, indLo: p.indLo, indHi: p.indHi,
-      glassH: DEPTH * 1e-3 - 1.5e-3, glassA: p.glassA, drag0: p.drag, filmNu: p.filmNu, nu: p.nu,
+      glassH: (DEPTH - GLASS_GAP) * 1e-3, glassZ: GLASS_ZONE * 1e-3, glassA: p.glassA * 1.5 / GLASS_GAP,   // (stiffer where there is less room)
+      // Hele-Shaw: fluid touching both glasses, 12 nu / gap^2, counted from the 10 mm tank the other drag terms were set in
+      hsDrag: 12 * p.nu * 1e6 * (1 / (DEPTH * DEPTH) - 1 / 100), drag0: p.drag, filmNu: p.filmNu, nu: p.nu,
       umax: 0.23 * DX * 1e-3 / fluxDt, invMb2: 1 / (p.mbFrac * p.Ms * DX * 1e-3) ** 2, mb: p.mbFrac * p.Ms, s0: p.indSat,
       kap: MU0 * (p.mbFrac * p.Ms) ** 2 * p.muR * (p.muR - 1) / (2 * (p.muR + 1) ** 2) * p.induced / (2 * 2 * Math.PI / p.lambdaC) * (p.selfScale ?? 1), mref: p.wetRef, Ms: p.Ms, lang: 3 * (p.muR - 1) / p.Ms,
       H0: p.H0, handS: hand.strength, handX: hand.x, handY: hand.y, linear, fluxDt, deepH: p.deepH,
@@ -210,7 +212,7 @@ export async function createSolver(device, opts = {}) {
         const y = (NY / 2 - (j + 0.5)) * DX;
         for (let i = 0; i < NX; i++) {
           const x = (i + 0.5 - NX / 2) * DX; let h = 0;
-          if (y < poolTop) h = (DEPTH - 1.8) * 1e-3;
+          if (y < poolTop) h = POOL_FILL * 1e-3;
           for (const b of blobs || []) {
             const R = Math.cbrt(b.volume / (0.2 * Math.PI)), r2 = (x - b.x) ** 2 + (y - b.y) ** 2;  // paraboloid, height 0.4 R
             if (r2 < R * R) h += 0.4 * R * (1 - r2 / (R * R)) * 1e-3;
