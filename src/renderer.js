@@ -135,6 +135,7 @@ export async function createRenderer(device, canvas, format) {
     device.queue.writeBuffer(buffer, 0, new Uint16Array([...idx, ...(idx.length % 2 ? [0] : [])]));
     grids[n] = { buffer, count: idx.length };
   }
+  const noField = device.createBuffer({ size: 64, usage: B.STORAGE });     // for callers without a field (view off)
   const fm = frameMesh();
   const fbuf = device.createBuffer({ size: fm.byteLength, usage: B.VERTEX | B.COPY_DST });
   device.queue.writeBuffer(fbuf, 0, fm);
@@ -192,7 +193,7 @@ export async function createRenderer(device, canvas, format) {
     const pxPerCell = DX * h / (2 * tan * Math.max(1, Math.hypot(...eye) - 4));
     const sub = Math.max((o.quality ?? 2) < 1.5 ? 1 : 2, Math.min(MAX_SUB, Math.round(pxPerCell / 2.5)));
     u.set([sub, 0, 0, 0], 40);
-    const f = o.field;       // field view: {intensity (0 = off), muR, Ms, sigma, drhog}
+    const f = o.fieldBuffer && o.field;       // field view: {intensity (0 = off), muR, Ms, sigma, drhog}
     u.set(f && f.intensity > 0 ? [f.intensity, 3 * (f.muR - 1) / f.Ms, f.Ms, 2 / (4e-7 * Math.PI) * (1 + 1 / f.muR)] : [0, 0, 0, 0], 44);
     u.set(f && f.intensity > 0 ? [f.sigma, f.drhog, 0, 0] : [0, 0, 0, 0], 48);
     device.queue.writeBuffer(ubuf, 0, u);
@@ -221,7 +222,7 @@ export async function createRenderer(device, canvas, format) {
       let shadeBG = sg.shade.get(targets);
       // zb3 is the widest blur, used for large soft occlusion
       if (!shadeBG) sg.shade.set(targets, shadeBG = bind(shadeP.getBindGroupLayout(0),
-        [{ buffer: ubuf }, targets.g, targets.d, o.stateTexture, null, null, zmap, zb1, zb3, lin, { buffer: curBuf }, { buffer: o.fieldBuffer }]));
+        [{ buffer: ubuf }, targets.g, targets.d, o.stateTexture, null, null, zmap, zb1, zb3, lin, { buffer: curBuf }, { buffer: o.fieldBuffer ?? noField }]));
       args.set([grids[1].count, 0, 0, 0, 0, grids[sub].count, 0, 0, 0, 0]);
       device.queue.writeBuffer(argBuf, 0, args);
       let c = encoder.beginComputePass();
@@ -278,7 +279,7 @@ export async function createRenderer(device, canvas, format) {
     defaultCamera(aspect) {
       return { yaw: 0, pitch: 0.06, fov: DEFAULT_FOV, dist: fitDistance(aspect ?? (width || canvas.width) / (height || canvas.height), DEFAULT_FOV) };
     },
-    destroy() { destroyTargets(); for (const t of [zmap, zb1, zb2, zb3]) t.destroy(); for (const b of [ubuf, curBuf, postBuf, allBuf, visBuf, argBuf, fbuf, ...grids.slice(1).map(g => g.buffer)]) b.destroy(); },
+    destroy() { destroyTargets(); for (const t of [zmap, zb1, zb2, zb3]) t.destroy(); for (const b of [noField, ubuf, curBuf, postBuf, allBuf, visBuf, argBuf, fbuf, ...grids.slice(1).map(g => g.buffer)]) b.destroy(); },
   };
   return api;
 }

@@ -6,7 +6,7 @@ import { createSolver } from '../src/solver.js';
 import { createRenderer } from '../src/renderer.js';
 import { createClock } from '../src/clock.js';
 import { STYLES, DEFAULT_STYLE } from '../src/styles.js';
-import { PARAMS, OV, NMAG, COLS, magX, magY } from '../src/config.js';
+import { PARAMS, OV, NMAG, COLS, ROWS, SCALE, BLOB_SCALE, magX, magY } from '../src/config.js';
 const q = new URLSearchParams(location.search), num = (k, d) => q.has(k) ? +q.get(k) : d;
 const style = STYLES[q.get('style') || DEFAULT_STYLE];
 for (const k in style.params) if (!(k in OV) && !(k === 'poleR' && 'POLE_R' in OV) && !(k === 'poleRet' && 'POLE_RET' in OV)) PARAMS[k] = style.params[k];
@@ -21,7 +21,7 @@ const camera = { yaw: num('yaw', 0.5), pitch: num('pitch', 0.04), fov: 26 * Math
 camera.dist = renderer.fitDistance(camera.fov, W / H) / num('zoom', 1.7);
 out.width = per * (W + 3); out.height = Math.ceil(n / per) * (H + 3);
 const g = out.getContext('2d');
-const clock = createClock({ ...style.clock, ...JSON.parse(q.get('c') || '{}') });
+const clock = createClock({ ...style.clock, volumePerBlob: style.clock.volumePerBlob * BLOB_SCALE, hopTime: style.clock.hopTime * SCALE, ...JSON.parse(q.get('c') || '{}') });   // per grid, as main.js
 const time = q.get('time') ?? ' 1:12', from = q.get('from');
 const blobs = () => clock.targetCells().map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: clock.options.volumePerBlob }));
 let volumes = null, busy = false, frameNo = 0, T = 0;
@@ -61,7 +61,7 @@ const f = i => `${(i / COLS) | 0}.${i % COLS}`;
 cpu.sort((a, b) => a - b);
 window.res = {
   missing: [...lit].filter(i => v[i] < 0.4 * V).map(i => f(i) + '=' + Math.round(v[i])).join(' '),
-  stray: [...v.keys()].filter(i => i < 7 * COLS && !lit.has(i) && v[i] > 0.25 * V).map(i => f(i) + '=' + Math.round(v[i])).join(' '),
+  stray: [...v.keys()].filter(i => i < (ROWS - 2) * COLS && !lit.has(i) && v[i] > 0.25 * V).map(i => f(i) + '=' + Math.round(v[i])).join(' '),
   lit: [...lit].map(i => Math.round(v[i])).join(' '), vol: stats.volume, nan: stats.nan, plan: clock.stats.duration, repairs: clock.stats.repairs.total,
   cpuP99: cpu[(cpu.length * 0.99) | 0], gpuErrors,
 };
