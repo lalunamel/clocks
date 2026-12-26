@@ -179,4 +179,55 @@ assert.ok(timeCells('9:05').size < timeCells('09:05').size);
   for (let t = 0; t < 30 / DT; t++) dead.update(DT, null);
   assert.ok(!dead.state.moving);
 }
+// 4) the gentler remedies: share between neighbours, sweep up droplets, and draw from the pool only if need be
+{
+  const h = harness();
+  h.clock.setTime('12:34');
+  h.settle();
+  const run = seconds => { for (let k = 0; k < seconds / DT; k++) h.tick(); };
+  const target = () => new Set(h.clock.targetCells());
+  const inRange = () => h.clock.targetCells().every(c => h.fluid.v[c] >= 0.6 * VPB && h.fluid.v[c] <= 1.5 * VPB);
+  const at = (r, c) => r * COLS + c;
+  const used = () => ({ ...h.clock.stats.repairs });
+  run(10);
+  assert.ok(inRange(), 'starting picture');
+
+  // balance: one blob has nearly all the fluid of two, its neighbour in the stroke almost none
+  let before = used();
+  h.fluid.v[at(5, 5)] = 1.9 * VPB; h.fluid.v[at(5, 6)] = 0.1 * VPB;
+  run(12);
+  assert.ok(inRange(), 'balanced');
+  assert.ok(used().balance > before.balance, 'balance used');
+  assert.equal(used().lift, before.lift, 'no draw needed to even out two neighbours');
+
+  // split: a lone blob (the colon) with twice its share hands the excess to a free cell, which is then cleared
+  before = used();
+  h.fluid.v[at(2, 9)] = 2.1 * VPB;
+  run(15);
+  assert.ok(inRange(), 'split');
+  assert.ok(used().split > before.split, 'split used');
+  assert.equal(used().lift, before.lift);
+
+  // sweep: droplets in unlit cells above the pool are collected
+  before = used();
+  const lit = target(), drops = [at(2, 4), at(3, 14), at(4, 8)].filter(c => !lit.has(c));
+  assert.ok(drops.length >= 2);
+  for (const c of drops) h.fluid.v[c] = 0.15 * VPB;
+  run(15);
+  assert.ok(used().sweep > before.sweep, 'sweep used');
+  for (let i = 0; i < NMAG - COLS; i++) if (!lit.has(i)) assert.ok(h.fluid.v[i] <= h.clock.options.strayVolume, `stray left at ${i}: ${h.fluid.v[i]}`);
+  assert.ok(inRange(), 'swept');
+
+  // and then complete quiet: constant currents
+  run(5);
+  const still = Float32Array.from(h.clock.currents);
+  for (let k = 0; k < 10 / DT; k++) { h.tick(); assert.deepEqual(h.clock.currents, still); }
+
+  // a new time in the middle of a repair
+  h.fluid.v[at(5, 5)] = 2 * VPB; h.fluid.v[at(5, 6)] = 0;
+  run(0.6);
+  h.clock.setTime('12:35');
+  h.settle();
+  console.log(`share, sweep and interrupt tests: repairs ${JSON.stringify(used())}`);
+}
 console.log('all clock tests passed');

@@ -737,7 +737,8 @@ export function createClock(opts = {}) {
       for (const [dur, set] of p.phases) { end += dur; if (!on && p.t < end) on = set; }
       if (on) for (const [c, I] of on) want[c] = I;
       else {
-        if (p.park) parked.set(...p.park);
+        // (its coil must not blink off between the move ending and the blob being parked)
+        if (p.park) { parked.set(...p.park); want[p.park[0]] = o.holdCurrent; }
         quietSince = now;
         p.done = true;
       }
