@@ -421,7 +421,9 @@ ${SPARSE_MAIN} let e = cl(p+vec2i(1,0)); let s = cl(p+vec2i(0,1));
 
 // Smoother S: binomial [1 4 6 4 1]/16 per axis (transfer cos^4(k dx/2): 0.8 at 10 cells, 0.73 at 8, zero at the grid scale)
 // plus a floor EPS that keeps S positive definite, so that no pressure mode is ever frozen. Statics do not depend on S.
-export const EPS = 0.03;
+// The floor also sets how fast the 2-3 cell modes are. At 0.03 they were fast enough to be pumped by the self-field, which
+// is re-evaluated only every few substeps, and moving fluid came out dotted (dev/ripple.sh: 350 um rms, now 5).
+export const EPS = 0.005;
 export const blur = (dir) => `${sparse(3)}
 @group(0) @binding(0) var S: texture_2d<f32>;
 @group(0) @binding(1) var o: texture_storage_2d<rg32float,write>;

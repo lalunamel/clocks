@@ -57,6 +57,10 @@ stiffest mode is stable). Equilibrium stays exact, only fast capillary ripples a
 acceptable if better. Upwind/limited fluxes; outflow limiter so h never goes negative; pressure must not see NaN.
 Contact line: a precursor film h* (~0.1 mm) below the render threshold; motion over dry glass must be free (no grid pinning), the film
 must not slowly drain the drops, and droplets must not show grid anisotropy (use 9-point isotropic Laplacians, isotropic blurs).
+As built, S is a binomial blur (zero at the grid scale) plus a floor EPS = 0.005. The floor sets how fast the 2-3 cell modes
+are; at 0.03 the self-field, re-evaluated only every few substeps, pumped them and moving fluid came out dotted (nothing
+physical lives below 4 cells). `dev/ripple.sh` measures it: high-passed height in moving slugs 350 um rms then, 5 um now.
+It changes only dynamics, so equilibria and volume are untouched.
 
 ## Module contracts
 `src/config.js` constants above + physical params object `PARAMS` (mutable, plain numbers).
