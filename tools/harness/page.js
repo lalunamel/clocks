@@ -128,7 +128,12 @@
       const before = ff.steps;
       if (times) ff.frameLog.push([times[ff.frame], 0]);
       f(times ? times[ff.frame] : frameTime(ff.frame));
-      if (ff.steps !== before + 1) throw new Error(`frame ${ff.frame} did not step`);
+      // the app skips a call while two frames are still in the GPU queue, and changes nothing: call again, as rAF would
+      for (let again = 0; ff.steps === before; again++) {
+        if (again > 2000) throw new Error(`frame ${ff.frame} did not step: ${document.getElementById('message')?.textContent || 'no message'}`);
+        await device.queue.onSubmittedWorkDone(); await yieldTask();
+        callback(times ? times[ff.frame] : frameTime(ff.frame));
+      }
       ff.frame++;
       inflight.push(device.queue.onSubmittedWorkDone());
     }
