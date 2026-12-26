@@ -84,7 +84,30 @@ must not slowly drain the drops, and droplets must not show grid anisotropy (use
 runs real WebGPU in headless Chrome and prints console output. Use your own port. Kill what you start. Look at your screenshots with Read.
 The machine is a shared M1: keep GPU runs short. No package installs, no downloads. Put dev pages in `dev/`, scratch images in `dev/out/`.
 
-## Transport (where the design differs from the text above)
+## Styles (`src/styles.js`)
+Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical parameters, controller options and the transport.
+`config.PARAMS` holds the Spiky values, so dev pages that do not ask for a style are unchanged.
+* **Ferrolic** (default), after a filmed Ferrolic clock: Ms 9.5 kA/m, sigma 19 mN/m, induced 1.2, pole radius 7 mm with no
+  return ring (a broad field, so neighbouring magnets' blobs join into strokes), pool 8.5 mm, 230 mm^3 per magnet.
+* **Spiky**: the original look and one-blob-per-magnet transport described below.
+`PARAMS.poleR/poleRet` are runtime values; the solver rebuilds its disc table when they change.
+
+## Slug transport (`src/slug.js`, `createClock({mode:'slug'})`)
+* A slug is up to 5 cells' worth of fluid on two neighbouring coils. Every 0.48 s the coil ahead switches to 1.3; the tail is let
+  go over 0.75..1 of the step.
+* Planning: the newly lit cells of each digit are cut into unbroken chains (highest first), one slug per chain, routed from
+  the pool through the digit and on along the chain. Coils of the chain that the head has passed stay on, so the slug pours out
+  along the stroke, round corners. Departures are spaced so that no two slugs come within a cell of each other.
+* Draw: the row-8 coil for one step, then row 7 takes over at a metered current (`DRAW` table: mm^3 -> the two currents,
+  measured with `dev/draw.sh`; recalibrate after changing Ms, sigma, pole shape or pool level).
+* Changes: cells going dark that hold fluid are walked through, rolling it up, and it is poured into newly lit cells of that
+  digit; only the shortfall comes from the pool, and surplus is carried down and let go.
+* Closed loop: each coil of a stroke is trimmed by its volume against the stroke's mean (fluid levels through the necks); a
+  cell below 0.4 of its share is fed by another slug; strays are gathered; an overfull stroke drains from a cell with nothing
+  lit below. Retries are bounded.
+* Filming it against the reference: `dev/gif-compare.sh name 'every=0.14&t0=2.2&n=15'`; other checks `dev/fer.sh start|change|run`.
+
+## Transport, Spiky style (where the design differs from the text above)
 * Contact term: a disjoining pressure on the mobile film, p = A (m/mc) exp(1-m/mc), m = h - h*, A = sigma(1-cos theta)/(e mc),
   mc = `contactM` 80 um, theta 65 deg. The earlier x^2(1-x) form on h*/h peaked below a droplet's Laplace pressure, so drops
   drained into the precursor film.
