@@ -145,6 +145,24 @@ if (t === 'col') {
   await draw();
 }
 
+if (t === 'probe') {
+  // scripted coils. v = [{name, blobs:[[r,c,vol]], seq:[[seconds,{"r.c":I}]]}]; reports volumes (and peak h) of every touched cell after each step
+  const id = k => { const [r, c] = k.split('.').map(Number); return r * COLS + c; };
+  for (const V0 of JSON.parse(q.get('v'))) {
+    s.reset(V0.blobs.map(([r, c, vol]) => ({ x: magX(c), y: magY(r), volume: vol })));
+    const cells = [...new Set([...V0.blobs.map(([r, c]) => `${r}.${c}`), ...V0.seq.flatMap(x => Object.keys(x[1]))])], out = [];
+    for (const [sec, on] of V0.seq) {
+      const cur = new Float32Array(NMAG); for (const k in on) cur[id(k)] = on[k];
+      await frames(Math.round(sec * 60), () => s.setCurrents(cur));
+      const v = await s.readVolumes(), h = await s.readHeight();
+      const all = strays(h, []).map(c => `${Math.round(c.vol)}@${((4 - c.y / 14)).toFixed(1)}.${(c.x / 14 + 9).toFixed(1)}`);
+      out.push(cells.map(k => `${k}:${Math.round(v[id(k)])}`).join(' ') + ' | ' + all.join(' '));
+    }
+    res[V0.name] = out;
+  }
+  await draw();
+}
+
 // drive the real controller like main.js does (volumes polled every `poll` frames)
 const poll = +(q.get('poll') || 6);
 let ck, vols = null, busy = false, fc = 0;
@@ -156,15 +174,26 @@ const summary = (v, lit, V) => {
   const a = [...lit].map(i => Math.round(v[i])); a.sort((x, y) => x - y); res.dist = a.join(' ');
   return { n: a.length, min: a[0], med: a[a.length >> 1], max: a.at(-1), within30: a.filter(x => Math.abs(x - V) <= 0.3 * V).length, within25: a.filter(x => Math.abs(x - V) <= 0.25 * V).length };
 };
-// returns the time until the last coil sequence finished, including any repairs the controller starts
+// Runs until the controller has been quiet for 6 s. Returns {move: end of the planned transition, done: end of the last repair}.
 async function runUntilIdle(limit) {
-  let n = 0, last = 0; const t0 = frameNo;
-  do { await frames(15, tick); n += 15; if (ck.state.moving) last = n; } while ((ck.state.moving || n - last < 120) && n < limit * 60);
-  return last / 60;
+  let n = 0, last = 0, move = 0; const t0 = frameNo, ops = [];
+  do {
+    await frames(15, tick); n += 15;
+    if (ck.state.moving) { last = n; if (!ck.state.repairing) move = n; }
+    if (q.has('log') && vols) { const c = ck.state.carriers.length; if (n % 60 === 0) ops.push(`${n / 60}:${c}${ck.state.repairing ? 'R' : ''} ` + [...ck.targetCells()].filter(i => vols[i] < 0.6 * V || vols[i] > 1.5 * V).map(i => `${(i / COLS) | 0}.${i % COLS}=${Math.round(vols[i])}`).join(' ')); }
+  } while ((ck.state.moving || n - last < 360) && n < limit * 60);
+  return { move: move / 60, done: last / 60, ...(ops.length ? { ops, events: ck.stats.events.slice() } : {}) };
 }
 async function measure(V) {
   const h = await s.readHeight(), lit = ck.targetCells(), v = await s.readVolumes(), st = strays(h, lit), stats = await s.stats();
-  return { ...summary(v, lit, V), strays: st.length, strayVols: st.map(c => `${Math.round(c.vol)}@${f1(c.x)},${f1(c.y)}h${f1(c.top)}${c.hgt > 2 * c.w || c.w > 2 * c.hgt ? 'L' : ''}`).slice(0, 14).join(' '), vol: Math.round(stats.volume), nan: stats.nan, tiers: ck.stats.tiers.join(), topUps: ck.stats.topUps };
+  const unlit = [], inLit = new Set(lit); let above = 0;
+  for (let i = 0; i < (ROWS - 1) * COLS; i++) {
+    above += v[i];
+    if (!inLit.has(i) && v[i] > 1) unlit.push(`${(i / COLS) | 0}.${i % COLS}:${f1(v[i])}`);
+  }
+  return { ...summary(v, lit, V), ok: lit.filter(i => v[i] >= 0.6 * V && v[i] <= 1.5 * V).length, strays: st.length,
+    strayVols: st.map(c => `${Math.round(c.vol)}@${f1(4 - c.y / 14)}.${f1(c.x / 14 + 9)}h${f1(c.top)}`).slice(0, 14).join(' '), unlit: unlit.join(' '),
+    pool: Math.round(stats.volume - above), vol: Math.round(stats.volume), nan: stats.nan, tiers: ck.stats.tiers.join(), repairs: JSON.stringify(ck.stats.repairs), dist: res.dist };
 }
 const V = +(q.get('vol') || 180);
 if (t === 'start') {
@@ -183,8 +212,7 @@ if (t === 'start') {
     const v = await s.readVolumes();
     res.life = jl.map((j, n) => `s${j.s0} to ${j.path.at(-1)} len${j.path.length} ` + rec[n].map(r => r.tag + ' ' + r.v).join(' ') + ` end ${Math.round(v[+j.path.at(-1).split('.')[0] * COLS + +j.path.at(-1).split('.')[1]])}`);
   }
-  res.moveTime = await runUntilIdle(40); res.atArrive = await measure(V);
-  await frames(180, tick); res.after5s = await measure(V); res.vol0 = Math.round(vol0);
+  res.time = await runUntilIdle(45); res.end = await measure(V); res.vol0 = Math.round(vol0);
   await draw(ck.targetCells());
   if (q.has('jobs')) { const v = await s.readVolumes(); res.jobs = jl.map(j => `${j.kind} s${j.s0} ${j.path.join('>')} t${j.tier} = ${Math.round(v[j.to])}`); }
 }
@@ -195,10 +223,19 @@ if (t === 'change') {
     s.setCurrents(ck.currents); await frames(90); vols = null;
     ck.setTime(b);
     const jl = ck.jobs().map(j => ({ kind: j.kind, s0: j.s0, path: j.path.map(c => `${(c / COLS) | 0}.${c % COLS}`), end: j.path.at(-1), tier: j.tier }));
-    const r = { moveTime: await runUntilIdle(30) };
-    if (q.has('jobs')) { const v = await s.readVolumes(); r.jobs = jl.map(j => `${j.kind} s${j.s0} ${j.path.join('>')} t${j.tier} = ${Math.round(v[j.end])}`); } await frames(180, tick); Object.assign(r, await measure(V)); res[`${a}->${b}`] = r;
+    const r = { time: await runUntilIdle(+(q.get('lim') || 30)) };
+    if (q.has('jobs')) { const v = await s.readVolumes(); r.jobs = jl.map(j => `${j.kind} s${j.s0} ${j.path.join('>')} t${j.tier} = ${Math.round(v[j.end])}`); } Object.assign(r, await measure(V)); res[`${a}->${b}`] = r;
     await draw(ck.targetCells());
   }
+}
+if (t === 'run') {
+  // several consecutive changes on the same fluid
+  ck = createClock({ volumePerBlob: V, ...CO });
+  const seq = JSON.parse(q.get('m') || '["12:34","12:35","12:36","12:37","12:38","12:39"]');
+  ck.setTime(seq[0], { instant: true }); s.reset([...ck.targetCells()].map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: V })));
+  s.setCurrents(ck.currents); await frames(90); vols = null;
+  for (const b of seq.slice(1)) { ck.setTime(b); const r = { time: await runUntilIdle(+(q.get('lim') || 30)) }; Object.assign(r, await measure(V)); res[b] = r; delete res.dist; }
+  await draw(ck.targetCells());
 }
 if (t === 'lift') {
   // one lift at a time, through the controller: pattern of a single cell, from the pool
@@ -209,7 +246,7 @@ if (t === 'lift') {
     ck = createClock({ volumePerBlob: V, ...CO, maxTries: 0, backoff: 1e6 }); s.reset(null); vols = null; await frames(36);
     ck.setPattern([r * COLS + c]);
     if (q.has('trace')) { const tr = []; for (let k = 0; k < 20; k++) { await frames(12, tick); const v = await s.readVolumes(); tr.push((k * 0.2 + 0.2).toFixed(1) + ' ' + [...ck.currents].map((I, i) => I > 0.05 ? `(${(i / COLS) | 0},${i % COLS}):${I.toFixed(2)}=${Math.round(v[i])}` : '').join('')); } res.trace = tr; }
-    times.push(f1(await runUntilIdle(20))); await frames(120, tick);
+    times.push(f1((await runUntilIdle(20)).done)); await frames(120, tick);
     out.push(Math.round((await s.readVolumes())[r * COLS + c]));
   }
   Object.assign(res, { got: out.join(' '), times: times.join(' '), ok: out.filter(x => Math.abs(x - V) <= 0.25 * V).length, n: out.length });

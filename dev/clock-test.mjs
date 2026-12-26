@@ -25,7 +25,10 @@ function toyFluid() {
         if (v[i] <= 0) continue;
         let best = i;
         for (const n of nb(i)) if (I[n] > I[best] && I[n] > I[i] + 0.35) best = n;
-        if (best !== i && I[best] > 0.3) {
+        if (best !== i && I[best] > 0.3 && I[i] >= 0.1) {   // barely held beside a strong coil: the blob divides
+          const q = Math.max(0, v[i] - v[best]) / 2 * Math.min(1, dt * 10);
+          delta[i] -= q; delta[best] += q;
+        } else if (best !== i && I[best] > 0.3) {
           const q = v[i] * Math.min(1, dt * 18);
           delta[i] -= q; delta[best] += q;
         } else if (I[i] < 0.2 && i + COLS < NMAG) {   // (the bottom row is the pool: nothing sags out of it)
@@ -35,8 +38,10 @@ function toyFluid() {
         }
       }
       for (let i = 0; i < NMAG; i++) v[i] = Math.max(0, v[i] + delta[i]);
+      // the bottom row is the pool: it takes back whatever is let go there, and a lift starts with one blob
       for (let i = NMAG - COLS; i < NMAG; i++) {
-        if (I[i] > 0.15 && v[i] < VPB) v[i] = Math.min(VPB, v[i] + VPB * dt * 4);
+        if (I[i] > 0.15) v[i] = Math.min(VPB, v[i] + VPB * dt * 4);
+        else v[i] *= 1 - dt * 3;
       }
     },
   };

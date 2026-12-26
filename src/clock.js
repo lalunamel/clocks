@@ -9,6 +9,8 @@ const FONT = [
 const DIGIT_COL = [1, 5, 11, 15];
 const COLON = [2 * COLS + 9, 4 * COLS + 9];
 const BOTTOM = ROWS - 1;                   // row just above the pool
+// Rows below the digits are too near the pool to work in: a strong coil there pumps fluid up out of it.
+const LOW = 6;
 const HORIZON = 160;                       // planning horizon, in hops
 const SLACK = 12;                          // extra hops a route may spend waiting or detouring
 // search scratch, reused between calls
@@ -171,13 +173,15 @@ class Heap {
  * Prioritised time-expanded A*. `kept` cells stay lit throughout. jobs: {kind:'move'|'drop'|'lift', from, to}.
  * Fills job.s0 (departure step), job.path (cell per step) and job.tier (0 = full clearance).
  */
-function plan(jobs, kept, liftSteps, stagger) {
+function plan(jobs, kept, liftSteps, stagger, scarce) {
   const occ = new Uint8Array(HORIZON * NMAG);      // moving carriers
   const lastUse = new Int32Array(NMAG).fill(-10);
   const parkedFrom = new Int32Array(NMAG).fill(HORIZON);
   const waiting = new Set(jobs.filter(j => j.kind !== 'lift').map(j => j.from)); // unplanned sources
   for (const c of kept) parkedFrom[c] = 0;
   const lit = (c, k) => k >= parkedFrom[c] || waiting.has(c);
+  // a draw leaves a dip in the pool that fills only slowly: spread the draws over the columns
+  const drawn = Float64Array.from(scarce ?? new Float64Array(COLS));
   const used = (c, k) => k >= 0 && k < HORIZON && occ[k * NMAG + c] > 0;
 
   const free = (c, k, tier) => {
@@ -190,14 +194,14 @@ function plan(jobs, kept, liftSteps, stagger) {
   function search(job, minStart, tier) {
     const open = new Heap();
     epoch++;
-    const L = job.kind === 'lift' ? liftSteps : 0;
+    const L = job.kind === 'lift' ? liftSteps : 0, near = job.topUp ? 4 : 1;
     const h = c => job.kind === 'drop' ? BOTTOM - rowOf(c)
       : Math.abs(rowOf(c) - rowOf(job.to)) + Math.abs(colOf(c) - colOf(job.to));
     const sources = job.kind === 'lift'
       ? Array.from({ length: COLS }, (_, c) => BOTTOM * COLS + c).filter(c => c !== job.to)
       : [job.from];
     // bounded search, so a hopeless tier fails fast and clearance is relaxed instead of queueing for ages
-    const direct = job.kind === 'move' ? h(job.from) : BOTTOM - rowOf(job.kind === 'drop' ? job.from : job.to);
+    const direct = job.kind === 'move' ? h(job.from) : job.kind === 'drop' ? h(job.from) : BOTTOM - rowOf(job.to);
     const slack = tier === 0 ? SLACK : 5 * SLACK;
     const last = tier === 3 ? HORIZON - 2 : Math.min(HORIZON - 2, minStart + L + direct + slack);
     for (const c of sources) {
@@ -208,7 +212,7 @@ function plan(jobs, kept, liftSteps, stagger) {
           for (let k = s - L; ok && k <= s; k++) ok = free(c, k, tier) && (tier === 3 || !NB4[c].some(n => used(n, k)));
           if (!ok) continue;
         }
-        const id = s * NMAG + c, cost = (s - minStart - L) * 0.9;
+        const id = s * NMAG + c, cost = (s - minStart - L) * 0.9 + (job.kind === 'lift' ? drawn[colOf(c)] : 0);
         stamp[id] = epoch;
         gCost[id] = cost;
         parent[id] = -1;
@@ -231,13 +235,16 @@ function plan(jobs, kept, liftSteps, stagger) {
       for (const n of [c, ...NB4[c]]) {
         // row 8 sits in the pool: a carrier there at full current scoops litres, so a lift only ever goes straight up out of it
         if (job.kind === 'lift' && rowOf(n) === BOTTOM) continue;
+        // and it neither lingers nor steps sideways near the pool, where it is still joined to it
+        if (job.kind === 'lift' && rowOf(c) >= LOW && n !== c - COLS && n !== job.to) continue;
         const isLit = n !== job.to && n !== job.from && lit(n, k + 1);
         if (isLit && tier < 3) continue;
         if (!free(n, k + 1, tier)) continue;
         let step = n === c ? 0.9 : 1;
         if (isLit) step += 50;
         for (const m of NB8[n]) {
-          if (m !== job.to && m !== job.from && lit(m, k + 1)) step += (rowOf(m) === rowOf(n) || colOf(m) === colOf(n)) ? 0.35 : 0.12;
+          // (a newcomer should reach its place from the most open side)
+          if (m !== job.to && m !== job.from && lit(m, k + 1)) step += (rowOf(m) === rowOf(n) || colOf(m) === colOf(n)) ? 0.35 * near : 0.12 * near;
         }
         const nid = id - c + n + NMAG, ng = gCost[id] + step;
         if (stamp[nid] !== epoch || ng < gCost[nid]) {
@@ -254,6 +261,10 @@ function plan(jobs, kept, liftSteps, stagger) {
   function commit(job, order, res, tier) {
     job.s0 = res.s0; job.path = res.path; job.tier = tier; job.order = order;
     waiting.delete(job.from);
+    if (job.kind === 'lift') for (let d = -2; d <= 2; d++) {
+      const x = colOf(res.path[0]) + d;
+      if (x >= 0 && x < COLS) drawn[x] += [0.5, 1.5, 3][2 - Math.abs(d)];
+    }
     const n = res.path.length - 1;
     const mark = (c, k) => {
       if (k < 0 || k >= HORIZON) return;
@@ -270,7 +281,7 @@ function plan(jobs, kept, liftSteps, stagger) {
   for (let last = 2; pending.length;) {
     const rest = [];
     for (const p of pending) {
-      const minStart = Math.round(p.order * stagger);
+      const minStart = Math.round(p.order * stagger) + (p.job.wait || 0);
       let res = null, tier = 0;
       for (; tier <= last; tier++) if ((res = search(p.job, minStart, tier))) break;
       if (res) commit(p.job, p.order, res, tier); else rest.push(p);
@@ -285,29 +296,45 @@ function plan(jobs, kept, liftSteps, stagger) {
 
 export function createClock(opts = {}) {
   const o = {
-    volumePerBlob: 180, drawGain: 0.87, stagger: 0.35, hopTime: 0.5, holdCurrent: 0.95, carryCurrent: 1.3,
+    volumePerBlob: 180, drawGain: 0.87, dipGain: 0.5, stagger: 0.35, repairStagger: 0.25, hopTime: 0.5, holdCurrent: 0.95, carryCurrent: 1.3,
     liftTime: 1.0, slew: 80,
     // crossfade shape, as fractions of a hop: next coil is up at riseBy; the last one fades over fallFrom..1
     riseBy: 0.01, fallFrom: 0.04, fallBy: 0.07,
-    // closed loop
-    lowFraction: 0.45, settleTime: 2.0, lowTime: 1.2, maxTries: 2, backoff: 30, farPenalty: 3,
+    farPenalty: 3,
+    // closed loop (volumes as fractions of volumePerBlob). Dead band: nothing is done between low and high.
+    lowFraction: 0.65, highFraction: 1.45, settleTime: 0.45, maxTries: 5, backoff: 30, budget: 60, refill: 0.3,
+    strayVolume: 2.5,                 // mm^3 in an unlit cell above the pool that is worth sweeping up
+    // split / balance: the rich coil is nearly let go while its neighbour pulls, so the blob divides
+    shareCurrent: 0.25, shareTime: 0.35, dimCurrent: 0.8,
     ...opts,
   };
   const currents = new Float32Array(NMAG), want = new Float32Array(NMAG);
   let held = new Set();              // cells holding a blob that is not currently travelling
   let target = new Set();
   let jobs = [], T = 0, hop = o.hopTime, now = 0;
-  const heldSince = new Float64Array(NMAG), lowSince = new Float64Array(NMAG).fill(-1);
+  let ops = [];                      // timed local current patterns: splits and balances
+  const parked = new Map();          // unlit cells holding a split-off blob until it is carried away
+  let quietSince = 0, seen = null, budget = o.budget;
+  const lastSpent = new Float64Array(NMAG);   // end of the last activity; latest volume reading
+  const heldSince = new Float64Array(NMAG);
   const tries = new Int32Array(NMAG), blockedUntil = new Float64Array(NMAG);
-  const state = { time: null, moving: false, carriers: [] };
-  const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0, 0, 0, 0, 0] };
+  const state = { time: null, moving: false, repairing: false, carriers: [] };
+  const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0, 0, 0, 0, 0], repairs: { total: 0, sweep: 0, split: 0, balance: 0, lift: 0 }, events: [] };
 
-  const hold = c => { if (!held.has(c)) { held.add(c); heldSince[c] = now; lowSince[c] = -1; } };
+  const hold = c => { if (!held.has(c)) { held.add(c); heldSince[c] = now; } };
 
   function start(list, kept) {
     hop = o.hopTime;
-    const stagger = list.length > 1 ? Math.min(1, Math.max(8, list.length * o.stagger) / (list.length - 1)) : 0;
-    plan(list, kept, Math.ceil(o.liftTime / hop - 1e-6), stagger);
+    // the few jobs of a repair need no spacing out beyond what the planner gives them
+    const stagger = state.repairing ? o.repairStagger : list.length > 1 ? Math.min(1, Math.max(8, list.length * o.stagger) / (list.length - 1)) : 0;
+    let scarce;
+    if (seen) {
+      // columns where the pool is low are poor places to draw from
+      let all = 0;
+      for (let c = 0; c < COLS; c++) all += seen[BOTTOM * COLS + c] / COLS;
+      scarce = Float64Array.from({ length: COLS }, (_, c) => Math.max(0, all - seen[BOTTOM * COLS + c]) / 40);
+    }
+    plan(list, kept, Math.ceil(o.liftTime / hop - 1e-6), stagger, scarce);
     jobs = list;
     T = 0;
     let end = 0;
@@ -326,26 +353,40 @@ export function createClock(opts = {}) {
   function abort() {
     for (const j of jobs) {
       const p = phase(j), n = j.path.length - 1;
+      // a swept droplet is not a blob: forget it, it will be swept again if it is still there
+      if (j.small) { if (p >= n && j.kind !== 'drop') hold(j.to); continue; }
       if (p < 0) { if (j.kind !== 'lift') hold(j.from); } else if (p >= n) { if (j.kind !== 'drop') hold(j.to); } else hold(j.path[Math.round(p)]);
     }
-    jobs = [];
+    jobs = []; ops = []; parked.clear();
     state.carriers.length = 0;
   }
 
   function retarget(next, instant) {
     target = next;
     tries.fill(0); blockedUntil.fill(0);
+    state.repairing = false;
+    budget = o.budget;
     if (instant) {
-      jobs = []; held = new Set(); state.carriers.length = 0; state.moving = false;
+      jobs = []; ops = []; parked.clear(); held = new Set(); state.carriers.length = 0; state.moving = false;
+      quietSince = now; seen = null;
       for (const c of next) hold(c);
       currents.fill(0);
       for (const c of next) currents[c] = o.holdCurrent;
       return;
     }
+    // go by what is really there: a held cell that is all but empty is not a blob to carry off (the sweep gets
+    // the remains), and a good half-blob lying in an unlit cell is one
+    if (seen) for (let i = 0; i < BOTTOM * COLS; i++) {
+      if (held.has(i)) { if (!next.has(i) && seen[i] < 0.35 * o.volumePerBlob) held.delete(i); }
+      else if (!jobs.length && seen[i] > 0.6 * o.volumePerBlob) held.add(i);
+    }
     abort();
-    const kept = new Set([...held].filter(c => next.has(c)));
-    const surplus = [...held].filter(c => !next.has(c));
-    const needed = [...next].filter(c => !held.has(c));
+    quietSince = now;
+    // a blob grown far too big is not worth keeping where it is: drain it and fetch a fresh one
+    const bloated = c => seen !== null && seen[c] > 2.2 * o.volumePerBlob;
+    const kept = new Set([...held].filter(c => next.has(c) && !bloated(c)));
+    const surplus = [...held].filter(c => !next.has(c) || bloated(c));
+    const needed = [...next].filter(c => !kept.has(c));
     held = new Set(kept);
     const S = surplus.length, N = needed.length;
     if (!S && !N) { state.moving = false; return; }
@@ -357,7 +398,7 @@ export function createClock(opts = {}) {
       const row = new Array(S + N);
       for (let j = 0; j < S + N; j++) {
         if (i < S) // a long carry past lit neighbours sheds fluid: beyond a few hops, draining and drawing afresh is better
-        row[j] = j < N ? dist[i][needed[j]] + o.farPenalty * Math.max(0, dist[i][needed[j]] - 4) : BOTTOM - rowOf(surplus[i]) + 4;
+        row[j] = j < N && needed[j] === surplus[i] ? 1e4 : j < N ? dist[i][needed[j]] + o.farPenalty * Math.max(0, dist[i][needed[j]] - 4) : BOTTOM - rowOf(surplus[i]) + 4;
         else row[j] = j < N ? BOTTOM - rowOf(needed[j]) + 6 : 0;
       }
       cost.push(row);
@@ -381,30 +422,208 @@ export function createClock(opts = {}) {
     start(list, kept);
   }
 
-  function closedLoop(volumes) {
-    const weak = [];
+  // ---------------- closed loop: coil currents decided from the per-cell volumes alone
+  // there is also a budget for each new picture, slowly refilled, so that the display always comes to rest
+  const ready = c => now >= blockedUntil[c] && budget >= 1;
+  // bounded retries, then an exponentially growing pause: never a livelock
+  function spend(c, kind) {
+    budget--;
+    lastSpent[c] = now;
+    if (++tries[c] >= o.maxTries) blockedUntil[c] = now + o.backoff * 2 ** Math.min(tries[c] - o.maxTries, 5);
+    stats.repairs.total++;
+    stats.repairs[kind]++;
+    state.repairing = true;
+  }
+
+  const note = (kind, a, b) => {
+    const at = c => c < 0 ? 'pool' : `${rowOf(c)}.${colOf(c)}`;
+    stats.events.push(`${now.toFixed(1)} ${kind} ${at(a)}=${Math.round(seen[a])} ${at(b)}${b >= 0 ? '=' + Math.round(seen[b]) : ''}`);
+    if (stats.events.length > 200) stats.events.shift();
+  };
+
+  // Local moves, as timed current patterns: phases [seconds, [[cell, current], ...]].
+  function operate(cells, phases, park, taken) {
+    for (const c of cells) { taken.add(c); for (const n of NB4[c]) taken.add(n); }
+    // the neighbours of the blob being let go are turned down a little, so that it divides where it is meant to
+    const dim = NB4[cells[0]].filter(n => !cells.includes(n) && held.has(n));
+    ops.push({ cells, phases, dim, park, t: 0 });
+  }
+
+  // Divide fluid between a rich cell and a poor or free neighbour.
+  function share(rich, poor, taken) {
+    const k = Math.min(2, tries[rich]);
+    operate([rich, poor], [[o.shareTime * (1 + 0.3 * k), [[rich, o.shareCurrent - 0.06 * k], [poor, o.carryCurrent]]]],
+      held.has(poor) ? null : [poor, rich], taken);
+  }
+
+  // Overfull cell on the lowest row of a digit: pull some of it down the two coils below and let it fall to the pool.
+  function bleed(r, taken) {
+    const a = r + COLS, b = a + COLS;
+    operate([r, a, b], [[0.4, [[r, 0.12], [a, o.carryCurrent]]], [0.4, [[r, o.holdCurrent], [b, 1]]]], null, taken);
+  }
+
+  // Blobs that are beside each other in a stroke of a digit
+  function strokes() {
+    const id = new Map(), out = [];
     for (const c of held) {
-      if (!target.has(c)) continue;
-      if (volumes[c] >= o.lowFraction * o.volumePerBlob) {
-        lowSince[c] = -1;
-        if (now - heldSince[c] > 2 * o.settleTime) tries[c] = 0;
-        continue;
+      if (id.has(c)) continue;
+      const g = [c];
+      id.set(c, out.length);
+      for (let h = 0; h < g.length; h++) for (const n of NB4[g[h]]) if (held.has(n) && !id.has(n)) { id.set(n, out.length); g.push(n); }
+      out.push(g);
+    }
+    return out;
+  }
+
+  // Fluid that has to get from a full blob to a short one some way off goes one neighbour at a time: the first pair
+  // along the way, counting from the full end, that is uneven enough. from/to: the blob at one end, a test for the other.
+  function step(v, V, from, isEnd, fromIsDonor) {
+    const prev = new Map([[from, -1]]), q = [from];
+    for (let h = 0; h < q.length; h++) {
+      const c = q[h];
+      if (c !== from && isEnd(c)) {
+        const path = [c];
+        for (let x = c; prev.get(x) >= 0;) path.push(x = prev.get(x));
+        if (fromIsDonor) path.reverse();            // donor first
+        for (let i = 0; i + 1 < path.length; i++) {
+          const a = path[i], b = path[i + 1];
+          if (v[a] - v[b] >= 0.3 * V && (v[a] + v[b]) / 2 >= 0.45 * V && (v[b] < o.lowFraction * V || (v[a] + v[b]) / 2 <= 1.5 * V)) return [a, b];
+        }
       }
-      if (now - heldSince[c] < o.settleTime) continue;
-      if (lowSince[c] < 0) lowSince[c] = now;
-      if (now - lowSince[c] >= o.lowTime && now >= blockedUntil[c] && weak.length < 4) weak.push(c);
+      for (const n of NB4[c]) if (held.has(n) && !prev.has(n)) { prev.set(n, c); q.push(n); }
     }
-    if (!weak.length) return;
-    for (const c of weak) {
-      lowSince[c] = -1;
-      heldSince[c] = now;
-      // bounded retries, then an exponentially growing pause: never a livelock
-      if (++tries[c] >= o.maxTries) blockedUntil[c] = now + o.backoff * 2 ** Math.min(tries[c] - o.maxTries, 5);
-      stats.topUps++;
+    return null;
+  }
+
+  // the free cell a full blob can best hand some of itself to, preferably an open one below
+  function spare(r, taken) {
+    let best = -1, bestScore = Infinity;
+    for (const n of NB4[r]) {
+      if (rowOf(n) >= LOW || held.has(n) || target.has(n) || taken.has(n)) continue;
+      // (between two lit blobs the halves would stay joined)
+      if (NB4[n].some(m => m !== r && held.has(m))) continue;
+      let score = rowOf(n) > rowOf(r) ? -0.5 : rowOf(n) < rowOf(r) ? 0.5 : 0;
+      for (const m of NB8[n]) if (m !== r && held.has(m)) score += 0.5;
+      if (score < bestScore) { bestScore = score; best = n; }
     }
-    weak.sort((a, b) => rowOf(a) - rowOf(b));
+    return best;
+  }
+
+  function shares(v, V, groups) {
+    const taken = new Set(), free = c => !taken.has(c);
+    const take = (a, b, why) => {
+      if (!free(a) || !free(b)) return;
+      share(a, b, taken);
+      spend(why, held.has(b) ? 'balance' : 'split');
+      note(held.has(b) ? 'balance' : 'split', a, b);
+    };
+    for (const g of groups) {
+      const surplus = g.reduce((s, c) => s + v[c] - V, 0);
+      // feed the short ones from whoever has more than a blob's worth
+      for (const p of g.filter(c => v[c] < o.lowFraction * V && ready(c)).sort((a, b) => v[a] - v[b])) {
+        const edge = step(v, V, p, c => v[c] > V, false);
+        if (edge) take(edge[0], edge[1], p);
+      }
+      // and relieve the overfull ones along the stroke
+      for (const r of g.filter(c => v[c] > o.highFraction * V && ready(c)).sort((a, b) => v[b] - v[a])) {
+        const edge = step(v, V, r, c => v[c] < 1.1 * V, true);
+        if (edge) take(edge[0], edge[1], r);
+      }
+      // too much for the stroke as a whole: tip the excess out wherever there is room to, fullest blob first
+      if (surplus <= 0.6 * V || !g.some(c => v[c] > o.highFraction * V)) continue;
+      for (const r of g.filter(c => v[c] > 1.15 * V && ready(c) && !taken.has(c)).sort((a, b) => v[b] - v[a])) {
+        if (rowOf(r) === LOW - 1 && !taken.has(r + COLS)) { bleed(r, taken); spend(r, 'split'); note('split', r, r + COLS); break; }
+        const out = spare(r, taken);
+        if (out >= 0) { take(r, out, r); break; }
+      }
+    }
+    return ops.length > 0;
+  }
+
+  // Where should a droplet go: the nearest way through unlit cells into a held blob that wants it, or the pool.
+  // Passing lit blobs costs extra, as they tend to swallow it.
+  function destination(from, amount, room, V, notTo) {
+    const big = amount > 0.35 * V;
+    const beside = c => NB4[c].reduce((n, m) => n + (held.has(m) ? 1 : 0), 0);
+    const dist = new Map([[from, 0]]), open = new Heap();
+    open.push(0, from);
+    let best = null, bestCost = Infinity;
+    const offer = (to, cost) => { if (cost < bestCost) { bestCost = cost; best = to; } };
+    while (open.size) {
+      const c = open.pop(), d = dist.get(c);
+      if (d > bestCost + 8) break;
+      // a big piece that nobody nearby is short of goes back to the pool; a droplet joins a neighbour if it can
+      if (rowOf(c) >= LOW - 1) offer(-1, d + (big ? 2 : 3));
+      for (const n of NB4[c]) {
+        if (held.has(n)) {
+          if (n === notTo) continue;                // not straight back where it has just come from
+          const have = room.get(n), starved = have < o.lowFraction * V;
+          if (big ? have < 0.85 * V && have + amount <= 1.3 * V && d < 6 : have + amount <= 1.3 * V)
+            offer(n, d + 1 - (starved ? (big ? 5 : 2) : 0) + have / V);
+        } else {
+          if (rowOf(n) >= LOW) continue;
+          const nd = d + 1 + 0.6 * beside(n);
+          if (nd < (dist.get(n) ?? Infinity)) { dist.set(n, nd); open.push(nd, n); }
+        }
+      }
+    }
+    return best;
+  }
+
+  function sweeps(v, V, room) {
+    const amount = c => v[c];
+    const stray = [];
+    for (let i = 0; i < BOTTOM * COLS; i++) if (!held.has(i) && v[i] > o.strayVolume && ready(i)) stray.push(i);
+    stray.sort((a, b) => amount(b) - amount(a));
+    // neighbouring droplets are one job: the biggest goes now, and the next look finds what is left
+    const grouped = new Set(), list = [];
+    for (const c of stray) {
+      if (grouped.has(c)) continue;
+      for (const n of NB8[c]) grouped.add(n);
+      // below the digits there is only one place for it to go
+      const to = rowOf(c) >= LOW ? -1 : destination(c, v[c], room, V, parked.get(c));
+      if (to === null) continue;
+      const small = v[c] < 0.5 * V, wait = parked.has(c) ? 0 : 1;
+      if (to >= 0) room.set(to, room.get(to) + v[c]);
+      list.push(to < 0 ? { kind: 'drop', from: c, to: -1, small, wait, sweep: true }
+        : { kind: 'move', from: c, to, small, wait, sweep: true });
+      spend(c, 'sweep');
+      note('sweep', c, to);
+      if (list.length >= 8) break;
+    }
+    parked.clear();
+    return list;
+  }
+
+  // the last resort: draw from the pool, only for a stroke that is short of fluid as a whole
+  function lifts(v, V, room, groups) {
+    const draws = [];
+    for (const g of groups) {
+      let short = g.reduce((s, c) => s + V - room.get(c), 0);
+      for (const c of g.filter(c => target.has(c) && room.get(c) < o.lowFraction * V && ready(c)).sort((a, b) => v[a] - v[b])) {
+        if (short < 0.4 * V || draws.length >= 4) break;
+        short -= V;
+        draws.push(c);
+      }
+    }
+    for (const c of draws) { spend(c, 'lift'); note('lift', c, c); }
+    stats.topUps += draws.length;
+    draws.sort((a, b) => rowOf(a) - rowOf(b));
+    return draws.map(c => ({ kind: 'lift', from: -1, to: c, topUp: true }));
+  }
+
+  // one round at a time: even out between neighbours first; else carry droplets where they are wanted and
+  // fetch whatever is still missing
+  function closedLoop(v) {
+    if (now - quietSince < o.settleTime) return;
+    const V = o.volumePerBlob, groups = strokes();
+    for (const c of held) if (v[c] >= o.lowFraction * V && v[c] <= o.highFraction * V && now - lastSpent[c] > 8) tries[c] = 0;
+    if (shares(v, V, groups)) return;
+    const room = new Map([...held].map(c => [c, v[c]]));
+    const moves = sweeps(v, V, room), draws = lifts(v, V, room, groups);
+    if (!moves.length && !draws.length) return;
     const kept = new Set(held);
-    const list = relay(weak.map(c => ({ kind: 'lift', from: -1, to: c, topUp: true })), kept);
+    const list = [...moves, ...relay(draws, kept)];
     for (const c of [...held]) if (!kept.has(c)) held.delete(c);
     start(list, kept);
   }
@@ -420,9 +639,19 @@ export function createClock(opts = {}) {
     return PARAMS.poolHeight - out / (W * (DEPTH - 1.8));
   }
 
+  // and how it stands under one column compared with the whole (row 8 cells hold about 115 mm^3 per mm of pool)
+  function dip(volumes, col) {
+    let all = 0, here = 0, n = 0;
+    for (let c = 0; c < COLS; c++) all += volumes[BOTTOM * COLS + c] / COLS;
+    for (let c = Math.max(0, col - 1); c <= Math.min(COLS - 1, col + 1); c++, n++) here += volumes[BOTTOM * COLS + c];
+    return (here / n - all) / 115;
+  }
+
   function update(dt, volumes) {
     dt = Math.min(Math.max(dt || 0, 0), 0.1);
     now += dt;
+    budget = Math.min(o.budget, budget + o.refill * dt);
+    if (volumes) seen = volumes;
     if (jobs.length) T += dt;
     want.fill(0);
     state.carriers.length = 0;
@@ -432,15 +661,16 @@ export function createClock(opts = {}) {
       const n = j.path.length - 1, p = phase(j);
       if (p >= n && T >= j.s0 * hop) {
         if (j.kind !== 'drop') hold(j.to);
+        quietSince = now;
         continue;
       }
       jobs[live++] = j;
       let at = -1, next = -1, u = 0;
       if (p < 0) {
-        if (j.kind !== 'lift') put(j.from, o.holdCurrent);
+        if (j.kind !== 'lift') put(j.from, j.sweep ? o.carryCurrent : o.holdCurrent);
         else if (p * hop >= -liftDur) {
           // latched when the draw begins
-          j.draw ??= o.drawGain * drawCurrent(poolLevel(volumes));
+          j.draw ??= o.drawGain * drawCurrent(poolLevel(volumes) + (volumes ? o.dipGain * dip(volumes, colOf(j.path[0])) : 0));
           put(j.path[0], j.draw); at = next = j.path[0];
         }
       } else {
@@ -464,16 +694,30 @@ export function createClock(opts = {}) {
     jobs.length = live;
     for (const c of held) {
       // gentle trim of a starving blob
-      const low = volumes && volumes[c] < 0.75 * o.volumePerBlob && now - heldSince[c] > o.settleTime;
+      const low = volumes && volumes[c] < 0.75 * o.volumePerBlob && now - heldSince[c] > 2;
       put(c, low ? o.holdCurrent * 1.12 : o.holdCurrent);
     }
+    for (const c of parked.keys()) put(c, o.holdCurrent);
+    for (const p of ops) {
+      p.t += dt;
+      for (const c of p.dim) want[c] = Math.min(want[c], o.dimCurrent);
+      let end = 0, on = null;
+      for (const [dur, set] of p.phases) { end += dur; if (!on && p.t < end) on = set; }
+      if (on) for (const [c, I] of on) want[c] = I;
+      else {
+        if (p.park) parked.set(...p.park);
+        quietSince = now;
+        p.done = true;
+      }
+    }
+    ops = ops.filter(p => !p.done);
     const step = o.slew * dt;
     for (let i = 0; i < NMAG; i++) {
       const d = want[i] - currents[i];
       currents[i] += d > step ? step : d < -step ? -step : d;
     }
-    state.moving = live > 0;
-    if (!live && volumes) closedLoop(volumes);
+    state.moving = live > 0 || ops.length > 0;
+    if (!state.moving && volumes) closedLoop(volumes);
     return currents;
   }
 
