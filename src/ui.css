@@ -92,6 +92,12 @@ body.idle #view, body.idle[data-mode="freeform"] #view { cursor: none; }
 #settings legend { float: left; width: 100%; padding: 6px 0 4px; letter-spacing: .14em; text-transform: uppercase; }
 #settings fieldset.off { opacity: .4; }
 #settings fieldset.style button { float: left; width: 50%; }
+#settings fieldset.style p { clear: both; margin: 0; padding-top: 6px; font-size: 10px; line-height: 1.4; }
+#settings .choice { clear: both; display: flex; flex-wrap: wrap; align-items: center; padding-top: 6px; }
+#settings .choice span { flex: 1 0 100%; color: var(--dim); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; padding-bottom: 3px; }
+#settings .choice button { flex: 1; padding: 0 2px; }
+#settings .choice p { margin: 6px 0 0; font-size: 10px; line-height: 1.4; }
+button:disabled { opacity: .35; cursor: default; }
 #settings .row { clear: both; display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 8px; padding-top: 3px; }
 #settings label { padding: 0; font-size: 10px; line-height: 1.3; }
 #settings output { font-size: 11px; white-space: nowrap; touch-action: manipulation; user-select: none; -webkit-user-select: none; cursor: default; }

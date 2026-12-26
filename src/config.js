@@ -17,13 +17,29 @@ export const GLASS_ZONE = Math.min(2, DEPTH * 20 / 100);             // mm below
 export const POOL_SHIFT = DEPTH < 10 ? (10 - DEPTH) * 0.7 : (10 - DEPTH) * 0.15;                    // mm
 export const DRAW_PRIOR = POOL_FILL / (10 - 1.8) * (1 + 0.015 * Math.max(0, DEPTH - 10));
 export const DRAW_GAIN = 1 - 0.025 * Math.max(0, DEPTH - 12);      // and in a very deep one the draws are made gentler
-export const COLS = 19, ROWS = 9, PITCH = 14, NMAG = COLS * ROWS;
+// Magnet grids over the same panel. A finer grid has geometrically similar magnets: every length of a magnet (pole radius,
+// standoff, return pole, cup ring) is in proportion to the pitch, at the same pole strength (the same iron in saturation).
+// So the field pattern is the same, smaller: it pulls harder close by and reaches less far.
+export const GRIDS = {
+  '13x6': { cols: 13, rows: 6, pitch: 20, fill: 1 }, '19x9': { cols: 19, rows: 9, pitch: 14, fill: 1 },
+  '25x12': { cols: 25, rows: 12, pitch: 10.5, fill: 1.25 }, '31x15': { cols: 31, rows: 15, pitch: 8.6, fill: 1.5 },
+};
+export const DEFAULT_GRID = '19x9';
+export const gridOk = g => typeof g === 'string' && Object.hasOwn(GRIDS, g);
+export const GRID = [QUERY.get('grid'), stored.grid].find(gridOk) ?? DEFAULT_GRID;
+export const { cols: COLS, rows: ROWS, pitch: PITCH } = GRIDS[GRID];
+export const NMAG = COLS * ROWS, SCALE = PITCH / 14;     // magnet size relative to the 14 mm grid
+// Fluid per magnet goes with the magnet's area, times `fill`: surface tension does not shrink with the magnets, and on the
+// finer grids thinner strokes beaded and broke (within half a minute), so they are given fatter ones.
+export const BLOB_SCALE = SCALE * SCALE * GRIDS[GRID].fill;
 // magnet pole geometry chosen for lateral reach (so that a blob follows a crossfade to the next coil, 14 mm away)
 // Dev override: ?p={"sigma":0.03,"POLE_R":5} replaces any value below.
 export const OV = (() => { try { return JSON.parse(QUERY.get('p') || '{}'); } catch { return {}; } })();
-export const POLE_Z = OV.POLE_Z ?? -3, POLE_BACK = OV.POLE_BACK ?? 25;
+// (the NOM values are those of the 14 mm magnet; the solver evaluates that one and scales the distances)
+export const POLE_Z_NOM = OV.POLE_Z ?? -3, POLE_BACK_NOM = OV.POLE_BACK ?? 25, RING_NOM = [6, 7];
+export const POLE_Z = POLE_Z_NOM * SCALE;
 // Pot magnet: this fraction of the flux returns through the outer steel cup (ring RING_IN..RING_OUT), which localises the field.
-export const RING_IN = 6, RING_OUT = 7;
+export const RING_IN = RING_NOM[0] * SCALE, RING_OUT = RING_NOM[1] * SCALE;
 export const magX = c => (c - (COLS - 1) / 2) * PITCH;
 export const magY = r => ((ROWS - 1) / 2 - r) * PITCH;
 export const cellX = i => (i + 0.5 - NX / 2) * DX;

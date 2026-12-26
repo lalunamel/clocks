@@ -1,10 +1,10 @@
 // Freeform mode: the user switches coils by hand. This holds the wanted coil currents, ramps the real ones towards them,
 // turns pointer strokes into switched magnets and draws the hover ring. It never touches the fluid.
-import { COLS, ROWS, NMAG, PITCH, POLE_Z, magX, magY } from './config.js';
+import { COLS, ROWS, NMAG, PITCH, SCALE, POLE_Z, magX, magY } from './config.js';
 
 const TAU = 0.035;       // s, coil ramp: about 0.1 s to settle
 const STEP = 3;          // css px between samples along a stroke, well under the smallest projected magnet pitch
-const RING_R = 6;        // mm, the pole radius
+const RING_R = 6 * SCALE;   // mm, the pole radius
 
 /** Magnet whose cell (half a pitch either way) holds the point (mm) on the plane of the pole faces, or -1. */
 export function magnetAt(x, y) {

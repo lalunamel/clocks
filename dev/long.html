@@ -6,12 +6,12 @@
 import { createSolver } from '../src/solver.js';
 import { createClock } from '../src/clock.js';
 import { STYLES } from '../src/styles.js';
-import { PARAMS, OV, COLS, ROWS, magX, magY } from '../src/config.js';
+import { PARAMS, OV, COLS, ROWS, SCALE, BLOB_SCALE, magX, magY } from '../src/config.js';
 const q = new URLSearchParams(location.search), style = STYLES.ferrolic;
 for (const k in style.params) if (!(k in OV)) PARAMS[k] = style.params[k];
 const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
 let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });
-const s = await createSolver(dev), clock = createClock({ ...style.clock, ...JSON.parse(q.get('c') || '{}') });
+const s = await createSolver(dev), clock = createClock({ ...style.clock, volumePerBlob: style.clock.volumePerBlob * BLOB_SCALE, hopTime: style.clock.hopTime * SCALE, ...JSON.parse(q.get('c') || '{}') });
 const V = clock.options.volumePerBlob;
 let n = 0, volumes = null;
 async function frames(k) {

@@ -1,5 +1,5 @@
 // WGSL for the ferrofluid renderer. No procedural fluid detail here: fluid geometry comes only from the state texture.
-import { NX, NY, DX, W, H, DEPTH, COLS, ROWS, PITCH, POLE_Z, RING_IN, RING_OUT } from '../config.js';
+import { NX, NY, DX, W, H, DEPTH, COLS, ROWS, PITCH, SCALE, POLE_Z, RING_IN, RING_OUT } from '../config.js';
 
 export const H0 = 0.35;                 // mm: below this there is no visible fluid (precursor film)
 export const GLASS_Z = DEPTH + 1.5;     // front glass reflection plane
@@ -380,7 +380,7 @@ fn shadeFluid(g: vec2f, V: vec3f) -> vec3f {
 // Pot magnets: steel cup (return ring RING_IN..RING_OUT), copper winding, iron centre pole. Antialiased analytically:
 // px is the pixel footprint in mm; material boundaries are filtered and each silhouette gets partial coverage.
 const POLE_Z = ${POLE_Z.toFixed(2)}; const RING_IN = ${RING_IN.toFixed(2)}; const RING_OUT = ${RING_OUT.toFixed(2)};
-const CORE_R = 2.7;
+const CORE_R = ${(2.7 * SCALE).toFixed(3)}; const S = ${SCALE.toFixed(5)};
 // cheap room for the metal behind the panel: the same overhead box and right strip, without their rectangles
 fn envMetal(d: vec3f) -> vec3f {
   let a = max(dot(d, vec3f(-0.12, 0.83, 0.54)), 0.0); let b = max(dot(d, vec3f(0.82, 0.08, 0.56)), 0.0);
@@ -400,17 +400,17 @@ fn capFace(q: vec2f, rd: vec3f, cur: f32, px: f32) -> vec3f {
   if (ww < 1.0) {   // centre pole: turned iron with a fixing screw
     let n0 = normalize(vec3f(q * 0.12, 1.0));
     var pole = steel * (0.3 + 0.7 * max(dot(n0, L), 0.0)) + envMetal(reflect(rd, n0)) * 0.22 + hot * 0.06;
-    pole *= 0.93 + 0.07 * mix(cos(r * 11.0), 0.0, clamp(px * 3.5 - 0.3, 0.0, 1.0));
-    col = mix(vec3f(0.012), pole, aaStep(0.6, r, px)) * (1.0 - ww);
+    pole *= 0.93 + 0.07 * mix(cos(r * (11.0 / S)), 0.0, clamp(px * 3.5 / S - 0.3, 0.0, 1.0));
+    col = mix(vec3f(0.012), pole, aaStep(0.6 * S, r, px)) * (1.0 - ww);
   }
   if (ww > 0.0 && wr < 1.0) {   // winding: concentric copper turns, crowned
-    let turns = mix(0.5 + 0.5 * cos(r * 9.0), 0.5, clamp(px * 3.0 - 0.3, 0.0, 1.0));
+    let turns = mix(0.5 + 0.5 * cos(r * (9.0 / S)), 0.5, clamp(px * 3.0 / S - 0.3, 0.0, 1.0));
     let crown = clamp((r - 0.5 * (CORE_R + RING_IN)) / (0.5 * (RING_IN - CORE_R)), -1.0, 1.0);
     let nw = normalize(vec3f(dir * crown * 0.7, 1.0));
     let cu = vec3f(0.92, 0.45, 0.22);
     var w = cu * (0.06 + 0.2 * max(dot(nw, L), 0.0)) * (0.55 + 0.6 * turns) + envMetal(reflect(rd, nw)) * cu * 0.2 * (0.4 + turns);
     w += hot * (0.7 + 0.9 * turns) * 1.25;
-    w *= 1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.7, min(r - CORE_R, RING_IN - r)));   // shaded in the slot
+    w *= 1.0 - 0.6 * (1.0 - smoothstep(0.0, 0.7 * S, min(r - CORE_R, RING_IN - r)));   // shaded in the slot
     col += w * ww * (1.0 - wr);
   }
   if (wr > 0.0) {   // cup rim: ground steel ring with rounded edges
@@ -425,11 +425,11 @@ fn magnets(ro: vec3f, rd: vec3f) -> vec3f {
   var col = vec3f(0.0); var left = 1.0;     // front to back, until the pixel is covered
   var prev = vec2f(-100.0);
   for (var k = 0; k < 3; k++) {       // cups under the ray at three depths (orbit angle is limited)
-    let g = ro.xy + rd.xy * ((-4.0 - 8.0 * f32(k) - ro.z) / rd.z);
-    let id = clamp(round(g / ${PITCH}.0 + vec2f(${(COLS - 1) / 2}.0, ${(ROWS - 1) / 2}.0)), vec2f(0.0), vec2f(${COLS - 1}.0, ${ROWS - 1}.0));
+    let g = ro.xy + rd.xy * (((-4.0 - 8.0 * f32(k)) * S - ro.z) / rd.z);
+    let id = clamp(round(g / ${PITCH.toFixed(3)} + vec2f(${((COLS - 1) / 2).toFixed(1)}, ${((ROWS - 1) / 2).toFixed(1)})), vec2f(0.0), vec2f(${COLS - 1}.0, ${ROWS - 1}.0));
     if (all(id == prev)) { continue; }
     prev = id;
-    let c = (id - vec2f(${(COLS - 1) / 2}.0, ${(ROWS - 1) / 2}.0)) * ${PITCH}.0;
+    let c = (id - vec2f(${((COLS - 1) / 2).toFixed(1)}, ${((ROWS - 1) / 2).toFixed(1)})) * ${PITCH.toFixed(3)};
     let cur = curAt(id);
     let o = ro.xy - c;
     let qf = o + rd.xy * ((POLE_Z - ro.z) / rd.z);
@@ -441,21 +441,21 @@ fn magnets(ro: vec3f, rd: vec3f) -> vec3f {
     let miss = sqrt(max(dot(o, o) - B * B / A, 0.0));
     let ts = (-B - sqrt(max(B * B - A * (dot(o, o) - RING_OUT * RING_OUT), 0.0))) / A;
     let zs = ro.z + rd.z * ts;
-    let side = (1.0 - aaStep(RING_OUT, miss, px)) * aaStep(-21.0, zs, px) * (1.0 - aaStep(POLE_Z, zs, px));
+    let side = (1.0 - aaStep(RING_OUT, miss, px)) * aaStep(-21.0 * S, zs, px) * (1.0 - aaStep(POLE_Z, zs, px));
     if (side > 0.0) {
       let nrm = vec3f((o + rd.xy * ts) / RING_OUT, 0.0);
       let diff = 0.25 + 0.75 * max(dot(nrm, normalize(vec3f(-0.3, 0.6, 0.75))), 0.0);
       var s = vec3f(0.07, 0.074, 0.082) * diff + envMetal(reflect(rd, normalize(nrm))) * 0.12;
       s += vec3f(1.0, 0.33, 0.06) * cur * cur * 0.04;
-      col += s * (0.45 + 0.55 * smoothstep(-21.0, -8.0, zs)) * side * left; left *= 1.0 - side;
+      col += s * (0.45 + 0.55 * smoothstep(-21.0 * S, -8.0 * S, zs)) * side * left; left *= 1.0 - side;
       if (left < 0.01) { return col; }
     }
   }
   // back plate
-  let back = ro.xy + rd.xy * ((-23.0 - ro.z) / rd.z);
-  let cell = (fract(back / ${PITCH}.0 + 0.5) - 0.5) * ${PITCH}.0;
+  let back = ro.xy + rd.xy * ((-23.0 * S - ro.z) / rd.z);
+  let cell = (fract(back / ${PITCH.toFixed(3)} + 0.5) - 0.5) * ${PITCH.toFixed(3)};
   let plate = vec3f(0.016, 0.03, 0.028) + envMetal(reflect(rd, vec3f(0.0, 0.0, 1.0))) * 0.03;
-  return col + plate * (0.55 + 0.45 * smoothstep(RING_OUT, RING_OUT + 2.0, length(cell))) * left;
+  return col + plate * (0.55 + 0.45 * smoothstep(RING_OUT, RING_OUT + 2.0 * S, length(cell))) * left;
 }
 
 // ---------- tank, frame, backdrop ----------

@@ -1,17 +1,11 @@
 // Clock controller: drives coil currents only. The fluid does whatever physics makes it do.
 // Pure JS (no DOM, no GPU) so it can be unit tested in node.
-import { COLS, ROWS, NMAG, W, POOL_FILL, PARAMS } from './config.js';
+import { COLS, ROWS, NMAG, W, PITCH, SCALE, BLOB_SCALE, POOL_FILL, PARAMS } from './config.js';
+import { FONT, FONT_W, DIGIT_TOP, DIGIT_COL, COLON, POOLSIDE, CLOCKABLE, cells as span } from './layout.js';
 import { createSlugClock } from './slug.js';
 
-const FONT = [
-  '111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001',
-  '111100111001111', '111100111101111', '111001001001001', '111101111101111', '111101111001111',
-];
-const DIGIT_COL = [1, 5, 11, 15];
-const COLON = [2 * COLS + 9, 4 * COLS + 9];
 const BOTTOM = ROWS - 1;                   // row just above the pool
-// Rows below the digits are too near the pool to work in: a strong coil there pumps fluid up out of it.
-const LOW = 6;
+const LOW = POOLSIDE;
 const HORIZON = 160;                       // planning horizon, in hops
 const SLACK = 12;                          // extra hops a route may spend waiting or detouring
 // search scratch, reused between calls
@@ -46,11 +40,12 @@ export function timeCells(str) {
   const m = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(str);
   if (!m) throw new Error(`bad time "${str}"`);
   const digits = m[1].padStart(2, ' ') + m[2];
+  if (!CLOCKABLE) throw new Error('this magnet grid is too narrow for digits');
   const out = new Set(COLON);
   for (let d = 0; d < 4; d++) {
     if (digits[d] === ' ') continue;
     const g = FONT[+digits[d]];
-    for (let k = 0; k < 15; k++) if (g[k] === '1') out.add((1 + ((k / 3) | 0)) * COLS + DIGIT_COL[d] + (k % 3));
+    for (let k = 0; k < g.length; k++) if (g[k] === '1') out.add((DIGIT_TOP + ((k / FONT_W) | 0)) * COLS + DIGIT_COL[d] + (k % FONT_W));
   }
   return out;
 }
@@ -298,14 +293,14 @@ function plan(jobs, kept, liftSteps, stagger, scarce) {
 export function createClock(opts = {}) {
   if (opts.mode === 'slug') return createSlugClock(opts);
   const o = {
-    volumePerBlob: 180, drawGain: 0.9, dipGain: 0.5, stagger: 0.35, repairStagger: 0.25, hopTime: 0.5, holdCurrent: 0.95, carryCurrent: 1.3,
+    volumePerBlob: 180 * BLOB_SCALE, drawGain: 0.9, dipGain: 0.5, stagger: 0.35, repairStagger: 0.25, hopTime: 0.5 * SCALE, holdCurrent: 0.95, carryCurrent: 1.3,
     liftTime: 1.0, slew: 80,
     // crossfade shape, as fractions of a hop: next coil is up at riseBy; the last one fades over fallFrom..1
     riseBy: 0.01, fallFrom: 0.04, fallBy: 0.07,
     farPenalty: 3,
     // closed loop (volumes as fractions of volumePerBlob). Dead band: nothing is done between low and high.
     lowFraction: 0.63, highFraction: 1.48, settleTime: 0.35, maxTries: 5, backoff: 30, budget: 80, refill: 0.3,
-    strayVolume: 1.5,                 // mm^3 in an unlit cell above the pool that is worth sweeping up
+    strayVolume: 1.5 * SCALE * SCALE, // mm^3 in an unlit cell above the pool that is worth sweeping up
     // split / balance: the rich coil is nearly let go while its neighbour pulls, so the blob divides
     sinkCurrent: 0.3, shareCurrent: 0.25, shareTime: 0.35, dimCurrent: 0.8,
     ...opts,
@@ -401,7 +396,7 @@ export function createClock(opts = {}) {
       const row = new Array(S + N);
       for (let j = 0; j < S + N; j++) {
         if (i < S) // a long carry past lit neighbours sheds fluid: beyond a few hops, draining and drawing afresh is better
-        row[j] = j < N && needed[j] === surplus[i] ? 1e4 : j < N ? dist[i][needed[j]] + o.farPenalty * Math.max(0, dist[i][needed[j]] - 4) : BOTTOM - rowOf(surplus[i]) + 4;
+        row[j] = j < N && needed[j] === surplus[i] ? 1e4 : j < N ? dist[i][needed[j]] + o.farPenalty * Math.max(0, dist[i][needed[j]] - span(4)) : BOTTOM - rowOf(surplus[i]) + 4;
         else row[j] = j < N ? BOTTOM - rowOf(needed[j]) + 6 : 0;
       }
       cost.push(row);
@@ -678,7 +673,7 @@ export function createClock(opts = {}) {
     let all = 0, here = 0, n = 0;
     for (let c = 0; c < COLS; c++) all += volumes[BOTTOM * COLS + c] / COLS;
     for (let c = Math.max(0, col - 1); c <= Math.min(COLS - 1, col + 1); c++, n++) here += volumes[BOTTOM * COLS + c];
-    return (here / n - all) / 115;
+    return (here / n - all) / (PITCH * POOL_FILL);
   }
 
   function update(dt, volumes) {

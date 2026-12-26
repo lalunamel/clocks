@@ -1,5 +1,5 @@
 // WGSL for the ferrofluid solver. Internal units are SI (h in metres). Texel (i,j): j=0 is the top row, v is +j (downward).
-import { NX, NY, DEPTH, POLE_Z, POLE_BACK } from '../config.js';
+import { NX, NY, DEPTH, COLS, ROWS, PITCH, SCALE, POLE_Z_NOM, POLE_BACK_NOM } from '../config.js';
 export const COARSE = 4, CNX = 160, CNY = 80;
 export const ZS = [0, 2, 4, 7]; // mm: heights at which the applied field is sampled, then fitted by a cubic in h
 
@@ -25,6 +25,7 @@ fn poly(c: vec4f, hm: f32) -> f32 {
 }`;
 
 // ---------------- applied field ----------------
+const f = v => Number.isInteger(v) ? v.toFixed(1) : String(v);
 export const fieldCoarse = `${U}
 @group(0) @binding(1) var<storage,read> disc: array<vec2f>;   // (Hr,Hz) of unit pole disc, r 0..48 step .5, d 1..40 step .5
 @group(0) @binding(2) var<storage,read> cur: array<f32>;
@@ -40,15 +41,17 @@ const ZS = array<f32,4>(${ZS.map(z => z.toFixed(1)).join(',')});
   let dxm = u.dx*1000.0;
   let pos = vec2f((f32(g.x)*${COARSE}.0 + ${COARSE / 2}.0 - u.nx*0.5)*dxm, (u.ny*0.5 - (f32(g.y)*${COARSE}.0 + ${COARSE / 2}.0))*dxm);
   var acc: array<vec3f,4>;
-  let cc = i32(round(pos.x/14.0 + 9.0)); let rc = i32(round(4.0 - pos.y/14.0));
-  for (var r = max(rc-3, 0); r <= min(rc+3, 8); r++) {
-    for (var c = max(cc-3, 0); c <= min(cc+3, 18); c++) {
-      let I = cur[r*19 + c]; if (I == 0.0) { continue; }
-      let d = pos - vec2f((f32(c)-9.0)*14.0, (4.0-f32(r))*14.0);
-      let rr = length(d); let fade = 1.0 - smoothstep(30.0, 42.0, rr); if (fade <= 0.0) { continue; }
+  let cc = i32(round(pos.x/${f(PITCH)} + ${f((COLS - 1) / 2)})); let rc = i32(round(${f((ROWS - 1) / 2)} - pos.y/${f(PITCH)}));
+  for (var r = max(rc-3, 0); r <= min(rc+3, ${ROWS - 1}); r++) {
+    for (var c = max(cc-3, 0); c <= min(cc+3, ${COLS - 1}); c++) {
+      let I = cur[r*${COLS} + c]; if (I == 0.0) { continue; }
+      let d = pos - vec2f((f32(c)-${f((COLS - 1) / 2)})*${f(PITCH)}, (${f((ROWS - 1) / 2)}-f32(r))*${f(PITCH)});
+      let rr = length(d); let fade = 1.0 - smoothstep(${f(30 * SCALE)}, ${f(42 * SCALE)}, rr); if (fade <= 0.0) { continue; }
       let dir = d/max(rr, 1e-4);
       for (var k = 0; k < 4; k++) {
-        let a = discAt(rr, ZS[k] + ${-POLE_Z}.0); let b = discAt(rr, ZS[k] + ${-POLE_Z + POLE_BACK}.0);
+        // the 14 mm magnet seen at distances divided by SCALE
+        let rs = rr/${f(SCALE)}; let zs = ZS[k]/${f(SCALE)};
+        let a = discAt(rs, zs + ${f(-POLE_Z_NOM)}); let b = discAt(rs, zs + ${f(-POLE_Z_NOM + POLE_BACK_NOM)});
         let v = (a - b)*(I*fade*u.H0);
         acc[k] += vec3f(dir*v.x, v.y);
       }
@@ -528,11 +531,11 @@ export const volumes = `${U}
 @group(0) @binding(1) var S: texture_2d<f32>;
 @group(0) @binding(2) var<storage,read_write> r: array<f32>;
 @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g: vec3u) {
-  let c = i32(g.x % 19u); let rw = i32(g.x / 19u);
+  let c = i32(g.x % ${COLS}u); let rw = i32(g.x / ${COLS}u);
   let dxm = u.dx*1000.0;
-  let cx = (f32(c)-9.0)*14.0; let cy = (4.0-f32(rw))*14.0;
-  let i0 = i32(ceil((cx-7.0)/dxm + u.nx*0.5 - 0.5)); let i1 = i32(ceil((cx+7.0)/dxm + u.nx*0.5 - 0.5));
-  let j0 = i32(ceil(u.ny*0.5 - 0.5 - (cy+7.0)/dxm)); let j1 = i32(ceil(u.ny*0.5 - 0.5 - (cy-7.0)/dxm));
+  let cx = (f32(c)-${f((COLS - 1) / 2)})*${f(PITCH)}; let cy = (${f((ROWS - 1) / 2)}-f32(rw))*${f(PITCH)};
+  let i0 = i32(ceil((cx-${f(PITCH / 2)})/dxm + u.nx*0.5 - 0.5)); let i1 = i32(ceil((cx+${f(PITCH / 2)})/dxm + u.nx*0.5 - 0.5));
+  let j0 = i32(ceil(u.ny*0.5 - 0.5 - (cy+${f(PITCH / 2)})/dxm)); let j1 = i32(ceil(u.ny*0.5 - 0.5 - (cy-${f(PITCH / 2)})/dxm));
   var s = 0.0;
   for (var j = max(j0,0); j < min(j1, i32(u.ny)); j++) { for (var i = max(i0,0); i < min(i1, i32(u.nx)); i++) {
     s += max(textureLoad(S, vec2i(i,j), 0).x - u.hstar, 0.0);

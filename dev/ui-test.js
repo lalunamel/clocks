@@ -263,6 +263,65 @@ r = await run(`(async () => { app.setMode('clock'); app.settings.reset(); await 
   const f = app.fps(), q = app.quality.level; app.settings.reset(); return { f, q }; })()`);
 check('frame rate at the highest time speed', r.f > 55, `${r.f.toFixed(1)} fps, quality level ${r.q}`);
 
+// ---------------------------------------------------------------- tank build: magnet grid and depth
+const tank = () => run(`(async () => { const c = await import('/src/config.js');
+  return { grid: c.GRID, depth: c.DEPTH, mode: app.mode, style: app.settings.style, time: app.clock.state.time, open: app.settings.open,
+    disabled: document.getElementById('modeClock').disabled, stored: localStorage.getItem('ferrofluid.tank') }; })()`);
+const reloaded = async code => {
+  await run(`window.stale = true; ${code}`);
+  for (let i = 0; i < 150; i++) { await sleep(100); if (await run('!window.stale && !!(window.app && app.ready)').catch(() => false)) break; }
+  await run(HELPERS);
+};
+for (const [grid, cols, rows, pitch] of [['13x6', 13, 6, 20], ['19x9', 19, 9, 14], ['25x12', 25, 12, 10.5], ['31x15', 31, 15, 8.6]]) {
+  await run('localStorage.clear(); sessionStorage.clear()');
+  await open(`?mode=freeform&grid=${grid}`);
+  r = await run(`(async () => {
+    const c = await import('/src/config.js');
+    const mag = (col, row) => T.at(c.magX(col), c.magY(row), c.POLE_Z);
+    await T.sleep(1500);
+    T.click(mag(2, 2)); const one = T.lit(); T.click(mag(2, 2));
+    T.drag(mag(0, 1), mag(c.COLS - 1, 1)); const row = T.lit();
+    await T.sleep(500);
+    const s = await app.solver.stats(), cur = app.freeform.currents.length; app.freeform.clear();
+    return { one: String(one) === String(2 * c.COLS + 2), row: row.length, ok: row.every((v, k) => v === c.COLS + k), cur, nan: s.nan };
+  })()`);
+  check(`freeform painting on ${grid}`, r.one && r.row === cols && r.ok && r.cur === cols * rows && !r.nan, JSON.stringify(r));
+}
+await run('localStorage.clear(); sessionStorage.clear()');
+await open('?instant&time=12:34');
+await run(`app.settings.toggle(true); app.setTime('09:41')`);
+await reloaded(`document.getElementById('grid-25x12').click()`);
+r = await tank();
+check('choosing a grid rebuilds the tank and keeps mode, time and panel', r.grid === '25x12' && r.mode === 'clock' && r.time === '09:41' && r.open, JSON.stringify(r));
+r = await run(FORMED);
+check('25x12 raises the digits', r.formed >= r.of - 2 && !r.stats.nan, `${r.formed}/${r.of}`);
+r = await run(`({ spiky: document.getElementById('style-spiky').disabled, out: document.querySelector('output[for="set-volumePerBlob"]').textContent })`);
+check('finer grid: Spiky off, fluid per magnet shown for this grid', r.spiky && r.out === '162 mm³', JSON.stringify(r));
+await reloaded(`document.getElementById('grid-13x6').click()`);
+r = await tank();
+check('13x6 has no clock: freeform, Clock disabled', r.grid === '13x6' && r.mode === 'freeform' && r.disabled, JSON.stringify(r));
+r = await run(`(() => { dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); app.setMode('clock'); return app.mode; })()`);
+check('13x6: no way into clock mode', r === 'freeform', r);
+await shot('ui-13x6.png');
+await reloaded(`document.getElementById('grid-19x9').click()`);
+r = await tank();
+check('back on 19x9 the clock returns; nothing stored', r.grid === '19x9' && r.mode === 'clock' && r.time === '09:41' && r.stored === null, JSON.stringify(r));
+await reloaded(`(() => { const d = document.getElementById('set-depth'); d.value = 6; d.dispatchEvent(new Event('input')); d.dispatchEvent(new Event('change')); })()`);
+r = await tank();
+check('depth slider rebuilds at that depth', r.depth === 6 && r.time === '09:41' && /"depth":6/.test(r.stored), JSON.stringify(r));
+r = await run(`app.settings.get('poolHeight')`);
+check('thin tank: pool level raised', r === 11.5, String(r));
+await reloaded(`document.getElementById('defaults').click()`);
+r = await tank();
+check('reset to defaults restores the tank', r.depth === 10 && r.grid === '19x9' && r.stored === null, JSON.stringify(r));
+for (const bad of ['not json{', 'null', '7', '{"depth":"6","grid":"__proto__"}', '{"depth":999,"grid":"5x5"}']) {
+  await run(`localStorage.clear(); sessionStorage.setItem('ferrofluid.resume', ${JSON.stringify(bad)}); localStorage.setItem('ferrofluid.tank', ${JSON.stringify(bad)})`);
+  await open('?instant&time=12:34');
+  r = await tank();
+  check(`bad stored tank ignored: ${bad.slice(0, 24)}`, r.depth === 10 && r.grid === '19x9' && r.time === '12:34', JSON.stringify(r));
+}
+await run('localStorage.clear(); sessionStorage.clear()');
+
 // ---------------------------------------------------------------- phone
 await size(375, 812, true);
 await open('?instant&time=12:34');

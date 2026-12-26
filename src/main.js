@@ -1,5 +1,6 @@
 // App shell: device, frame loop, camera, input and UI. The physics lives in solver.js, the look in renderer.js.
-import { COLS, NMAG, DEPTH, DEPTH_SPEC, TANK_KEY, W, H, PARAMS, POLE_Z, magX, magY } from './config.js';
+import { COLS, NMAG, DEPTH, DEPTH_SPEC, GRID, DEFAULT_GRID, SCALE, BLOB_SCALE, TANK_KEY, W, H, PARAMS, POLE_Z, magX, magY } from './config.js';
+import { CLOCKABLE } from './layout.js';
 import { createClock } from './clock.js';
 import { createFreeform, magnetAt } from './freeform.js';
 import { createSettings } from './settings.js';
@@ -31,7 +32,10 @@ let xray = clamp(num('xray', 0), 0, 1), power = 1;
 let hours12 = q.has('h') ? q.get('h') === '12' : localStorage.getItem('hours') === '12';
 let timeMode = q.has('time') ? 'manual' : 'live', manualTime = null, shown = null;
 const CLOCK_OV = JSON.parse(new URLSearchParams(location.search).get("c") || "{}"); // dev override of controller options
-const newClock = () => createClock({ mode: STYLES[settings.style].clock.mode, volumePerBlob: VOLUME, hopTime: HOP, ...CLOCK_OV });
+// The settings are those of the 14 mm magnet: fluid per magnet goes with its size, travel time with the pitch (same mm/s).
+const PER_GRID = { volumePerBlob: BLOB_SCALE, hopTime: SCALE };
+const newClock = () => createClock({ mode: STYLES[settings.style].clock.mode, volumePerBlob: VOLUME * PER_GRID.volumePerBlob,
+  hopTime: HOP * PER_GRID.hopTime, ...CLOCK_OV });
 let clock;
 let view = 'clock';          // 'clock' | 'freeform'
 let resume = null;           // {t, coils}: all coils off, a fresh clock in t seconds (coils: what freeform had lit)
@@ -99,19 +103,20 @@ function labelHours() {
 }
 // what the tank is refilled with after trouble: the digits in place, or just the pool
 const targetBlobs = () => view !== 'clock' || resume ? null
-  : clock.targetCells().map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: VOLUME }));
+  : clock.targetCells().map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: VOLUME * PER_GRID.volumePerBlob }));
 
 // ---------------------------------------------------------------- modes
 function hint() {
   const coarse = matchMedia('(pointer: coarse)').matches;
   const h = $('hint');
-  h.textContent = view === 'freeform'
+  h.textContent = !CLOCKABLE ? 'This grid is too narrow for digits (17 columns): freeform only. Click or drag across magnets.'
+    : view === 'freeform'
     ? `Click or drag across magnets to switch them. ${coarse ? 'Drag outside them to orbit.' : 'Right-drag to orbit.'}`
     : 'Drag to orbit, scroll or pinch to zoom.';
   h.classList.remove('show'); void h.offsetWidth; h.classList.add('show');
 }
 function setMode(m) {
-  if ((m !== 'clock' && m !== 'freeform') || m === view) return;
+  if ((m !== 'clock' && m !== 'freeform') || m === view || (m === 'clock' && !CLOCKABLE)) return;
   freeform.end(); drag = null; hand.pointer = null;
   view = m;
   if (m === 'freeform') {
@@ -151,15 +156,18 @@ function refill() {
 
 // A new tank build is read at load: store it, note where we are, and start the page again.
 const RESUME_KEY = 'ferrofluid.resume';
+let wasMode = 'clock';
 function rebuild(change) {
-  const tank = { depth: DEPTH, ...change }, url = new URL(location.href);
-  url.searchParams.delete('depth');
+  const tank = { depth: DEPTH, grid: GRID, ...change }, url = new URL(location.href);
+  url.searchParams.delete('depth'); url.searchParams.delete('grid');
   try {
-    if (tank.depth === DEPTH_SPEC.def) localStorage.removeItem(TANK_KEY); else localStorage.setItem(TANK_KEY, JSON.stringify(tank));
-    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ mode: view, timeMode, manualTime, xray: xrayBefore ?? xray, power, brush: freeform.brush,
-      settings: settings.open, coils: view === 'freeform' ? [...freeform.coils] : null }));
+    if (tank.depth === DEPTH_SPEC.def && tank.grid === DEFAULT_GRID) localStorage.removeItem(TANK_KEY);
+    else localStorage.setItem(TANK_KEY, JSON.stringify(tank));
+    // (a grid without digits forces freeform: remember which mode it was forced from)
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ mode: CLOCKABLE ? view : wasMode, timeMode, manualTime, xray: xrayBefore ?? xray, power, brush: freeform.brush,
+      settings: settings.open, grid: GRID, coils: view === 'freeform' ? [...freeform.coils] : null }));
   } catch {
-    url.searchParams.set('depth', tank.depth);      // no storage: carry it in the address
+    url.searchParams.set('depth', tank.depth); url.searchParams.set('grid', tank.grid);      // no storage: carry it in the address
   }
   location.replace(url);
 }
@@ -170,8 +178,9 @@ function restore() {
   if (s.timeMode === 'manual' && Array.isArray(s.manualTime)) setTime(s.manualTime.join(':').replace(/:(\d)$/, ':0$1'));
   else if (s.timeMode === 'live') goLive();
   setXray(s.xray); setPower(s.power ?? 1); setBrush(s.brush ?? 1);
+  if (s.mode === 'freeform') wasMode = 'freeform';
   setMode(s.mode);
-  if (view === 'freeform' && s.coils?.length === NMAG) freeform.coils.set(s.coils);
+  if (view === 'freeform' && s.grid === GRID && s.coils?.length === NMAG) freeform.coils.set(s.coils);
   if (s.settings) settings.toggle(true);
 }
 
@@ -395,7 +404,7 @@ for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) addEven
 function setClockOption(key, v) {
   if (key === 'volumePerBlob') VOLUME = v; else HOP = v;
   // the running controller reads its options as it goes; a plan already under way keeps its hop time
-  if (clock) clock.options[key] = v;
+  if (clock) clock.options[key] = v * PER_GRID[key];
 }
 function setXray(v) { xray = clamp(+v || 0, 0, 1); $('xray').value = xray; }
 function setPower(v) {
@@ -575,6 +584,11 @@ if (q.has('time')) {
 }
 if (q.get('ui') === '0') panel.hidden = true;
 if (q.get('mode') === 'freeform') setMode('freeform');
+if (!CLOCKABLE) {
+  $('modeClock').disabled = true;
+  $('modeClock').title = 'This magnet grid is too narrow for digits (they need 17 columns)';
+  setMode('freeform');              // (before restoring: there is no clock to give a time to)
+}
 restore();
 wake();
 init().catch(crash);

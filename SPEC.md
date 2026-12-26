@@ -148,3 +148,20 @@ Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical param
 * Calibration (measured with `dev/bench.sh start|change`): pool level raised by 0.7 mm per mm under 10 and lowered by 0.15
   per mm over (`POOL_SHIFT`); first guess of a draw's yield `DRAW_PRIOR`; draws made gentler above 12 mm (`DRAW_GAIN`).
   Every depth from 4 to 20 forms digits; per-cell spread is widest at the two ends (worst cell about 2.6 times the target).
+
+## Magnet grids (`config.GRIDS`, Settings > Tank; `?grid=`)
+13x6 (pitch 20 mm, freeform only), 19x9 (14, default), 25x12 (10.5), 31x15 (8.6). The geometry section above describes
+19x9. Stored and reloaded like the depth.
+* **Scaling** (`SCALE` = pitch / 14): geometrically similar magnets at the same pole strength. Pole radius, standoff, return
+  pole, cup ring, drawn coil, hover ring and the field's lateral cut-off are in proportion to the pitch. The solver looks the
+  14 mm disc table up at distances divided by `SCALE` (the cubic-in-height fit stays within 0.4 kA/m on the finest grid). The
+  hand magnet does not change.
+* Climb speed in mm/s is kept: travel time per magnet times `SCALE`. Fluid per magnet goes with area (`SCALE`^2) times `fill`
+  (1.25 on 25x12, 1.5 on 31x15): capillarity does not scale, and thinner strokes beaded and broke within half a minute.
+  The settings show the values for the grid in use; what is stored is the 14 mm value.
+* **Layouts** (`src/layout.js`): 3x5 digits on 19x9, 4x7 on 25x12, 5x9 on 31x15 (the same strokes stretched). Rows from
+  `POOLSIDE` down are passed through only. Under 17 columns there is no clock: Clock is disabled.
+* **Spiky is calibrated for 19x9 only.** Its hop transport (and its fluid under slug transport on 25x12) left cells empty or
+  doubled on the finer grids, so there the style choice is disabled and the clock runs Ferrolic. The stored choice is kept.
+* Checks: `dev/clock-test.mjs` runs the slug tests per grid; `dev/bench.sh start|change|run` and `dev/long.html` take
+  `grid=`. Grids finer than 31x15 were not offered: a pitch much under 8 mm is badly resolved on the 0.42 mm grid.

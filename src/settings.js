@@ -1,6 +1,7 @@
 // The settings panel. Every row changes a real physical parameter (config.js PARAMS) or a controller option;
 // the solver picks it up at its next step. Values here are in display units.
-import { PARAMS, DEFAULTS, OV, DEPTH, DEPTH_SPEC, POOL_SHIFT } from './config.js';
+import { PARAMS, DEFAULTS, OV, DEPTH, DEPTH_SPEC, POOL_SHIFT, GRID, GRIDS, DEFAULT_GRID, SCALE, BLOB_SCALE } from './config.js';
+import { CLOCKABLE } from './layout.js';
 import { STYLES, DEFAULT_STYLE } from './styles.js';
 
 const STORE = 'ferrofluid.settings.v2', OLD_STORE = 'ferrofluid.settings';   // v1 held changes to what is now 'spiky'
@@ -38,6 +39,8 @@ const GROUPS = [
 export const SPECS = Object.fromEntries(GROUPS.flatMap(([group, rows]) => rows.map(([key, name, unit, min, max, step, scale, tip]) =>
   [key, { key, group, name, unit, min, max, step, scale, tip }])));
 const CLOCK_KEYS = ['volumePerBlob', 'hopTime'];
+// shown as they are on this grid: [factor, decimals] (stored as for the 14 mm magnet)
+const ON_GRID = { volumePerBlob: [BLOB_SCALE, 0], hopTime: [SCALE, 2] };
 
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 const readJSON = key => { try { const d = JSON.parse(localStorage.getItem(key)); return d && typeof d === 'object' ? d : null; } catch { return null; } };
@@ -61,11 +64,14 @@ function readStore() {
 /**
  * overrides: controller options from the URL (they win and are not stored), style: the same for the style.
  * onClock(key, value) applies a controller option; onStyle(name) a change of style; onRefill() refills the tank;
- * onTank({depth}) rebuilds the tank (the page reloads).
+ * onTank({depth} or {grid}) rebuilds the tank (the page reloads).
  */
 export function createSettings({ root, button, style: urlStyle, overrides = {}, onClock, onStyle, onRefill, onTank, onToggle }) {
   const stored = readStore();
-  let style = Object.hasOwn(STYLES, urlStyle) ? urlStyle : stored.style;
+  // the Spiky transport (a blob per magnet) fails on the finer grids: there the clock runs Ferrolic, whatever is stored
+  const styleOk = name => name === DEFAULT_STYLE || GRID === DEFAULT_GRID || !CLOCKABLE;
+  let wanted = Object.hasOwn(STYLES, urlStyle) ? urlStyle : stored.style;
+  let style = styleOk(wanted) ? wanted : DEFAULT_STYLE;
   let user = stored.user[style];
   const opts = {};
   const rows = {}, styleButtons = {};
@@ -82,7 +88,7 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   function save() {
     try {
       localStorage.removeItem(OLD_STORE);
-      if (style !== DEFAULT_STYLE || Object.values(stored.user).some(u => Object.keys(u).length)) localStorage.setItem(STORE, JSON.stringify({ style, user: stored.user }));
+      if (wanted !== DEFAULT_STYLE || Object.values(stored.user).some(u => Object.keys(u).length)) localStorage.setItem(STORE, JSON.stringify({ style: wanted, user: stored.user }));
       else localStorage.removeItem(STORE);
     } catch { /* storage may be unavailable */ }
   }
@@ -98,7 +104,8 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     for (const key in rows) {
       const s = SPECS[key], r = rows[key], v = get(key), digits = (String(s.step).split('.')[1] || '').length;
       r.input.value = v;
-      r.output.textContent = `${v.toFixed(digits)}${s.unit ? ' ' + s.unit : ''}`;
+      const [f, places] = ON_GRID[key] ?? [1, digits];
+      r.output.textContent = `${(v * f).toFixed(places)}${s.unit ? ' ' + s.unit : ''}`;
       r.row.classList.toggle('changed', Math.abs(si(key) - defaultOf(key)) > Math.abs(defaultOf(key)) * 1e-9);
     }
     for (const name in styleButtons) styleButtons[name].setAttribute('aria-pressed', String(name === style));
@@ -124,8 +131,8 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     buoyancy();
   }
   function setStyle(name) {
-    if (!Object.hasOwn(STYLES, name) || name === style) return;
-    style = name;
+    if (!Object.hasOwn(STYLES, name) || name === style || !styleOk(name)) return;
+    style = wanted = name;
     user = stored.user[style];
     apply(); save(); refresh();
     onStyle(style);
@@ -133,7 +140,7 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   function reset(key) {
     for (const k of key ? [key] : Object.keys(SPECS)) { delete user[k]; write(k, defaultOf(k)); }
     buoyancy(); save(); refresh();
-    if (!key && DEPTH !== DEPTH_SPEC.def) onTank({ depth: DEPTH_SPEC.def });
+    if (!key && (DEPTH !== DEPTH_SPEC.def || GRID !== DEFAULT_GRID)) onTank({ depth: DEPTH_SPEC.def, grid: DEFAULT_GRID });
   }
 
   // ---- panel
@@ -141,8 +148,9 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   const body = el('div', { className: 'rows' });
   const styles = el('fieldset', { className: 'style' }, el('legend', { textContent: 'Style' }));
   for (const [name, s] of Object.entries(STYLES)) {
-    styles.append(styleButtons[name] = el('button', { type: 'button', id: `style-${name}`, textContent: s.name, onclick: () => setStyle(name) }));
+    styles.append(styleButtons[name] = el('button', { type: 'button', id: `style-${name}`, textContent: s.name, onclick: () => setStyle(name), disabled: !styleOk(name) }));
   }
+  if (!styleOk('spiky')) styles.append(el('p', { textContent: 'Spiky is calibrated for the 19×9 grid only.' }));
   body.append(styles);
   // the tank build: applied when the slider is let go, by rebuilding the tank
   const depthIn = el('input', { type: 'range', id: 'set-depth', min: DEPTH_SPEC.min, max: DEPTH_SPEC.max, step: DEPTH_SPEC.step, value: DEPTH });
@@ -153,6 +161,14 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   depthIn.oninput = () => { depthOut.textContent = `${depthIn.value} mm`; };
   depthIn.onchange = () => { if (+depthIn.value !== DEPTH) onTank({ depth: +depthIn.value }); };
   depthOut.ondblclick = () => { if (DEPTH !== DEPTH_SPEC.def) onTank({ depth: DEPTH_SPEC.def }); };
+  const gridSet = el('div', { className: 'choice', title: 'Electromagnets behind the same panel. Changing it refills the tank.' },
+    el('span', { textContent: 'Magnet grid' }));
+  for (const name in GRIDS) {
+    const b = el('button', { type: 'button', id: `grid-${name}`, textContent: name.replace('x', '×'), onclick: () => { if (name !== GRID) onTank({ grid: name }); } });
+    b.setAttribute('aria-pressed', String(name === GRID));
+    gridSet.append(b);
+  }
+  if (!CLOCKABLE) gridSet.append(el('p', { textContent: 'Digits need 17 columns: freeform only on this grid.' }));
   for (const [group, list] of GROUPS) {
     const section = el('fieldset', { className: group.toLowerCase() }, el('legend', { textContent: group }));
     for (const [key] of list) {
@@ -165,7 +181,7 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
       section.append(row);
       rows[key] = { row, input, output };
     }
-    if (group === 'Tank') section.prepend(section.firstChild, depthRow);
+    if (group === 'Tank') section.prepend(section.firstChild, depthRow, gridSet);
     if (group === 'Tank') section.append(el('button', { type: 'button', id: 'refill', textContent: 'Refill tank', title: 'Empty the panel back into a pool of the chosen level', onclick: () => onRefill() }));
     body.append(section);
   }

@@ -1,10 +1,11 @@
 // Thin-layer ferrofluid solver (WebGPU). See SPEC.md. Pressure is the variational derivative of the free energy; the
 // spikes are the Rosensweig instability of that pressure. No procedural detail anywhere.
-import { NX, NY, DX, DEPTH, POOL_FILL, GLASS_GAP, GLASS_ZONE, H as PANEL_H, COLS, ROWS, NMAG, RING_IN, RING_OUT, PARAMS } from './config.js';
+import { NX, NY, DX, DEPTH, POOL_FILL, GLASS_GAP, GLASS_ZONE, H as PANEL_H, NMAG, RING_NOM, PARAMS } from './config.js';
 import * as W from './solver/shaders.wgsl.js';
 
 const MU0 = 4e-7 * Math.PI;
 const discs = new Map();      // tables already built, by pole geometry
+const [RING_IN, RING_OUT] = RING_NOM;
 // H (r,z components) of a uniformly charged disc of radius POLE_R and unit strength: Hz on axis = 1 - d/sqrt(d^2+R^2)
 function discTable(R, POLE_RET) {
   const id = `${R},${POLE_RET}`;

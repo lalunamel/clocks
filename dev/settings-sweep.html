@@ -38,7 +38,7 @@ async function run(set) {
   const clock = createClock(opt);
   clock.setTime('12:34', { instant: true });
   solver.reset(clock.targetCells().map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: opt.volumePerBlob })));
-  solver.setCurrents(new Float32Array(171));
+  solver.setCurrents(new Float32Array(NMAG));
   const first = await solver.stats();
   let volumes = null, maxH = 0, maxSpeed = 0, nan = false, last;
   const transition = 'volumePerBlob' in set || 'hopTime' in set || q.has('change');

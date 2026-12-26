@@ -1,7 +1,14 @@
-// node dev/clock-test.mjs : controller tests against a toy fluid (volume follows the strongest nearby lit magnet).
+// node dev/clock-test.mjs [grid] : controller tests against a toy fluid (volume follows the strongest nearby lit magnet).
+// Without a grid: everything on 19x9, then the slug section again in a child process for each finer grid.
 import assert from 'node:assert/strict';
-import { createClock, timeCells } from '../src/clock.js';
-import { COLS, ROWS, NMAG } from '../src/config.js';
+import { execFileSync } from 'node:child_process';
+const GRID_ARG = process.argv[2];
+if (GRID_ARG) {                        // config.js reads the grid when it loads
+  globalThis.location = { search: `?grid=${GRID_ARG}` };
+  Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null } });
+}
+const { createClock, timeCells } = await import('../src/clock.js');
+const { COLS, ROWS, NMAG, GRID } = await import('../src/config.js');
 
 const VPB = 300, DT = 1 / 30;
 const nb = i => {
@@ -108,6 +115,7 @@ const rnd = n => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n;
 assert.equal(timeCells('12:34').size, timeCells(' 12:34 ').size);
 assert.ok(timeCells('9:05').size < timeCells('09:05').size);
 
+if (!GRID_ARG) {
 // 1) startup from an empty display, then all 1440 minute changes
 {
   const h = harness();
@@ -230,6 +238,7 @@ assert.ok(timeCells('9:05').size < timeCells('09:05').size);
   h.settle();
   console.log(`share, sweep and interrupt tests: repairs ${JSON.stringify(used())}`);
 }
+}
 // 5) slug mode: routes are walks between neighbouring magnets, every newly lit cell is claimed by exactly one slug, coil
 // currents stay in range and slew-limited, and at rest exactly the target is lit. (The fluid itself is tested on the GPU.)
 {
@@ -281,4 +290,8 @@ assert.ok(timeCells('9:05').size < timeCells('09:05').size);
   assert.ok(!dead.state.moving, 'gives up on a dead fluid');
   assert.ok(dead.stats.topUps <= 3 * dead.targetCells().length, 'retries must stop');
 }
-console.log('all clock tests passed');
+if (GRID_ARG) console.log(`${GRID} slug tests passed`);
+else {
+  for (const g of ['25x12', '31x15']) process.stdout.write(execFileSync(process.execPath, [process.argv[1], g]));
+  console.log('all clock tests passed');
+}
