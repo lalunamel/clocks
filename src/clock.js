@@ -296,14 +296,14 @@ function plan(jobs, kept, liftSteps, stagger, scarce) {
 
 export function createClock(opts = {}) {
   const o = {
-    volumePerBlob: 180, drawGain: 0.87, dipGain: 0.5, stagger: 0.35, repairStagger: 0.25, hopTime: 0.5, holdCurrent: 0.95, carryCurrent: 1.3,
+    volumePerBlob: 180, drawGain: 0.9, dipGain: 0.5, stagger: 0.35, repairStagger: 0.25, hopTime: 0.5, holdCurrent: 0.95, carryCurrent: 1.3,
     liftTime: 1.0, slew: 80,
     // crossfade shape, as fractions of a hop: next coil is up at riseBy; the last one fades over fallFrom..1
     riseBy: 0.01, fallFrom: 0.04, fallBy: 0.07,
     farPenalty: 3,
     // closed loop (volumes as fractions of volumePerBlob). Dead band: nothing is done between low and high.
     lowFraction: 0.65, highFraction: 1.45, settleTime: 0.45, maxTries: 5, backoff: 30, budget: 60, refill: 0.3,
-    strayVolume: 2.5,                 // mm^3 in an unlit cell above the pool that is worth sweeping up
+    strayVolume: 1.5,                 // mm^3 in an unlit cell above the pool that is worth sweeping up
     // split / balance: the rich coil is nearly let go while its neighbour pulls, so the blob divides
     shareCurrent: 0.25, shareTime: 0.35, dimCurrent: 0.8,
     ...opts,
@@ -315,13 +315,13 @@ export function createClock(opts = {}) {
   let ops = [];                      // timed local current patterns: splits and balances
   const parked = new Map();          // unlit cells holding a split-off blob until it is carried away
   let quietSince = 0, seen = null, budget = o.budget;
-  const lastSpent = new Float64Array(NMAG);   // end of the last activity; latest volume reading
+  const lastSpent = new Float64Array(NMAG), pairs = new Map();   // end of the last activity; latest volume reading
   const heldSince = new Float64Array(NMAG);
   const tries = new Int32Array(NMAG), blockedUntil = new Float64Array(NMAG);
   const state = { time: null, moving: false, repairing: false, carriers: [] };
   const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0, 0, 0, 0, 0], repairs: { total: 0, sweep: 0, split: 0, balance: 0, lift: 0 }, events: [] };
 
-  const hold = c => { if (!held.has(c)) { held.add(c); heldSince[c] = now; } };
+  const hold = c => { if (c >= 0 && !held.has(c)) { held.add(c); heldSince[c] = now; } };
 
   function start(list, kept) {
     hop = o.hopTime;
@@ -366,6 +366,7 @@ export function createClock(opts = {}) {
     tries.fill(0); blockedUntil.fill(0);
     state.repairing = false;
     budget = o.budget;
+    pairs.clear();
     if (instant) {
       jobs = []; ops = []; parked.clear(); held = new Set(); state.carriers.length = 0; state.moving = false;
       quietSince = now; seen = null;
@@ -477,7 +478,7 @@ export function createClock(opts = {}) {
 
   // Fluid that has to get from a full blob to a short one some way off goes one neighbour at a time: the first pair
   // along the way, counting from the full end, that is uneven enough. from/to: the blob at one end, a test for the other.
-  function step(v, V, from, isEnd, fromIsDonor) {
+  function step(v, V, from, isEnd, fromIsDonor, floor) {
     const prev = new Map([[from, -1]]), q = [from];
     for (let h = 0; h < q.length; h++) {
       const c = q[h];
@@ -487,7 +488,7 @@ export function createClock(opts = {}) {
         if (fromIsDonor) path.reverse();            // donor first
         for (let i = 0; i + 1 < path.length; i++) {
           const a = path[i], b = path[i + 1];
-          if (v[a] - v[b] >= 0.3 * V && (v[a] + v[b]) / 2 >= 0.45 * V && (v[b] < o.lowFraction * V || (v[a] + v[b]) / 2 <= 1.5 * V)) return [a, b];
+          if (v[a] >= 0.9 * V && v[a] - v[b] >= 0.3 * V && (v[a] + v[b]) / 2 >= floor && (v[b] < o.lowFraction * V || (v[a] + v[b]) / 2 <= 1.5 * V)) return [a, b];
         }
       }
       for (const n of NB4[c]) if (held.has(n) && !prev.has(n)) { prev.set(n, c); q.push(n); }
@@ -513,20 +514,27 @@ export function createClock(opts = {}) {
     const taken = new Set(), free = c => !taken.has(c);
     const take = (a, b, why) => {
       if (!free(a) || !free(b)) return;
+      // a pair that would not budge last time is not worth a third go
+      const key = a * NMAG + b, was = pairs.get(key), diff = v[a] - v[b];
+      const stuck = was && now - was.t < 30 && diff > 0.75 * was.diff ? was.stuck + 1 : 0;
+      if (stuck >= 2) return;
+      pairs.set(key, { t: now, diff, stuck });
       share(a, b, taken);
       spend(why, held.has(b) ? 'balance' : 'split');
       note(held.has(b) ? 'balance' : 'split', a, b);
     };
     for (const g of groups) {
       const surplus = g.reduce((s, c) => s + v[c] - V, 0);
+      // sharing that leaves both short is only worth it if the stroke has the fluid it needs; else fetch some
+      const floor = (surplus > -0.4 * V ? 0.45 : o.lowFraction) * V;
       // feed the short ones from whoever has more than a blob's worth
       for (const p of g.filter(c => v[c] < o.lowFraction * V && ready(c)).sort((a, b) => v[a] - v[b])) {
-        const edge = step(v, V, p, c => v[c] > V, false);
+        const edge = step(v, V, p, c => v[c] > V, false, floor);
         if (edge) take(edge[0], edge[1], p);
       }
       // and relieve the overfull ones along the stroke
       for (const r of g.filter(c => v[c] > o.highFraction * V && ready(c)).sort((a, b) => v[b] - v[a])) {
-        const edge = step(v, V, r, c => v[c] < 1.1 * V, true);
+        const edge = step(v, V, r, c => v[c] < 1.1 * V, true, floor);
         if (edge) take(edge[0], edge[1], r);
       }
       // too much for the stroke as a whole: tip the excess out wherever there is room to, fullest blob first
@@ -537,7 +545,7 @@ export function createClock(opts = {}) {
         if (out >= 0) { take(r, out, r); break; }
       }
     }
-    return ops.length > 0;
+    return taken;
   }
 
   // Where should a droplet go: the nearest way through unlit cells into a held blob that wants it, or the pool.
@@ -570,10 +578,10 @@ export function createClock(opts = {}) {
     return best;
   }
 
-  function sweeps(v, V, room) {
+  function sweeps(v, V, room, taken) {
     const amount = c => v[c];
     const stray = [];
-    for (let i = 0; i < BOTTOM * COLS; i++) if (!held.has(i) && v[i] > o.strayVolume && ready(i)) stray.push(i);
+    for (let i = 0; i < BOTTOM * COLS; i++) if (!held.has(i) && !taken.has(i) && v[i] > o.strayVolume && ready(i)) stray.push(i);
     stray.sort((a, b) => amount(b) - amount(a));
     // neighbouring droplets are one job: the biggest goes now, and the next look finds what is left
     const grouped = new Set(), list = [];
@@ -596,9 +604,10 @@ export function createClock(opts = {}) {
   }
 
   // the last resort: draw from the pool, only for a stroke that is short of fluid as a whole
-  function lifts(v, V, room, groups) {
+  function lifts(v, V, room, groups, taken) {
     const draws = [];
     for (const g of groups) {
+      if (g.some(c => taken.has(c))) continue;
       let short = g.reduce((s, c) => s + V - room.get(c), 0);
       for (const c of g.filter(c => target.has(c) && room.get(c) < o.lowFraction * V && ready(c)).sort((a, b) => v[a] - v[b])) {
         if (short < 0.4 * V || draws.length >= 4) break;
@@ -609,7 +618,8 @@ export function createClock(opts = {}) {
     for (const c of draws) { spend(c, 'lift'); note('lift', c, c); }
     stats.topUps += draws.length;
     draws.sort((a, b) => rowOf(a) - rowOf(b));
-    return draws.map(c => ({ kind: 'lift', from: -1, to: c, topUp: true }));
+    // a draw that came up short before is made harder
+    return draws.map(c => ({ kind: 'lift', from: -1, to: c, topUp: true, boost: 1 + 0.12 * Math.min(2, tries[c] - 1) }));
   }
 
   // one round at a time: even out between neighbours first; else carry droplets where they are wanted and
@@ -618,14 +628,22 @@ export function createClock(opts = {}) {
     if (now - quietSince < o.settleTime) return;
     const V = o.volumePerBlob, groups = strokes();
     for (const c of held) if (v[c] >= o.lowFraction * V && v[c] <= o.highFraction * V && now - lastSpent[c] > 8) tries[c] = 0;
-    if (shares(v, V, groups)) return;
+    const taken = shares(v, V, groups);
     const room = new Map([...held].map(c => [c, v[c]]));
-    const moves = sweeps(v, V, room), draws = lifts(v, V, room, groups);
+    const moves = sweeps(v, V, room, taken), draws = lifts(v, V, room, groups, taken);
     if (!moves.length && !draws.length) return;
     const kept = new Set(held);
     const list = [...moves, ...relay(draws, kept)];
     for (const c of [...held]) if (!kept.has(c)) held.delete(c);
     start(list, kept);
+    // what can be done at once is: a trip that would cross a sharing in progress waits for the next round
+    if (!taken.size) return;
+    jobs = jobs.filter(j => {
+      if (j.kind === 'move' && !j.sweep || !j.path.some(c => taken.has(c))) return true;
+      const c = j.sweep ? j.from : j.to;
+      tries[c]--; budget++; stats.repairs.total--; stats.repairs[j.sweep ? 'sweep' : 'lift']--;
+      return false;
+    });
   }
 
   const ease = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
@@ -670,7 +688,7 @@ export function createClock(opts = {}) {
         if (j.kind !== 'lift') put(j.from, j.sweep ? o.carryCurrent : o.holdCurrent);
         else if (p * hop >= -liftDur) {
           // latched when the draw begins
-          j.draw ??= o.drawGain * drawCurrent(poolLevel(volumes) + (volumes ? o.dipGain * dip(volumes, colOf(j.path[0])) : 0));
+          j.draw ??= (j.boost ?? 1) * o.drawGain * drawCurrent(poolLevel(volumes) + (volumes ? o.dipGain * dip(volumes, colOf(j.path[0])) : 0));
           put(j.path[0], j.draw); at = next = j.path[0];
         }
       } else {
