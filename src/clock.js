@@ -1,6 +1,6 @@
 // Clock controller: drives coil currents only. The fluid does whatever physics makes it do.
 // Pure JS (no DOM, no GPU) so it can be unit tested in node.
-import { COLS, ROWS, NMAG } from './config.js';
+import { COLS, ROWS, NMAG, W, DEPTH, PARAMS } from './config.js';
 
 const FONT = [
   '111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001',
@@ -26,6 +26,16 @@ for (let i = 0; i < NMAG; i++) {
     if (!dr || !dc) a.push(y * COLS + x);
   }
   NB4.push(a); NB8.push(b);
+}
+
+// Pool draw. The fluid a row-8 coil gathers and can carry off is set by its current and by how far the pool surface has
+// dropped: [level mm, current that brings up one blob], measured in the solver (dev/bench.html?t=draw).
+const DRAW = [[3.5, 0.29], [5, 0.212], [6.5, 0.2], [8, 0.19], [9.5, 0.182]];
+function drawCurrent(level) {
+  let i = 1;
+  while (i < DRAW.length - 1 && level > DRAW[i][0]) i++;
+  const [a, b] = [DRAW[i - 1], DRAW[i]];
+  return a[1] + (b[1] - a[1]) * Math.max(0, Math.min(1, (level - a[0]) / (b[0] - a[0])));
 }
 
 /** '12:34', ' 9:05' or '9:05' (blank leading digit) -> Set of magnet indices. */
@@ -219,6 +229,8 @@ function plan(jobs, kept, liftSteps, stagger) {
       }
       if (k >= last) continue;
       for (const n of [c, ...NB4[c]]) {
+        // row 8 sits in the pool: a carrier there at full current scoops litres, so a lift only ever goes straight up out of it
+        if (job.kind === 'lift' && rowOf(n) === BOTTOM) continue;
         const isLit = n !== job.to && n !== job.from && lit(n, k + 1);
         if (isLit && tier < 3) continue;
         if (!free(n, k + 1, tier)) continue;
@@ -273,12 +285,12 @@ function plan(jobs, kept, liftSteps, stagger) {
 
 export function createClock(opts = {}) {
   const o = {
-    volumePerBlob: 180, hopTime: 0.4, holdCurrent: 1.0, carryCurrent: 1.3, liftCurrent: 0.3,
-    liftTime: 0.5, slew: 16,
+    volumePerBlob: 180, drawGain: 0.87, stagger: 0.35, hopTime: 0.5, holdCurrent: 0.95, carryCurrent: 1.3,
+    liftTime: 1.0, slew: 80,
     // crossfade shape, as fractions of a hop: next coil is up at riseBy; the last one fades over fallFrom..1
-    riseBy: 0.3, fallFrom: 0.5, fallBy: 0.9,
+    riseBy: 0.01, fallFrom: 0.04, fallBy: 0.07,
     // closed loop
-    lowFraction: 0.45, settleTime: 2.0, lowTime: 1.2, maxTries: 3, backoff: 30,
+    lowFraction: 0.45, settleTime: 2.0, lowTime: 1.2, maxTries: 2, backoff: 30, farPenalty: 3,
     ...opts,
   };
   const currents = new Float32Array(NMAG), want = new Float32Array(NMAG);
@@ -294,7 +306,7 @@ export function createClock(opts = {}) {
 
   function start(list, kept) {
     hop = o.hopTime;
-    const stagger = list.length > 1 ? Math.min(1, Math.max(8, list.length * 0.35) / (list.length - 1)) : 0;
+    const stagger = list.length > 1 ? Math.min(1, Math.max(8, list.length * o.stagger) / (list.length - 1)) : 0;
     plan(list, kept, Math.ceil(o.liftTime / hop - 1e-6), stagger);
     jobs = list;
     T = 0;
@@ -344,7 +356,8 @@ export function createClock(opts = {}) {
     for (let i = 0; i < S + N; i++) {
       const row = new Array(S + N);
       for (let j = 0; j < S + N; j++) {
-        if (i < S) row[j] = j < N ? dist[i][needed[j]] : BOTTOM - rowOf(surplus[i]) + 4;
+        if (i < S) // a long carry past lit neighbours sheds fluid: beyond a few hops, draining and drawing afresh is better
+        row[j] = j < N ? dist[i][needed[j]] + o.farPenalty * Math.max(0, dist[i][needed[j]] - 4) : BOTTOM - rowOf(surplus[i]) + 4;
         else row[j] = j < N ? BOTTOM - rowOf(needed[j]) + 6 : 0;
       }
       cost.push(row);
@@ -399,6 +412,14 @@ export function createClock(opts = {}) {
   const ease = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
   const put = (c, v) => { if (v > want[c]) want[c] = v; };
 
+  // resting level of the pool now, mm: what has left it is no longer part of it
+  function poolLevel(volumes) {
+    let out = 0;
+    if (volumes) for (let i = 0; i < BOTTOM * COLS; i++) out += volumes[i];
+    else out = (held.size + jobs.filter(j => j.kind !== 'lift').length) * o.volumePerBlob;
+    return PARAMS.poolHeight - out / (W * (DEPTH - 1.8));
+  }
+
   function update(dt, volumes) {
     dt = Math.min(Math.max(dt || 0, 0), 0.1);
     now += dt;
@@ -417,16 +438,19 @@ export function createClock(opts = {}) {
       let at = -1, next = -1, u = 0;
       if (p < 0) {
         if (j.kind !== 'lift') put(j.from, o.holdCurrent);
-        else if (p * hop >= -liftDur) { put(j.path[0], o.liftCurrent); at = next = j.path[0]; }
+        else if (p * hop >= -liftDur) {
+          // latched when the draw begins
+          j.draw ??= o.drawGain * drawCurrent(poolLevel(volumes));
+          put(j.path[0], j.draw); at = next = j.path[0];
+        }
       } else {
         const i = Math.floor(p);
         u = p - i; at = j.path[i]; next = j.path[i + 1];
-        const amp = j.kind === 'lift' && i === 0 ? o.liftCurrent : o.carryCurrent;
         if (at === next) put(at, o.carryCurrent);
         else {
-          // the first hop out of the pool is taken gently too: a strong coil drags far more than one blob's worth along
-          put(next, amp * ease(u / o.riseBy));
-          put(at, amp * (1 - ease((u - o.fallFrom) / (o.fallBy - o.fallFrom))));
+          // near-hard switch: while both coils are on the blob is torn in two
+          put(next, o.carryCurrent * ease(u / o.riseBy));
+          put(at, (j.kind === 'lift' && i === 0 ? j.draw ?? drawCurrent(poolLevel(volumes)) : o.carryCurrent) * (1 - ease((u - o.fallFrom) / (o.fallBy - o.fallFrom))));
         }
       }
       if (at >= 0) {
@@ -471,5 +495,6 @@ export function createClock(opts = {}) {
         .filter(i => Number.isInteger(i) && i >= 0 && i < NMAG)), instant);
     },
     targetCells: () => [...target],
+    jobs: () => jobs,
   };
 }

@@ -28,7 +28,7 @@ function toyFluid() {
         if (best !== i && I[best] > 0.3) {
           const q = v[i] * Math.min(1, dt * 18);
           delta[i] -= q; delta[best] += q;
-        } else if (I[i] < 0.2) {
+        } else if (I[i] < 0.2 && i + COLS < NMAG) {   // (the bottom row is the pool: nothing sags out of it)
           const q = v[i] * Math.min(1, dt * 4);
           delta[i] -= q;
           if (i + COLS < NMAG) delta[i + COLS] += q;
@@ -36,7 +36,7 @@ function toyFluid() {
       }
       for (let i = 0; i < NMAG; i++) v[i] = Math.max(0, v[i] + delta[i]);
       for (let i = NMAG - COLS; i < NMAG; i++) {
-        if (I[i] > 0.3 && v[i] < VPB) v[i] = Math.min(VPB, v[i] + VPB * dt * 4);
+        if (I[i] > 0.15 && v[i] < VPB) v[i] = Math.min(VPB, v[i] + VPB * dt * 4);
       }
     },
   };

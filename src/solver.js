@@ -80,7 +80,7 @@ export async function createSolver(device, opts = {}) {
     down: D.map((d, k) => bg('down', [k ? D[k - 1] : F, d])),
     collapse: [1, 2, 3, 4, 5, 6].map(l => bg('collapse' + l, [D[l - 1], V[l - 1], l < 6 ? V[l] : null])),
     selfField: bg('selfField', [U, F, Mid, Lf, AQ, listB]),
-    midField: bg('midField', [U, D[0], Wb[0], Mid, Q, V[0], clistB]),
+    midField: bg('midField', [U, D[0], Wb[0], Mid, Q, V[0], clistB, Mc]),
     bandField: bg('bandField', [U, Q, Wb[0], AQ, clistB]),
     downQ: bg('down', [Q, D[1]]),
     band: [1, 2, 3, 4, 5].map(l => bg('band' + l, [D[l], Wb[l - 1], l < 5 ? Wb[l] : null])),
@@ -106,7 +106,7 @@ export async function createSolver(device, opts = {}) {
     const muFac = 2 * p.muR / (1 + p.muR);
     const v = {
       nx: NX, ny: NY, dx: DX * 1e-3, dt, rho: p.rho + p.addedMass * p.rhoCarrier, sigma: p.sigma,
-      drhog: (p.rho - p.rhoCarrier) * p.g, selfK: 0.5 * MU0 * muFac * (p.selfScale ?? 1), hstar: p.hFilm, contactC: 2 * p.sigma * (1 - Math.cos(p.contactAngle * Math.PI / 180)) / p.hFilm,
+      drhog: (p.rho - p.rhoCarrier) * p.g, selfK: 0.5 * MU0 * muFac * (p.selfScale ?? 1), hstar: p.hFilm, contactC: p.sigma * (1 - Math.cos(p.contactAngle * Math.PI / 180)) / (Math.E * p.contactM), contactM: p.contactM, indLo: p.indLo, indHi: p.indHi,
       glassH: DEPTH * 1e-3 - 1.5e-3, glassA: p.glassA, drag0: p.drag, filmNu: p.filmNu, nu: p.nu,
       umax: 0.23 * DX * 1e-3 / fluxDt, invMb2: 1 / (p.mbFrac * p.Ms * DX * 1e-3) ** 2, mb: p.mbFrac * p.Ms, s0: p.indSat,
       kap: MU0 * (p.mbFrac * p.Ms) ** 2 * p.muR * (p.muR - 1) / (2 * (p.muR + 1) ** 2) * p.induced / (2 * 2 * Math.PI / p.lambdaC) * (p.selfScale ?? 1), mref: p.wetRef, Ms: p.Ms, lang: 3 * (p.muR - 1) / p.Ms,

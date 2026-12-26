@@ -16,22 +16,24 @@ export const PARAMS = {
   Ms: 14e3, rho: 1210, rhoCarrier: 1050, sigma: 0.014, g: 9.81,
   // solver
   muR: 2.5,            // ferrofluid relative permeability (Langevin small-field slope and image factor)
-  H0: 85e3,            // pole strength, A/m at current 1 (half the pole-face charge density)
+  H0: 100e3,           // pole strength, A/m at current 1 (half the pole-face charge density)
   addedMass: 0.5,      // carrier added mass coefficient
   drag: 15,            // 1/s, bulk drag from the carrier liquid
-  filmNu: 1.0e-6,      // m^2/s, lubrication drag 3 nu/h^2
+  filmNu: 2.0e-7,      // m^2/s, lubrication drag 3 nu/h^2
   nu: 2e-5,            // m^2/s, in-plane viscosity
   hFilm: 3e-4,         // m, immobile precursor film (subtracted from stateTexture.r)
-  contactAngle: 50,    // degrees, non-wetting
+  contactAngle: 65,    // degrees, non-wetting
+  contactM: 8e-5,      // m, range of the disjoining pressure above the precursor film
   deepH: 3e-3,         // m, depth beyond which wave speed stops growing (finite-depth correction, dynamics only)
-  wetRef: 5e-5,        // m, mobile thickness above which a face is fully wet
+  wetRef: 2e-4,        // m, mobile thickness above which a face is fully wet
   glassA: 200,          // Pa per mm^2, front-glass penalty
   selfScale: 1,        // diagnostic multiplier on the self field
   mbFrac: 0.88,        // magnetisation (fraction of Ms) that converts surface charge back into charge height in the near field
   induced: 3.0,         // strength of the induced-magnetisation term (1 = second-order theory for a linear fluid at lambdaC)
   indSat: 6,           // saturation of (|k|h)^2 in that term
+  indLo: 0.6, indHi: 0.85,  // the induced term acts only where the applied M/Ms at the glass is high (a holding coil)
   lambdaC: 4e-3,       // m, critical wavelength at which that strength is matched
-  poolHeight: 6.5,       // mm, resting pool
+  poolHeight: 8,         // mm, resting pool
   dtSub: 1 / 840,      // s, substep
   selfEvery: 7,        // substeps per self-field (and active tile) update
   fluxSteps: 1,        // transport sub-steps per momentum step

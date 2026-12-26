@@ -9,7 +9,7 @@ const $ = id => document.getElementById(id);
 const canvas = $('view'), panel = $('panel');
 
 const VOLUME = num('vol', 180);           // mm^3 of fluid per blob
-const HOP = clamp(num('hop', 0.4), 0.15, 4);  // s per magnet-to-magnet step
+const HOP = clamp(num('hop', 0.5), 0.15, 4);  // s per magnet-to-magnet step
 const HAND_STRENGTH = 0.9;
 const MAX_PIXELS = 3.6e6;
 // quality ladder: device pixel ratio cap and renderer quality

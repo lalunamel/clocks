@@ -4,7 +4,7 @@ export const COARSE = 4, CNX = 160, CNY = 80;
 export const ZS = [0, 2, 4, 7]; // mm: heights at which the applied field is sampled, then fitted by a cubic in h
 
 export const UNIFORMS = ['nx','ny','dx','dt', 'rho','sigma','drhog','selfK', 'hstar','contactC','glassH','glassA',
-  'drag0','filmNu','nu','umax', 'satK','mref','Ms','lang', 'w1','w2','w3','w4', 'w5','wlap','H0','handS', 'handX','handY','linear','fluxDt', 'deepH','invMb2','kap','s0', 'mb','pad1','pad2','pad3'];
+  'drag0','filmNu','nu','umax', 'satK','mref','Ms','lang', 'w1','w2','w3','w4', 'w5','wlap','H0','handS', 'handX','handY','linear','fluxDt', 'deepH','invMb2','kap','s0', 'mb','contactM','indLo','indHi'];
 
 const U = `struct U { ${UNIFORMS.map(n => n + ':f32').join(', ')} };
 @group(0) @binding(0) var<uniform> u: U;
@@ -283,6 +283,7 @@ export const midField = `${U}${upFn}${coarseSparse(6)}
 @group(0) @binding(3) var oM: texture_storage_2d<rg32float,write>;   // (mid |k| f, energy densities)
 @group(0) @binding(4) var oQ: texture_storage_2d<r32float,write>;
 @group(0) @binding(5) var Y: texture_2d<f32>;
+@group(0) @binding(7) var Mc: texture_2d<f32>;    // applied magnetisation at the glass, c.x
 ${fwDecl(MID.r)}
 ${SPARSE_MAIN}
   ${load('D1', MID.r)}
@@ -292,8 +293,12 @@ ${SPARSE_MAIN}
   ${bandSt.map(([i, j, w]) => `B += ${w.toFixed(8)}*(f - ${at(MID.r, i, j)});`).join('\n  ')}
   let a = (B + ${sum(BAND.w).toFixed(6)}*f - up(VB, p))/(2.0*dx)/u.mb;
   // psi is convex (one-sided): the term only ever destabilises tips, so evaluating it every few substeps cannot pump ripples
-  let ap = max(a, 0.0); let r = sqrt(u.s0); let psi = u.s0*(ap - r*atan(ap/r));
-  textureStore(oQ, p, vec4f(ap*ap/(1.0 + ap*ap/u.s0), 0.0, 0.0, 0.0));
+  let ap = max(a, 0.0); let r = sqrt(u.s0); var psi = u.s0*(ap - r*atan(ap/r));
+  // only where a coil holds the fluid near saturation: in a weak far field the term would freeze trailing columns into
+  // needles. It depends on position alone, so E3 = -kap sum g psi stays an energy.
+  let g_ = smoothstep(u.indLo, u.indHi, textureLoad(Mc, p*2, 0).x/u.Ms);
+  psi *= g_;
+  textureStore(oQ, p, vec4f(g_*ap*ap/(1.0 + ap*ap/u.s0), 0.0, 0.0, 0.0));
   // mid |k| f minus the fine-level far part (both live on this grid); -(mu0 muF/4) e is the energy per fine cell
   textureStore(oM, p, vec4f(L/dx - textureLoad(Y, p, 0).x/dx, -0.5*u.selfK*e/dx - u.kap*psi, 0.0, 0.0));
 }`;
@@ -356,9 +361,10 @@ ${SPARSE_MAIN}
   let hNE = textureLoad(S, cl(p+vec2i(1,-1)),0).x; let hNW = textureLoad(S, cl(p+vec2i(-1,-1)),0).x;
   let cap = 0.5*u.sigma*i2*(blk(h,hE,hS,hSE,i2) + blk(h,hW,hS,hSW,i2) + blk(h,hE,hN,hNE,i2) + blk(h,hW,hN,hNW,i2));
   let y = (u.ny*0.5 - (f32(p.y)+0.5))*dx;
-  let x = u.hstar/max(h, 0.5*u.hstar);
+  // disjoining pressure of the non-wetted glass: films thinner than a drop are pushed back into it
+  let x = max(h - u.hstar, 0.0)/u.contactM;
   let e = max(h - u.glassH, 0.0)*1000.0;
-  let P = u.drhog*y - poly(textureLoad(Pc, p, 0), h*1000.0) - textureLoad(Lf, p, 0).x + cap + u.contactC*x*x*(1.0-x) + u.glassA*e*e;
+  let P = u.drhog*y - poly(textureLoad(Pc, p, 0), h*1000.0) - textureLoad(Lf, p, 0).x + cap + u.contactC*x*exp(1.0 - x) + u.glassA*e*e;
   textureStore(oP, p, vec4f(P, 0.0, 0.0, 0.0));
 }`;
 
@@ -387,8 +393,8 @@ fn h_(p: vec2i) -> f32 { return textureLoad(S, cl(p), 0).x; }
     let m = h - hs; if (abs(m) < 1.0e-9) { continue; }
     let y = (u.ny*0.5 - (f32(p.y)+0.5))*u.dx;
     let pc = textureLoad(Pc, p, 0);
-    let hh = max(h, 0.5*hs); let x = hs/hh;
-    let contact = u.contactC*hs*(0.5 - x + 0.5*x*x);
+    let x = max(m, 0.0)/u.contactM;
+    let contact = u.contactC*u.contactM*2.7182818*(1.0 - (1.0 + x)*exp(-x));
     let e = max(h - u.glassH, 0.0);
     pot += u.drhog*y*m - (intP(pc, h*1000.0) - intP(pc, hs*1000.0)) + contact + u.glassA*1.0e6*e*e*e/3.0;
     let w2 = min(1.0, u.deepH/max(m, 1.0e-6))*smoothstep(0.0, u.mref, m);
