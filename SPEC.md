@@ -148,6 +148,11 @@ Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical param
 * Calibration (measured with `dev/bench.sh start|change`): pool level raised by 0.7 mm per mm under 10 and lowered by 0.15
   per mm over (`POOL_SHIFT`); first guess of a draw's yield `DRAW_PRIOR`; draws made gentler above 12 mm (`DRAW_GAIN`).
   Every depth from 4 to 20 forms digits; per-cell spread is widest at the two ends (worst cell about 2.6 times the target).
+* Deep tanks (over 14 mm) and remnants: a draw can leave a lot of fluid hanging below a digit, where the far field of the
+  lit coils holds it and the self-field draws it out into slabs reaching the front glass. The slug controller takes these
+  down with real taps of the coil below (`slug.js`: any amount in the row above the pool, at fetch current; smaller remnants
+  than usual in the rows above). This is a repair, a few seconds after a change: slabs can be seen until then, mostly at
+  start-up. Up to 14 mm nothing differs.
 
 ## Magnet grids (`config.GRIDS`, Settings > Tank; `?grid=`)
 13x6 (pitch 20 mm, freeform only), 19x9 (14, default), 25x12 (10.5), 31x15 (8.6). The geometry section above describes

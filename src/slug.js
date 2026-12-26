@@ -1,7 +1,7 @@
 // Slug transport (the "Ferrolic" style): the clock moves a few cells' worth of fluid at a time, held by two neighbouring
 // coils. The slug advances by switching on the coil ahead and then letting go of the tail; coils of the digit that it
 // passes stay on, so the fluid strings out over them. Coil currents only, like clock.js. No GPU, no DOM.
-import { COLS, ROWS, NMAG, W, SCALE, BLOB_SCALE, POOL_FILL, DRAW_PRIOR, DRAW_GAIN, PARAMS } from './config.js';
+import { COLS, ROWS, NMAG, W, SCALE, BLOB_SCALE, DEPTH, POOL_FILL, DRAW_PRIOR, DRAW_GAIN, PARAMS } from './config.js';
 import { BOXES, POOLSIDE, DIGIT_MID, COLON_GAP, cells } from './layout.js';
 import { timeCells } from './clock.js';
 
@@ -389,15 +389,18 @@ export function createSlugClock(opts = {}) {
     for (const c of drawn) taps.push({ c: BOTTOM * COLS + c, t: 0.5, I: o.tapCurrent });
     drawn.clear();
     // a drop left hanging just above the pool (held up as a needle by the far field of the digits) is taken back by a
-    // tap of the coil under it
+    // tap of the coil under it. In a deep tank a draw can leave far more than one magnet's share hanging there, up to the
+    // front glass, where the far field of the digits goes on holding it: that takes a real pull, like the rows above.
     for (let c = (BOTTOM - 1) * COLS; c < BOTTOM * COLS; c++) {
-      if (v[c] < o.dropVolume || v[c] > V || tries[c] >= o.maxTries) continue;
-      taps.push({ c: c + COLS, t: 0.5, I: o.tapCurrent * (1 + 0.3 * tries[c]++) });
+      const deep = DEPTH > 14;
+      if (v[c] < o.dropVolume || (v[c] > V && !deep) || tries[c] >= o.maxTries) continue;
+      taps.push({ c: c + COLS, t: deep ? 0.8 : 0.5, I: (deep ? o.fetchCurrent : o.tapCurrent) * (1 + 0.3 * tries[c]++) });
       stats.repairs.total++; stats.repairs.tap++;
     }
     // fluid left hanging further above the pool is fetched down by the coil under it, which lets it go again
     for (let c = POOLSIDE * COLS; c < (BOTTOM - 1) * COLS; c++) {
-      if (v[c] < o.strayFraction * V || target.has(c) || tries[c] >= o.maxTries) continue;
+      // (in a deep tank even a small remnant stands out as a needle, so less is left there)
+      if (v[c] < (DEPTH > 14 ? 0.1 : o.strayFraction) * V || target.has(c) || tries[c] >= o.maxTries) continue;
       taps.push({ c: c + COLS, t: 0.6, I: o.fetchCurrent }); tries[c]++;
       stats.repairs.total++; stats.repairs.tap++;
     }

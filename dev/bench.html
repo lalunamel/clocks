@@ -201,6 +201,14 @@ async function measure(V) {
     strayVols: st.map(c => `${Math.round(c.vol)}@${f1((ROWS - 1) / 2 - c.y / PITCH)}.${f1(c.x / PITCH + (COLS - 1) / 2)}h${f1(c.top)}`).slice(0, 14).join(' '), unlit: unlit.join(' '),
     pool: Math.round(stats.volume - above), vol: Math.round(stats.volume), nan: stats.nan, tiers: ck.stats.tiers.join(), repairs: JSON.stringify(ck.stats.repairs), dist: res.dist };
 }
+// fluid standing out of the pool: for each grid column the height of the wet run that starts at the floor, against the median
+async function pillars() {
+  const h = await s.readHeight(), top = [];
+  for (let i = 8; i < NX - 8; i++) { let j = NY - 1; while (j > 0 && h[(j - 1) * NX + i] > 1) j--; top.push((NY - j) * DX); }
+  const med = [...top].sort((a, b) => a - b)[top.length >> 1], hi = top.map((t, k) => t - med > 5 ? k : -1).filter(k => k >= 0);
+  const runs = []; for (const k of hi) { const r = runs.at(-1); if (r && k - r[1] <= 2) r[1] = k; else runs.push([k, k]); }
+  return `pool ${f1(med)} mm; pillars ${runs.map(([a, b]) => `x${f1((a + 8 - NX / 2) * DX)}:+${f1(Math.max(...top.slice(a, b + 1)) - med)}`).join(' ') || 'none'}`;
+}
 const V = +(q.get('vol') || 180) * BLOB_SCALE;
 if (t === 'start') {
   ck = createClock({ volumePerBlob: V, ...CO }); s.reset(null); const vol0 = (await s.stats()).volume; await frames(36);
@@ -240,7 +248,8 @@ if (t === 'run') {
   const seq = JSON.parse(q.get('m') || '["12:34","12:35","12:36","12:37","12:38","12:39"]');
   ck.setTime(seq[0], { instant: true }); s.reset([...ck.targetCells()].map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: V })));
   s.setCurrents(ck.currents); await frames(90); vols = null;
-  for (const b of seq.slice(1)) { ck.setTime(b); const r = { time: await runUntilIdle(b === seq.at(-1) ? 40 : +(q.get('lim') || 30)) }; Object.assign(r, await measure(V)); res[b] = r; delete res.dist; }
+  res.before = await pillars();
+  for (const b of seq.slice(1)) { ck.setTime(b); const r = { time: await runUntilIdle(b === seq.at(-1) ? 40 : +(q.get('lim') || 30)) }; Object.assign(r, await measure(V)); r.pillars = await pillars(); res[b] = r; delete res.dist; }
   await draw(ck.targetCells());
 }
 if (t === 'lift') {
