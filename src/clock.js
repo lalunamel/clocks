@@ -673,7 +673,7 @@ export function createClock(opts = {}) {
     let all = 0, here = 0, n = 0;
     for (let c = 0; c < COLS; c++) all += volumes[BOTTOM * COLS + c] / COLS;
     for (let c = Math.max(0, col - 1); c <= Math.min(COLS - 1, col + 1); c++, n++) here += volumes[BOTTOM * COLS + c];
-    return (here / n - all) / (PITCH * POOL_FILL);
+    return (here / n - all) / (115 * SCALE * POOL_FILL / 8.2);
   }
 
   function update(dt, volumes) {
