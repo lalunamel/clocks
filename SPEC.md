@@ -103,12 +103,19 @@ Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical param
   the pool through the digit and on along the chain. Coils of the chain that the head has passed stay on, so the slug pours out
   along the stroke, round corners. Departures are spaced so that no two slugs come within a cell of each other.
 * Draw: the row-8 coil for one step, then row 7 takes over at a metered current (`DRAW` table: mm^3 -> the two currents,
-  measured with `dev/draw.sh`; recalibrate after changing Ms, sigma, pole shape or pool level).
+  measured with `dev/draw.sh`). The yield climbs steeply and depends on what is around, so each draw is weighed in rows 7-5
+  and the next one asks for more or less by the learnt ratio. That also covers other settings of Ms and sigma.
 * Changes: cells going dark that hold fluid are walked through, rolling it up, and it is poured into newly lit cells of that
   digit; only the shortfall comes from the pool, and surplus is carried down and let go.
+* The total regulates itself (measured: rows 1-7; row 8 and the pool's humps in it do not count). A digit that already
+  holds 0.7 of its share gets nothing from the pool: cells next to its strokes are switched on and fluid flows into them.
+  With 12 % too much, a drain slug leaves the bottom of a stroke and is carried into the pool (row-7 coil at 0.65: at 1 or
+  more it would pull fluid up instead), and dark fluid is let fall before new cells are offered to it.
 * Closed loop: each coil of a stroke is trimmed by its volume against the stroke's mean (fluid levels through the necks); a
-  cell below 0.4 of its share is fed by another slug; strays are gathered; an overfull stroke drains from a cell with nothing
-  lit below. Retries are bounded.
+  cell below 0.4 of its share is fed by another slug if its stroke is short (or it is below 0.25); strays go to the pool.
+  Retries are bounded.
+* Long runs: `dev/long.sh 12:34 40` (one line per change: per-cell min/median/max, total over target). Over 40 changes the
+  median stays 183-251 mm^3 for a target of 230, total 0.97-1.25; single cells still reach 800 now and then.
 * Filming it against the reference: `dev/gif-compare.sh name 'every=0.14&t0=2.2&n=15'`; other checks `dev/fer.sh start|change|run`.
 
 ## Transport, Spiky style (where the design differs from the text above)

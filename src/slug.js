@@ -2,7 +2,7 @@
 // coils. The slug advances by switching on the coil ahead and then letting go of the tail; coils of the digit that it
 // passes stay on, so the fluid strings out over them. Coil currents only, like clock.js. No GPU, no DOM.
 import { COLS, ROWS, NMAG, W, DEPTH, PARAMS } from './config.js';
-import { timeCells, drawCurrent } from './clock.js';
+import { timeCells } from './clock.js';
 
 const BOTTOM = ROWS - 1, POOLSIDE = 6;      // row 8 sits in the pool; rows from 6 down are only passed through
 const rowOf = i => (i / COLS) | 0, colOf = i => i % COLS;
@@ -19,9 +19,10 @@ const NB4 = Array.from({ length: NMAG }, (_, i) => {
 // the digits and the colon, as column spans
 const BOXES = [[1, 3], [5, 7], [9, 9], [11, 13], [15, 17]];
 // Drawing a slug from the pool (dev/draw.sh, pool at 8.5 mm): [mm^3 brought up, current on the row-8 coil for the first
-// half second, current of the row-7 coil that takes over]. Both matter: the row-7 coil alone can pull 500 mm^3.
-const DRAW = [[0, 0.09, 0.75], [170, 0.1, 0.8], [350, 0.11, 0.8], [530, 0.12, 0.7], [655, 0.12, 0.75], [775, 0.12, 0.8],
-  [1040, 0.15, 0.8], [1180, 0.18, 1], [1420, 0.25, 1], [1700, 0.4, 1.3]];
+// half second, current of the row-7 coil that takes over]. Both matter: the row-7 coil alone can pull 1000 mm^3, and the
+// yield climbs steeply, so the clock corrects what it asks for by what its own draws have brought up.
+const DRAW = [[0, 0.085, 0.7], [100, 0.09, 0.78], [200, 0.09, 0.85], [330, 0.09, 0.875], [460, 0.1, 0.9], [540, 0.1, 0.95],
+  [600, 0.11, 0.92], [700, 0.12, 0.7], [790, 0.12, 0.8], [1040, 0.12, 1], [1180, 0.18, 1], [1420, 0.25, 1], [1700, 0.4, 1.3]];
 
 const interp = (table, x, col) => {
   let i = 1;
@@ -77,17 +78,18 @@ export function createSlugClock(opts = {}) {
   const o = {
     volumePerBlob: 230, hopTime: 0.48, holdCurrent: 0.95, carryCurrent: 1.3, slew: 40,
     maxClaim: 5,                  // cells' worth of fluid in one slug
-    drawTime: 0.5, drawGain: 1,
+    drawTime: 0.5, drawGain: 1, drawYield: 1, fetchCurrent: 0.65, maxExcess: 0.12, drainRounds: 2, drainTakes: 2, drainHeads: [1, 0.65, 0.08], reuse: 0.7, minReuse: 0.55,
     fallFrom: 0.75, fallBy: 1.15,  // tail release, as fractions of a hop
     level: 0.45, levelLow: 0.62, levelHigh: 1.2,   // coil trim that evens out the fluid along a stroke
-    settleTime: 1.0, trimFor: 6, drainAbove: 0.4, dropVolume: 3, tapCurrent: 0.18, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
+    settleTime: 1.0, trimFor: 6, dropVolume: 3, tapCurrent: 0.07, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
     ...opts,
   };
   const currents = new Float32Array(NMAG), want = new Float32Array(NMAG), trim = new Float32Array(NMAG);
   const tries = new Uint8Array(NMAG);
-  let target = new Set(), held = new Set(), jobs = [], T = 0, hop = o.hopTime, now = 0, quietSince = 0, seen = null, drained = false, taps = [];
+  let target = new Set(), held = new Set(), jobs = [], T = 0, hop = o.hopTime, now = 0, quietSince = 0, seen = null, taps = [];
   const drawn = new Set();      // pool columns drawn from, still to be tidied
-  let boxes = [];
+  let boxes = [], rounds = 0;
+  let gain = o.drawYield;       // mm^3 a draw brings up per mm^3 looked up in DRAW, learnt from the draws so far
   const state = { time: null, moving: false, repairing: false, carriers: [] };
   const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0], repairs: { total: 0, sweep: 0, lift: 0, drain: 0, tap: 0 }, events: [] };
 
@@ -288,8 +290,8 @@ export function createSlugClock(opts = {}) {
     target = next;
     boxes = groupsOf(next, clockFace);
     tries.fill(0);
-    drained = false;
     state.repairing = false;
+    rounds = 0;
     abort();
     quietSince = now;
     if (instant) {
@@ -310,6 +312,9 @@ export function createSlugClock(opts = {}) {
     held = new Set(kept);
     if (!dark.size && !need.size) { state.moving = false; return; }
     stats.transitions++;
+    if (volumes) stats.events.push(`change need ${need.size} dark ${dark.size}=${Math.round([...dark].reduce((s, c) => s + volumes[c], 0))} kept ${kept.size}=${Math.round([...kept].reduce((s, c) => s + volumes[c], 0))} above ${Math.round(volumes.slice(0, (POOLSIDE + 1) * COLS).reduce((s, x) => s + x, 0))} target ${next.size * o.volumePerBlob}`);
+    // share of fluid on the display over what this picture wants
+    const excess = volumes ? volumes.slice(0, (POOLSIDE + 1) * COLS).reduce((s, x) => s + x, 0) / (o.volumePerBlob * next.size || 1) - 1 : 0;
     const lists = [];
     const clockBoxes = clockFace ? BOXES : groupsOf(new Set([...next, ...dark]), false).map(spanOf);
     const done = new Set();
@@ -317,7 +322,20 @@ export function createSlugClock(opts = {}) {
       const inside = set => new Set([...set].filter(c => !done.has(c) && colOf(c) >= span[0] && colOf(c) <= span[1]));
       const n = inside(need), d = inside(dark), k = inside(kept);
       for (const c of [...n, ...d]) done.add(c);
+      const fluid = volumes ? [...k, ...d].reduce((s, c) => s + volumes[c], 0) : 0, cells = k.size + n.size;
+      // The total regulates itself here: a digit that already holds its share is not given more from the pool; cells
+      // next to its strokes are simply switched on and the surplus flows into them. With too much on the display, that
+      // comes first, so that what is going dark finds no taker and is let down to the pool.
+      const enough = fluid >= Math.max(o.minReuse, o.reuse - Math.max(0, excess - 0.1)) * o.volumePerBlob * cells;
+      const spread = lit => {
+        for (let grew = true; grew;) {
+          grew = false;
+          for (const c of n) if (NB4[c].some(m => lit.has(m))) { n.delete(c); lit.add(c); held.add(c); grew = true; }
+        }
+      };
+      if (enough && excess > 0.1) spread(k);
       const list = gatherJobs(d, n, k, span, volumes);
+      if (enough) spread(new Set([...k, ...list.flatMap(j => [...j.claim])]));
       if (n.size) list.push(...liftJobs(n, new Set([...k, ...list.flatMap(j => [...j.claim])]), span));
       if (list.length) lists.push(list);
     }
@@ -335,30 +353,30 @@ export function createSlugClock(opts = {}) {
       const short = g.filter(c => v[c] < o.shortFraction * V && tries[c] < o.maxTries);
       const total = g.reduce((s, c) => s + v[c] - V, 0);
       // a short cell in a stroke with fluid to spare is left to the coil trim, unless that has had its chance
-      if (!short.length || (total > -0.5 * V && now - quietSince < o.trimFor)) continue;
+      if (!short.length || (total > -0.5 * V && (now - quietSince < o.trimFor || short.every(c => v[c] > 0.25 * V)))) continue;
       for (const c of short) { tries[c]++; stats.repairs.total++; stats.repairs.lift++; }
       stats.topUps += short.length;
       lists.push(liftJobs(new Set(short), new Set(g.filter(c => !short.includes(c))), spanOf(g)));
     }
-    // Fluid gathers in the digits over many changes (dumps merge into strokes, draws are not exact). A stroke with too
-    // much lets some go from a cell with nothing lit below: a slug leaves downwards, and gravity has it.
-    // (one round of this for each new picture)
-    for (const g of drained ? [] : boxes) {
-      let over = g.reduce((s, c) => s + v[c] - V, 0);
-      if (over < o.drainAbove * V * g.length) continue;
-      const open = g.filter(c => rowOf(c) >= 3 && rowOf(c) < POOLSIDE && !target.has(c + COLS) && !target.has(c + 2 * COLS) && v[c] > V && tries[c] < o.maxTries)
-        .sort((a, b) => v[b] - v[a]);
+    // A digit that shrinks leaves its fluid in the strokes. Let some go: a slug leaves the bottom of a stroke and is
+    // carried right into the pool, where the coil (at little current) takes it in and lets go. The stroke is one body, so
+    // one drain lowers all of it.
+    let over = -(1 + o.maxExcess) * V * target.size;
+    for (let i = 0; i < (POOLSIDE + 1) * COLS; i++) over += v[i];      // (row 7 holds the pool's own humps)
+    if (over > 0 && rounds < o.drainRounds && !taps.length) {
       const list = [];
-      for (const c of open) {
-        if (over < 0.2 * V * g.length || list.some(j => cheb(j.path[0], c) < 2)) continue;
+      for (const g of [...boxes].sort((a, b) => b.reduce((s, c) => s + v[c] - V, 0) - a.reduce((s, c) => s + v[c] - V, 0))) {
+        if (over <= 0 || g.reduce((s, c) => s + v[c] - V, 0) < 0.5 * V) continue;
+        const [c] = g.filter(c => rowOf(c) >= 3 && rowOf(c) < POOLSIDE && !target.has(c + COLS) && !target.has(c + 2 * COLS) && v[c] > 0.7 * V && tries[c] < o.maxTries)
+          .sort((a, b) => rowOf(b) - rowOf(a) || v[b] - v[a]);
+        if (c === undefined) continue;
         const path = [c];
-        while (rowOf(path[path.length - 1]) < POOLSIDE + 1) path.push(path[path.length - 1] + COLS);
-        list.push({ lift: false, path, claim: new Set([c]), dark: new Set([c]), vol: v[c] });
-        over -= 0.6 * v[c]; stats.repairs.total++; stats.repairs.drain++;
+        while (rowOf(path[path.length - 1]) < BOTTOM) path.push(path[path.length - 1] + COLS);
+        list.push({ lift: false, drain: true, path, claim: new Set([c]), dark: new Set([c]), vol: v[c] });
+        tries[c]++; over -= o.drainTakes * V; stats.repairs.total++; stats.repairs.drain++;
       }
-      if (list.length) lists.push(list);
+      if (list.length) { lists.push(list); rounds++; }
     }
-    drained = true;
     const stray = [];
     for (let i = 0; i < POOLSIDE * COLS; i++) {
       if (target.has(i) || v[i] < o.strayFraction * V || tries[i] >= o.maxTries) continue;
@@ -377,8 +395,24 @@ export function createSlugClock(opts = {}) {
       taps.push({ c: c + COLS, t: 0.5, I: o.tapCurrent * (1 + 0.3 * tries[c]++) });
       stats.repairs.total++; stats.repairs.tap++;
     }
+    // fluid left hanging two cells above the pool is fetched down by the coil under it, which lets it go again
+    for (let c = POOLSIDE * COLS; c < (POOLSIDE + 1) * COLS; c++) {
+      if (v[c] < o.strayFraction * V || target.has(c) || tries[c] >= o.maxTries) continue;
+      taps.push({ c: c + COLS, t: 0.6, I: o.fetchCurrent }); tries[c]++;
+      stats.repairs.total++; stats.repairs.tap++;
+    }
     if (taps.length) quietSince = now;
-    if (stray.length) lists.push(gatherJobs(new Set(stray), new Set(), target, [0, COLS - 1], v));
+    // (a stray with nothing lit below goes the way a drain does; others are walked out of the way first)
+    const clear = c => { for (let n = c + COLS; rowOf(n) < POOLSIDE; n += COLS) if (target.has(n)) return false; return true; };
+    const sink = stray.filter(c => clear(c) && !stray.includes(c - COLS)), walkers = stray.filter(c => !clear(c));
+    if (sink.length) {
+      lists.push(sink.map(c => {
+        const path = [c];
+        while (rowOf(path[path.length - 1]) < BOTTOM) path.push(path[path.length - 1] + COLS);
+        return { lift: false, drain: true, path, claim: new Set(), dark: new Set([c]), vol: v[c] };
+      }));
+    }
+    if (walkers.length) lists.push(gatherJobs(new Set(walkers), new Set(), target, [0, COLS - 1], v));
     if (!lists.length) return;
     state.repairing = true;
     start(interleave(lists));
@@ -422,16 +456,22 @@ export function createSlugClock(opts = {}) {
         continue;
       }
       jobs[live++] = j;
+      // what a draw brought up, read while it is still on its own in rows 7 to 5
+      if (j.draw !== undefined && !j.got && p >= 2.4 && n >= 3 && volumes) {
+        j.got = true;
+        const y = j.path.slice(1, 4).reduce((s, c) => s + (held.has(c) ? 0 : volumes[c]), 0);
+        gain = Math.max(0.4, Math.min(3, gain * (Math.max(y, 0.2 * gain * j.asked) / (gain * j.asked)) ** 0.3));
+        stats.events.push(`draw asked ${Math.round(j.asked)} got ${Math.round(y)} claim ${j.claim.size} I ${j.draw.toFixed(3)} ${j.first.toFixed(2)}`);
+      }
       if (p < 0) {
         for (const c of j.dark) put(c, o.holdCurrent);
         if (j.lift && p * hop >= -o.drawTime) {
           // latched when the draw begins
           if (j.draw === undefined) {
-            const k = o.drawGain * drawCurrent(poolLevel(volumes)) / drawCurrent(8.5);
-            // (from about 500 to 750 mm^3 the yield hangs on a hair: a slug of three cells or more asks for at least 775)
-            const vol = j.claim.size > 2 ? Math.max(775, j.vol) : j.vol;
+            const k = o.drawGain;
+            const vol = j.vol / gain;
             drawn.add(colOf(j.path[0]));
-            j.draw = k * interp(DRAW, vol, 1); j.first = k * interp(DRAW, vol, 2);
+            j.asked = vol; j.draw = k * interp(DRAW, vol, 1); j.first = interp(DRAW, vol, 2);
           }
           put(j.path[0], j.draw);
           state.carriers.push({ r: rowOf(j.path[0]), c: colOf(j.path[0]), kind: 'lift', id: live });
@@ -442,7 +482,7 @@ export function createSlugClock(opts = {}) {
       // what is still to be picked up stays held; what has been poured stays held
       for (let k = i + 2; k <= n; k++) if (j.dark.has(j.path[k])) put(j.path[k], o.holdCurrent);
       for (let k = 0; k < i; k++) if (j.claim.has(j.path[k])) put(j.path[k], trimmed(j.path[k]));
-      put(next, j.lift && i === 0 ? j.first ?? o.carryCurrent : o.carryCurrent);
+      put(next, j.drain && rowOf(next) >= POOLSIDE ? o.drainHeads[rowOf(next) - POOLSIDE] : j.lift && i === 0 ? j.first ?? o.carryCurrent : o.carryCurrent);
       const off = ease((u - o.fallFrom) / (o.fallBy - o.fallFrom));
       const tail = j.lift && i < 2 ? (i ? j.first : j.draw) ?? o.carryCurrent : o.carryCurrent;
       const stays = j.claim.has(at) ? trimmed(at) : 0;
