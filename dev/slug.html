@@ -1,0 +1,39 @@
+<!doctype html><meta charset="utf-8"><title>slug</title><style>body{margin:0;background:#c33}canvas{display:block}</style><canvas id=cv></canvas>
+<!-- Scripted coils, filmed from the height field. ?f=JS body of (t)=>{"r.c":I} &T=seconds &dt=frame spacing &cols=c0,c1 &b=[[r,c,vol]] &p=. window.res = per-frame volumes -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { NX, NY, DX, NMAG, COLS, PITCH, magX, magY } from '../src/config.js';
+const q = new URLSearchParams(location.search), T = +(q.get('T') || 4), step = +(q.get('dt') || 0.25);
+const [c0, c1] = (q.get('cols') || '0,18').split(',').map(Number);
+const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
+const s = await createSolver(dev), f = new Function('t', q.get('f') || 'return {}'), slew = 20;
+s.reset(JSON.parse(q.get('b') || '[]').map(([r, c, volume]) => ({ x: magX(c), y: magY(r), volume })) );
+const I = new Float32Array(NMAG), want = new Float32Array(NMAG);
+const x0 = Math.max(0, Math.round((magX(c0) - 8) / DX + NX / 2)), x1 = Math.min(NX, Math.round((magX(c1) + 8) / DX + NX / 2)), w = x1 - x0;
+const n = Math.round(T / step), per = Math.min(n, +(q.get('per') || 8)), sc = +(q.get('sc') || 0.6);
+cv.width = per * (w * sc + 4); cv.height = Math.ceil(n / per) * (NY * sc + 4);
+const g = cv.getContext('2d'), tmp = new OffscreenCanvas(w, NY), tg = tmp.getContext('2d');
+let time = 0; const log = [];
+for (let k = 0; k < n; k++) {
+  for (let m = 0; m < Math.round(step * 60); m++) {
+    want.fill(0); const on = f(time);
+    for (const key in on) { const [r, c] = key.split('.').map(Number); want[r * COLS + c] = on[key]; }
+    for (let i = 0; i < NMAG; i++) I[i] += Math.max(-slew / 60, Math.min(slew / 60, want[i] - I[i]));
+    s.setCurrents(I);
+    const e = dev.createCommandEncoder(); s.step(e, 1 / 60); dev.queue.submit([e.finish()]); time += 1 / 60;
+    if (m % 4 === 3) await dev.queue.onSubmittedWorkDone();
+  }
+  const h = await s.readHeight(), im = tg.createImageData(w, NY);
+  for (let j = 0; j < NY; j++) for (let i = 0; i < w; i++) { const v = h[j * NX + i + x0]; const a = v > 0.35 ? Math.max(0, 110 - v * 14) : v > 0.08 ? 180 : 245; im.data.set([a, a, a, 255], 4 * (j * w + i)); }
+  tg.putImageData(im, 0, 0);
+  const X = (k % per) * (w * sc + 4), Y = ((k / per) | 0) * (NY * sc + 4);
+  g.drawImage(tmp, X, Y, w * sc, NY * sc);
+  g.fillStyle = '#e44'; const on = f(time);
+  for (const key in on) { const [r, c] = key.split('.').map(Number); g.beginPath(); g.arc(X + (magX(c) / DX + NX / 2 - x0) * sc, Y + (NY / 2 - magY(r) / DX) * sc, 1 + 2 * on[key], 0, 7); g.fill(); }
+  g.font = '14px sans-serif'; g.fillText(time.toFixed(2), X + 4, Y + 14);
+  const v = await s.readVolumes(), lit = {};
+  for (let i = 0; i < 8 * COLS; i++) if (v[i] > 15) lit[`${(i / COLS) | 0}.${i % COLS}`] = Math.round(v[i]);
+  log.push(time.toFixed(2) + ' ' + Object.entries(lit).map(([k, v]) => k + ':' + v).join(' '));
+}
+window.res = log; window.done = true; window.size = [cv.width, cv.height];
+</script>

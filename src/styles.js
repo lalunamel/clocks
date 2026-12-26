@@ -1,0 +1,15 @@
+// The two looks. 'spiky' is the original: a sharp, localised field, strong fluid, one blob per magnet. 'ferrolic' follows
+// the real clock: a broader field and weaker fluid, so that neighbours join into smooth strokes, and fluid moved in slugs.
+export const STYLES = {
+  ferrolic: {
+    name: 'Ferrolic',
+    params: { Ms: 9.5e3, sigma: 0.019, induced: 1.2, poleR: 7, poleRet: 0, poolHeight: 8.5 },
+    clock: { mode: 'slug', volumePerBlob: 230, hopTime: 0.48 },
+  },
+  spiky: {
+    name: 'Spiky',
+    params: { Ms: 14e3, sigma: 0.014, induced: 3, poleR: 6, poleRet: 0.4, poolHeight: 8 },
+    clock: { mode: 'hop', volumePerBlob: 180, hopTime: 0.5 },
+  },
+};
+export const DEFAULT_STYLE = 'ferrolic';

@@ -1,12 +1,15 @@
 // Thin-layer ferrofluid solver (WebGPU). See SPEC.md. Pressure is the variational derivative of the free energy; the
 // spikes are the Rosensweig instability of that pressure. No procedural detail anywhere.
-import { NX, NY, DX, DEPTH, H as PANEL_H, COLS, ROWS, NMAG, POLE_R, POLE_RET, RING_IN, RING_OUT, PARAMS } from './config.js';
+import { NX, NY, DX, DEPTH, H as PANEL_H, COLS, ROWS, NMAG, RING_IN, RING_OUT, PARAMS } from './config.js';
 import * as W from './solver/shaders.wgsl.js';
 
 const MU0 = 4e-7 * Math.PI;
+const discs = new Map();      // tables already built, by pole geometry
 // H (r,z components) of a uniformly charged disc of radius POLE_R and unit strength: Hz on axis = 1 - d/sqrt(d^2+R^2)
-function discTable() {
-  const t = new Float32Array(97 * 79 * 2), R = POLE_R, NR = 24, NA = 48;
+function discTable(R, POLE_RET) {
+  const id = `${R},${POLE_RET}`;
+  if (discs.has(id)) return discs.get(id);
+  const t = new Float32Array(97 * 79 * 2), NR = 24, NA = 48;
   for (let id = 0; id < 79; id++) {
     const d = 1 + id * 0.5;
     for (let ir = 0; ir < 97; ir++) {
@@ -25,6 +28,7 @@ function discTable() {
       t[(id * 97 + ir) * 2] = hr / (2 * Math.PI); t[(id * 97 + ir) * 2 + 1] = hz / (2 * Math.PI);
     }
   }
+  discs.set(id, t);
   return t;
 }
 
@@ -57,7 +61,14 @@ export async function createSolver(device, opts = {}) {
   const clistB = buf(NT, GPUBufferUsage.STORAGE);
   const argB = buf(36, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
   const enB = buf(NY * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
-  device.queue.writeBuffer(discB, 0, discTable());
+  let discKey = '';
+  const poles = () => {
+    const key = [PARAMS.poleR, PARAMS.poleRet].join();
+    if (key === discKey) return false;
+    discKey = key; device.queue.writeBuffer(discB, 0, discTable(PARAMS.poleR, PARAMS.poleRet));
+    return true;
+  };
+  poles();
 
   device.pushErrorScope('validation');
   const mk = async (code, label) => device.createComputePipelineAsync({ label, layout: 'auto', compute: { module: device.createShaderModule({ code, label }), entryPoint: 'main' } });
@@ -181,6 +192,7 @@ export async function createSolver(device, opts = {}) {
       writeUniforms(dt);
       const key = [p.Ms, p.muR, p.H0].join();
       if (key !== lastKey) { fieldDirty = true; lastKey = key; }
+      if (poles()) fieldDirty = true;
       const pass = encoder.beginComputePass(passDesc);
       if (fieldDirty) { recordField(pass); fieldDirty = false; }
       for (let i = 0; i < n; i++) { if (i % p.selfEvery === 0) recordSelf(pass); substep(pass); }

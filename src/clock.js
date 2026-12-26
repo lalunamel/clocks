@@ -1,6 +1,7 @@
 // Clock controller: drives coil currents only. The fluid does whatever physics makes it do.
 // Pure JS (no DOM, no GPU) so it can be unit tested in node.
 import { COLS, ROWS, NMAG, W, DEPTH, PARAMS } from './config.js';
+import { createSlugClock } from './slug.js';
 
 const FONT = [
   '111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001',
@@ -33,7 +34,7 @@ for (let i = 0; i < NMAG; i++) {
 // Pool draw. The fluid a row-8 coil gathers and can carry off is set by its current and by how far the pool surface has
 // dropped: [level mm, current that brings up one blob], measured in the solver (dev/bench.html?t=draw).
 const DRAW = [[3.5, 0.29], [5, 0.212], [6.5, 0.2], [8, 0.19], [9.5, 0.182]];
-function drawCurrent(level) {
+export function drawCurrent(level) {
   let i = 1;
   while (i < DRAW.length - 1 && level > DRAW[i][0]) i++;
   const [a, b] = [DRAW[i - 1], DRAW[i]];
@@ -295,6 +296,7 @@ function plan(jobs, kept, liftSteps, stagger, scarce) {
 }
 
 export function createClock(opts = {}) {
+  if (opts.mode === 'slug') return createSlugClock(opts);
   const o = {
     volumePerBlob: 180, drawGain: 0.9, dipGain: 0.5, stagger: 0.35, repairStagger: 0.25, hopTime: 0.5, holdCurrent: 0.95, carryCurrent: 1.3,
     liftTime: 1.0, slew: 80,

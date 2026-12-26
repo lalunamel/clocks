@@ -4,15 +4,16 @@ export const COLS = 19, ROWS = 9, PITCH = 14, NMAG = COLS * ROWS;
 // magnet pole geometry chosen for lateral reach (so that a blob follows a crossfade to the next coil, 14 mm away)
 // Dev override: ?p={"sigma":0.03,"POLE_R":5} replaces any value below.
 export const OV = (() => { try { return JSON.parse(new URLSearchParams(globalThis.location?.search ?? '').get('p') || '{}'); } catch { return {}; } })();
-export const POLE_Z = OV.POLE_Z ?? -3, POLE_R = OV.POLE_R ?? 6, POLE_BACK = OV.POLE_BACK ?? 25;
+export const POLE_Z = OV.POLE_Z ?? -3, POLE_BACK = OV.POLE_BACK ?? 25;
 // Pot magnet: this fraction of the flux returns through the outer steel cup (ring RING_IN..RING_OUT), which localises the field.
-export const POLE_RET = OV.POLE_RET ?? 0.4, RING_IN = 6, RING_OUT = 7;
+export const RING_IN = 6, RING_OUT = 7;
 export const magX = c => (c - (COLS - 1) / 2) * PITCH;
 export const magY = r => ((ROWS - 1) / 2 - r) * PITCH;
 export const cellX = i => (i + 0.5 - NX / 2) * DX;
 export const cellY = j => (NY / 2 - (j + 0.5)) * DX;
 // Physical parameters, SI unless noted. Mutable at runtime.
 export const PARAMS = {
+  poleR: OV.POLE_R ?? 6, poleRet: OV.POLE_RET ?? 0.4,   // mm and fraction; the solver rebuilds its field table when they change
   Ms: 14e3, rho: 1210, rhoCarrier: 1050, sigma: 0.014, g: 9.81,
   // solver
   muR: 2.5,            // ferrofluid relative permeability (Langevin small-field slope and image factor)

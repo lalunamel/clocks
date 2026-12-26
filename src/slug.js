@@ -1,0 +1,444 @@
+// Slug transport (the "Ferrolic" style): the clock moves a few cells' worth of fluid at a time, held by two neighbouring
+// coils. The slug advances by switching on the coil ahead and then letting go of the tail; coils of the digit that it
+// passes stay on, so the fluid strings out over them. Coil currents only, like clock.js. No GPU, no DOM.
+import { COLS, ROWS, NMAG, W, DEPTH, PARAMS } from './config.js';
+import { timeCells, drawCurrent } from './clock.js';
+
+const BOTTOM = ROWS - 1, POOLSIDE = 6;      // row 8 sits in the pool; rows from 6 down are only passed through
+const rowOf = i => (i / COLS) | 0, colOf = i => i % COLS;
+const cheb = (a, b) => Math.max(Math.abs(rowOf(a) - rowOf(b)), Math.abs(colOf(a) - colOf(b)));
+const NB4 = Array.from({ length: NMAG }, (_, i) => {
+  const r = rowOf(i), c = colOf(i), a = [];
+  // (sideways before down: a slug at the top of a digit turns the corner and pours along the stroke)
+  if (c + 1 < COLS) a.push(i + 1);
+  if (c > 0) a.push(i - 1);
+  if (r + 1 < ROWS) a.push(i + COLS);
+  if (r > 0) a.push(i - COLS);
+  return a;
+});
+// the digits and the colon, as column spans
+const BOXES = [[1, 3], [5, 7], [9, 9], [11, 13], [15, 17]];
+// Drawing a slug from the pool (dev/draw.sh, pool at 8.5 mm): [mm^3 brought up, current on the row-8 coil for the first
+// half second, current of the row-7 coil that takes over]. Both matter: the row-7 coil alone can pull 500 mm^3.
+const DRAW = [[0, 0.09, 0.75], [170, 0.1, 0.8], [350, 0.11, 0.8], [530, 0.12, 0.7], [655, 0.12, 0.75], [775, 0.12, 0.8],
+  [1040, 0.15, 0.8], [1180, 0.18, 1], [1420, 0.25, 1], [1700, 0.4, 1.3]];
+
+const interp = (table, x, col) => {
+  let i = 1;
+  while (i < table.length - 1 && x > table[i][0]) i++;
+  const [a, b] = [table[i - 1], table[i]];
+  return a[col] + (b[col] - a[col]) * Math.max(0, Math.min(1, (x - a[0]) / (b[0] - a[0])));
+};
+const ease = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
+
+/** Cheapest 4-connected tree from `roots` over the cells that `cost` allows. Returns [dist, parent]. */
+function tree(roots, cost) {
+  const d = new Float64Array(NMAG).fill(Infinity), prev = new Int32Array(NMAG).fill(-1), done = new Uint8Array(NMAG);
+  for (const r of roots) d[r] = 0;
+  for (;;) {
+    let c = -1;
+    for (let i = 0; i < NMAG; i++) if (!done[i] && d[i] < Infinity && (c < 0 || d[i] < d[c])) c = i;
+    if (c < 0) return [d, prev];
+    done[c] = 1;
+    for (const n of NB4[c]) {
+      const nd = d[c] + cost(n, c);
+      if (nd < d[n]) { d[n] = nd; prev[n] = c; }
+    }
+  }
+}
+const trace = (prev, to) => { const p = [to]; while (prev[p[0]] >= 0) p.unshift(prev[p[0]]); return p; };
+
+// walk a connected set of cells (with backtracking), ending on `end`
+function walk(set, end) {
+  const seen = new Set(), out = [];
+  (function visit(c) {
+    seen.add(c); out.push(c);
+    for (const n of NB4[c]) if (set.has(n) && !seen.has(n)) { visit(n); out.push(c); }
+  })(end);
+  // (trailing returns to cells already listed are only needed between branches)
+  const first = new Set();
+  let last = 0;
+  out.forEach((c, i) => { if (!first.has(c)) { first.add(c); last = i; } });
+  return out.slice(0, last + 1).reverse().concat(trace(tree([out[last]], n => set.has(n) ? 1 : Infinity)[1], end).slice(1));
+}
+
+function components(cells) {
+  const left = new Set(cells), out = [];
+  for (const c of left) {
+    const g = [c];
+    left.delete(c);
+    for (let h = 0; h < g.length; h++) for (const n of NB4[g[h]]) if (left.delete(n)) g.push(n);
+    out.push(g);
+  }
+  return out;
+}
+
+export function createSlugClock(opts = {}) {
+  const o = {
+    volumePerBlob: 230, hopTime: 0.48, holdCurrent: 0.95, carryCurrent: 1.3, slew: 40,
+    maxClaim: 5,                  // cells' worth of fluid in one slug
+    drawTime: 0.5, drawGain: 1,
+    fallFrom: 0.75, fallBy: 1.15,  // tail release, as fractions of a hop
+    level: 0.45, levelLow: 0.62, levelHigh: 1.2,   // coil trim that evens out the fluid along a stroke
+    settleTime: 1.0, trimFor: 6, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
+    ...opts,
+  };
+  const currents = new Float32Array(NMAG), want = new Float32Array(NMAG), trim = new Float32Array(NMAG);
+  const tries = new Uint8Array(NMAG);
+  let target = new Set(), held = new Set(), jobs = [], T = 0, hop = o.hopTime, now = 0, quietSince = 0, seen = null;
+  let boxes = [];
+  const state = { time: null, moving: false, repairing: false, carriers: [] };
+  const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0], repairs: { total: 0, sweep: 0, lift: 0 }, events: [] };
+
+  // groups of cells that are planned together: digit boxes for a time, connected strokes for any other pattern
+  function groupsOf(set, clockFace) {
+    if (!clockFace) return components(set);
+    return BOXES.map(([a, b]) => [...set].filter(i => colOf(i) >= a && colOf(i) <= b)).filter(g => g.length);
+  }
+  const spanOf = cells => {
+    let a = COLS, b = 0;
+    for (const c of cells) { a = Math.min(a, colOf(c)); b = Math.max(b, colOf(c)); }
+    return [a, b];
+  };
+
+  // Follow unfilled cells on from the end of a route, turning corners, until the slug has its share
+  function extend(path, unfilled, room) {
+    const used = new Set(path);
+    let claims = path.filter(c => unfilled.has(c)).length;
+    while (claims < room) {
+      const c = path[path.length - 1];
+      const n = NB4[c].find(n => unfilled.has(n) && !used.has(n));
+      if (n === undefined) break;
+      path.push(n); used.add(n); claims++;
+    }
+    return path;
+  }
+  const claimsOf = (path, unfilled, room) => {
+    const out = new Set();
+    // one unbroken stretch at the far end: fluid left across a gap would not level with the rest
+    for (let i = path.length - 1; i >= 0 && out.size < room; i--) {
+      if (unfilled.has(path[i])) out.add(path[i]); else if (out.size) break;
+    }
+    return out;
+  };
+
+  // Cut a set of cells into unbroken chains of one slug each, highest first, side branches before the trunk
+  function chains(need) {
+    const left = new Set(need), out = [], deg = c => NB4[c].reduce((n, m) => n + (left.has(m) ? 1 : 0), 0);
+    while (left.size) {
+      let c = [...left].sort((x, y) => rowOf(x) - rowOf(y) || deg(x) - deg(y))[0];
+      const chain = [c];
+      left.delete(c);
+      while (chain.length < o.maxClaim) {
+        const n = NB4[c].filter(n => left.has(n)).sort((x, y) => deg(x) - deg(y))[0];
+        if (n === undefined) break;
+        chain.push(c = n); left.delete(n);
+      }
+      out.push(chain);
+    }
+    // a cell left on its own is visited as a detour by the slug that passes beside it
+    for (let k = out.length - 1; k >= 0; k--) {
+      if (out[k].length > 1) continue;
+      const [s] = out[k];
+      const host = out.find((h, m) => m !== k && h.length <= o.maxClaim && h.some(c => NB4[c].includes(s)));
+      if (!host) continue;
+      const at = host.findIndex(c => NB4[c].includes(s));
+      host.splice(at + 1, 0, s, ...(at + 1 < host.length ? [host[at]] : []));
+      out.splice(k, 1);
+    }
+    // and two lone cells one above the other (the colon) are one slug's work, too: it drops the lower one in passing
+    for (let k = out.length - 1; k > 0; k--) {
+      if (out[k].length > 1) continue;
+      const host = out.slice(0, k).find(h => h.length === 1 && colOf(h[0]) === colOf(out[k][0]) && rowOf(out[k][0]) - rowOf(h[0]) === 2);
+      if (!host) continue;
+      host.push(host[0] + COLS, out[k][0]);
+      out.splice(k, 1);
+    }
+    return out;
+  }
+
+  // Routes from the pool that fill `need` (a Set), one slug per chain
+  function liftJobs(need, kept, span) {
+    const [a, b] = span, roots = [], used = new Map(), out = [];
+    for (let c = a; c <= b; c++) roots.push(BOTTOM * COLS + c);
+    for (const chain of chains(need)) {
+      const own = new Set(chain.filter(c => need.has(c)));
+      const [d, prev] = tree(roots, (n, from) => {
+        if (colOf(n) < a || colOf(n) > b || rowOf(n) === BOTTOM) return Infinity;
+        // near the pool only straight up: anything else drags the pool along
+        if (rowOf(from) >= POOLSIDE && n !== from - COLS) return Infinity;
+        // slugs of one digit take different columns where they can, so as to rise together
+        return (kept.has(n) || need.has(n) ? 1 : 1.3) + (n === from + COLS ? 0.8 : 0) + (rowOf(n) === POOLSIDE ? 1.5 * (used.get(colOf(n)) ?? 0) : 0);
+      });
+      // come in at whichever end is cheaper to reach
+      const ends = [chain, [...chain].reverse()].filter(c => d[c[0]] < Infinity);
+      if (!ends.length) continue;
+      const cost = c => d[c[0]] + 3 * (trace(prev, c[0]).filter(x => own.has(x)).length - 1);
+      const best = ends.sort((x, y) => cost(x) - cost(y))[0], path = trace(prev, best[0]).concat(best.slice(1));
+      const col = colOf(path[0]);
+      used.set(col, (used.get(col) ?? 0) + 1);
+      out.push({ lift: true, path, claim: own, dark: new Set(), vol: own.size * o.volumePerBlob });
+    }
+    return out;
+  }
+
+  // Dark cells that still hold fluid: roll it up into a slug and pour it where it is now wanted, or let it go
+  function gatherJobs(dark, need, kept, span, volumes) {
+    const out = [], V = o.volumePerBlob;
+    const open = n => colOf(n) >= span[0] - 1 && colOf(n) <= span[1] + 1 && rowOf(n) < BOTTOM;
+    const cost = n => !open(n) ? Infinity : kept.has(n) ? 3 : need.has(n) ? 1 : 1.3;
+    for (const comp of components(dark)) {
+      for (let at = 0; at < comp.length; at += o.maxClaim + 1) {
+        const part = new Set(comp.slice(at, at + o.maxClaim + 1));
+        const piece = components(part)[0];
+        const set = new Set(piece);
+        const amount = [...set].reduce((s, c) => s + (volumes ? volumes[c] : V), 0);
+        let room = Math.min(o.maxClaim + 1, Math.round(amount / V));
+        // leave from the cell nearest to where the fluid is wanted (or nearest the pool)
+        const [near] = tree(need.size && room ? [...need] : piece.map(c => Math.min(BOTTOM - 1, rowOf(c) + 4) * COLS + colOf(c)), cost);
+        const exit = [...set].sort((x, y) => near[x] - near[y])[0];
+        const path = walk(set, exit), claim = new Set();
+        if (need.size && room > 0) {
+          const [d, prev] = tree([exit], cost);
+          const first = [...need].sort((x, y) => d[x] - d[y])[0];
+          if (d[first] < Infinity) {
+            const way = extend(trace(prev, first), need, room);
+            for (const c of claimsOf(way, need, room)) { claim.add(c); need.delete(c); }
+            path.push(...way.slice(1));
+            room -= claim.size;
+          }
+        }
+        if (room > 0 || !claim.size) {
+          // the surplus goes down until gravity can have it
+          let c = path[path.length - 1];
+          while (rowOf(c) < POOLSIDE - 1) {
+            const below = c + COLS;
+            if (kept.has(below) || need.has(below)) break;
+            path.push(c = below);
+          }
+        }
+        for (let i = 1; i < path.length; i++) if (path[i] === path[i - 1]) path.splice(i--, 1);
+        out.push({ lift: false, path, claim, dark: set, vol: amount });
+        for (const c of piece) part.delete(c);
+        for (const c of part) if (!set.has(c)) comp.push(c);
+      }
+    }
+    return out;
+  }
+
+  // Departure steps: one after another, never so close that two slugs would run together
+  function schedule(list) {
+    const occ = [];               // step -> [[cell, job]]
+    const cellsAt = (j, k) => {
+      const i = k - j.s0;
+      if (i < -1 || i >= j.path.length - 1) return [];
+      if (i < 0) return j.lift ? [j.path[0]] : [];
+      return [j.path[i], j.path[i + 1]];
+    };
+    for (const j of list) {
+      const first = j.lift ? 1 : 0;
+      for (j.s0 = first; j.s0 < first + 40; j.s0++) {
+        let clear = true;
+        for (let k = j.s0 - 1; clear && k < j.s0 + j.path.length - 1; k++) {
+          for (const c of cellsAt(j, k)) {
+            for (const q of [k - 1, k, k + 1]) if (occ[q]?.some(d => cheb(c, d) <= (q === k ? 1 : 0))) { clear = false; break; }
+            if (!clear) break;
+          }
+        }
+        if (clear) break;
+      }
+      for (let k = Math.max(0, j.s0 - 1); k < j.s0 + j.path.length - 1; k++) (occ[k] ??= []).push(...cellsAt(j, k));
+    }
+  }
+
+  // several groups take turns, so that all digits rise at once
+  const interleave = lists => {
+    const out = [];
+    for (let i = 0; lists.some(l => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i]);
+    return out;
+  };
+
+  function start(list) {
+    hop = o.hopTime;
+    schedule(list);
+    jobs = list;
+    T = 0;
+    let end = 0;
+    for (const j of jobs) end = Math.max(end, (j.s0 + j.path.length - 1) * hop);
+    stats.duration = end;
+    stats.maxDuration = Math.max(stats.maxDuration, end);
+    state.moving = jobs.length > 0;
+  }
+
+  // Where the fluid of an interrupted plan is now
+  function abort() {
+    for (const j of jobs) {
+      const i = Math.floor(T / hop - j.s0);
+      if (i < 0) { for (const c of j.dark) held.add(c); continue; }
+      const at = Math.min(j.path.length - 1, i + 1);
+      held.add(j.path[at]);
+      for (let k = 0; k < at; k++) if (j.claim.has(j.path[k])) held.add(j.path[k]);
+    }
+    jobs = [];
+    state.carriers.length = 0;
+  }
+
+  function retarget(next, instant, clockFace) {
+    target = next;
+    boxes = groupsOf(next, clockFace);
+    tries.fill(0);
+    state.repairing = false;
+    abort();
+    quietSince = now;
+    if (instant) {
+      held = new Set(next); seen = null; state.moving = false;
+      currents.fill(0); trim.fill(0);
+      for (const c of next) currents[c] = o.holdCurrent;
+      return;
+    }
+    // go by what is really there
+    const volumes = seen;
+    if (volumes) for (let i = 0; i < POOLSIDE * COLS; i++) {
+      if (volumes[i] > 0.6 * o.volumePerBlob) held.add(i);
+      else if (volumes[i] < 0.3 * o.volumePerBlob) held.delete(i);
+    }
+    const kept = new Set([...held].filter(c => next.has(c)));
+    const dark = new Set([...held].filter(c => !next.has(c)));
+    const need = new Set([...next].filter(c => !kept.has(c)));
+    held = new Set(kept);
+    if (!dark.size && !need.size) { state.moving = false; return; }
+    stats.transitions++;
+    const lists = [];
+    const clockBoxes = clockFace ? BOXES : groupsOf(new Set([...next, ...dark]), false).map(spanOf);
+    const done = new Set();
+    for (const span of clockBoxes) {
+      const inside = set => new Set([...set].filter(c => !done.has(c) && colOf(c) >= span[0] && colOf(c) <= span[1]));
+      const n = inside(need), d = inside(dark), k = inside(kept);
+      for (const c of [...n, ...d]) done.add(c);
+      const list = gatherJobs(d, n, k, span, volumes);
+      if (n.size) list.push(...liftJobs(n, new Set([...k, ...list.flatMap(j => [...j.claim])]), span));
+      if (list.length) lists.push(list);
+    }
+    // cells outside every box (left over from another pattern)
+    const rest = new Set([...dark].filter(c => !done.has(c)));
+    if (rest.size) lists.push(gatherJobs(rest, new Set(), kept, [0, COLS - 1], volumes));
+    start(interleave(lists));
+  }
+
+  // nothing moving: fetch what a stroke is short of, and clear away what lies where it should not
+  function closedLoop(v) {
+    if (now - quietSince < o.settleTime) return;
+    const V = o.volumePerBlob, lists = [];
+    for (const g of boxes) {
+      const short = g.filter(c => v[c] < o.shortFraction * V && tries[c] < o.maxTries);
+      const total = g.reduce((s, c) => s + v[c] - V, 0);
+      // a short cell in a stroke with fluid to spare is left to the coil trim, unless that has had its chance
+      if (!short.length || (total > -0.5 * V && now - quietSince < o.trimFor)) continue;
+      for (const c of short) { tries[c]++; stats.repairs.total++; stats.repairs.lift++; }
+      stats.topUps += short.length;
+      lists.push(liftJobs(new Set(short), new Set(g.filter(c => !short.includes(c))), spanOf(g)));
+    }
+    const stray = [];
+    for (let i = 0; i < POOLSIDE * COLS; i++) {
+      if (target.has(i) || v[i] < o.strayFraction * V || tries[i] >= o.maxTries) continue;
+      // (fluid overhanging from a lit neighbour belongs to it)
+      if (NB4[i].some(n => target.has(n)) && v[i] < 0.6 * V) continue;
+      stray.push(i); tries[i]++; stats.repairs.total++; stats.repairs.sweep++;
+    }
+    if (stray.length) lists.push(gatherJobs(new Set(stray), new Set(), target, [0, COLS - 1], v));
+    if (!lists.length) return;
+    state.repairing = true;
+    start(interleave(lists));
+  }
+
+  // resting level of the pool now, mm
+  function poolLevel(volumes) {
+    let out = 0;
+    if (volumes) for (let i = 0; i < BOTTOM * COLS; i++) out += volumes[i];
+    else out = held.size * o.volumePerBlob;
+    return PARAMS.poolHeight - out / (W * (DEPTH - 1.8));
+  }
+
+  const put = (c, v) => { if (v > want[c]) want[c] = v; };
+  const trimmed = c => Math.max(o.levelLow, Math.min(o.levelHigh, o.holdCurrent + trim[c]));
+
+  function update(dt, volumes) {
+    dt = Math.min(Math.max(dt || 0, 0), 0.1);
+    now += dt;
+    if (volumes) seen = volumes;
+    if (jobs.length) T += dt;
+    const V = o.volumePerBlob;
+    // the trim: a coil with more than its stroke's average is turned down, one with less up
+    if (volumes && (jobs.length || now - quietSince < o.trimFor)) {
+      const k = 1 - Math.exp(-dt * 5);
+      for (const g of boxes) {
+        const there = g.filter(c => held.has(c));
+        const mean = jobs.length ? V : there.reduce((s, c) => s + volumes[c], 0) / (there.length || 1);
+        for (const c of g) trim[c] += (o.level * (mean - volumes[c]) / V - trim[c]) * k;
+      }
+    }
+    want.fill(0);
+    state.carriers.length = 0;
+    for (const c of held) put(c, trimmed(c));
+    let live = 0;
+    for (const j of jobs) {
+      const n = j.path.length - 1, p = T / hop - j.s0, i = Math.floor(p), u = p - i;
+      if (p >= n) {
+        for (const c of j.claim) { held.add(c); put(c, trimmed(c)); }
+        quietSince = now;
+        continue;
+      }
+      jobs[live++] = j;
+      if (p < 0) {
+        for (const c of j.dark) put(c, o.holdCurrent);
+        if (j.lift && p * hop >= -o.drawTime) {
+          // latched when the draw begins
+          if (j.draw === undefined) {
+            const k = o.drawGain * drawCurrent(poolLevel(volumes)) / drawCurrent(8.5);
+            j.draw = k * interp(DRAW, j.vol, 1); j.first = k * interp(DRAW, j.vol, 2);
+          }
+          put(j.path[0], j.draw);
+          state.carriers.push({ r: rowOf(j.path[0]), c: colOf(j.path[0]), kind: 'lift', id: live });
+        }
+        continue;
+      }
+      const at = j.path[i], next = j.path[i + 1];
+      // what is still to be picked up stays held; what has been poured stays held
+      for (let k = i + 2; k <= n; k++) if (j.dark.has(j.path[k])) put(j.path[k], o.holdCurrent);
+      for (let k = 0; k < i; k++) if (j.claim.has(j.path[k])) put(j.path[k], trimmed(j.path[k]));
+      put(next, j.lift && i === 0 ? j.first ?? o.carryCurrent : o.carryCurrent);
+      const off = ease((u - o.fallFrom) / (o.fallBy - o.fallFrom));
+      const tail = j.lift && i < 2 ? (i ? j.first : j.draw) ?? o.carryCurrent : o.carryCurrent;
+      const stays = j.claim.has(at) ? trimmed(at) : 0;
+      put(at, Math.max(stays, tail * (1 - off)));
+      const near = u < 0.5 ? at : next;
+      state.carriers.push({ r: rowOf(near), c: colOf(near), from: at, to: next, u, kind: j.lift ? 'lift' : 'move', id: live });
+    }
+    jobs.length = live;
+    const step = o.slew * dt;
+    for (let i = 0; i < NMAG; i++) {
+      const d = want[i] - currents[i];
+      currents[i] += d > step ? step : d < -step ? -step : d;
+    }
+    state.moving = live > 0;
+    if (!state.moving && volumes) closedLoop(volumes);
+    return currents;
+  }
+
+  return {
+    options: o, state, stats, currents, update,
+    setTime(str, { instant = false } = {}) {
+      const next = timeCells(str);
+      state.time = str.trim();
+      retarget(next, instant, true);
+    },
+    setPattern(cells, { instant = false } = {}) {
+      let list = [...cells];
+      if (list.length === NMAG && list.every(v => v === 0 || v === 1 || v === true || v === false)) list = list.flatMap((v, i) => v ? [i] : []);
+      state.time = null;
+      retarget(new Set(list.map(v => typeof v === 'number' ? v : v.r * COLS + v.c).filter(i => Number.isInteger(i) && i >= 0 && i < NMAG)), instant, false);
+    },
+    targetCells: () => [...target],
+    jobs: () => jobs,
+  };
+}
