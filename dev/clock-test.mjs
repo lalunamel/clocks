@@ -339,6 +339,29 @@ if (!GRID_ARG) {
   assert.ok(Math.abs(pot.rings.reduce((s, [r0, r1, q]) => s + q * (r1 * r1 - r0 * r0), 0)) < 1e-9 && pot.back === 0);
   console.log('magnet shape tests passed');
 }
+// 8) the fluid recipe (src/fluid.js): exact at its anchors, monotone, saturating
+{
+  const { CONCENTRATION, atConcentration, withSurfactant, thickening } = await import('../src/fluid.js');
+  const { STYLES } = await import('../src/styles.js');
+  const { DEFAULTS } = await import('../src/config.js');
+  for (const style in STYLES) {
+    const base = { ...DEFAULTS, ...STYLES[style].params }, c0 = CONCENTRATION[style];
+    assert.equal(base.conc, c0, `${style}: its concentration is the anchor`);
+    for (const [k, v] of Object.entries({ ...atConcentration(base, c0, c0), ...withSurfactant(base, 1) })) assert.equal(v, base[k], `${style} ${k} at the anchor`);
+    let was = atConcentration(base, 0.5, c0);
+    for (let c = 1; c <= 8; c += 0.5) {
+      const now = atConcentration(base, c, c0);
+      for (const k of ['Ms', 'muR', 'rho', 'nu']) assert.ok(Number.isFinite(now[k]) && now[k] > was[k], `${k} rises with concentration`);
+      assert.ok(Math.abs(now.Ms / c - base.Ms / c0) < 1e-9 && Math.abs(3 * (now.muR - 1) / now.Ms - 3 * (base.muR - 1) / base.Ms) < 1e-12);
+      was = now;
+    }
+    const s = [0, 1, 2, 3, 4, 5].map(k => withSurfactant(base, k));
+    for (let k = 1; k < 6; k++) assert.ok(s[k].sigma < s[k - 1].sigma && s[k].contactAngle < s[k - 1].contactAngle);
+    assert.ok(s[5].sigma > 0.6 * base.sigma && s[4].sigma - s[5].sigma < s[0].sigma - s[1].sigma);
+  }
+  assert.ok(thickening(0) === 1 && thickening(0.08) > 1.5);
+  console.log('fluid recipe tests passed');
+}
 }
 if (GRID_ARG) console.log(`${GRID} slug tests passed`);
 else {

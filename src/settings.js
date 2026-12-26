@@ -1,9 +1,10 @@
 // The settings panel. Every row changes a real physical parameter (config.js PARAMS) or a controller option;
 // the solver picks it up at its next step. Values here are in display units.
-import { PARAMS, DEFAULTS, OV, DEPTH, DEPTH_SPEC, POOL_SHIFT, GRID, GRIDS, DEFAULT_GRID, SCALE, BLOB_SCALE } from './config.js';
+import { PARAMS, DEFAULTS, OV, W, DEPTH, DEPTH_SPEC, POOL_FILL, POOL_SHIFT, GRID, GRIDS, DEFAULT_GRID, SCALE, BLOB_SCALE } from './config.js';
 import { CLOCKABLE } from './layout.js';
 import { STYLES, DEFAULT_STYLE } from './styles.js';
 import { SHAPES, POLARITIES } from './magnets.js';
+import { CONCENTRATION, atConcentration, withSurfactant } from './fluid.js';
 
 const STORE = 'ferrofluid.settings.v2', OLD_STORE = 'ferrofluid.settings';   // v1 held changes to what is now 'spiky'
 const MU0 = 4e-7 * Math.PI;
@@ -12,13 +13,16 @@ const GAP = 30;           // kg/m^3, the carrier liquid stays this much lighter 
 // key, name, unit, min, max, step, scale (display -> SI), tooltip; a choice is key, name, {value: {name, tip}}
 const GROUPS = [
   ['Fluid', [
-    ['Ms', 'Magnetic strength', 'kA/m', 6, 20, 0.5, 1e3, 'Saturation magnetisation of the fluid. Stronger means sharper spikes.'],
-    ['sigma', 'Surface tension', 'mN/m', 7, 22, 0.5, 1e-3, 'Holds the surface smooth. Higher means fewer, wider spikes.'],
-    ['muR', 'Permeability', '', 1.3, 3.2, 0.1, 1, 'Relative permeability of the fluid.'],
-    ['rho', 'Fluid density', 'kg/m³', 1100, 1400, 10, 1, 'The carrier liquid is kept lighter than this.'],
+    // the two recipe rows move the ones below them; any of those can then be changed by hand
+    ['conc', 'Particle concentration', 'vol %', 0.5, 8, 0.1, 1, 'Share of magnetic particles. Moves magnetic strength, density, permeability and viscosity together. Above about 4.5 % the spikes push past the front glass (the model\u2019s wall is soft).'],
+    ['surfactant', 'Surfactant', '×', 0, 5, 0.25, 1, 'Lowers surface tension, down to a floor, and lets the fluid wet the glass a little more. In a real ferrofluid it also stops the particles clumping, which is not modelled.'],
+    ['Ms', 'Magnetic strength', 'kA/m', 2, 40, 0.5, 1e3, 'Saturation magnetisation of the fluid. Stronger means sharper spikes.'],
+    ['sigma', 'Surface tension', 'mN/m', 5, 35, 0.5, 1e-3, 'Holds the surface smooth. Higher means fewer, wider spikes.'],
+    ['muR', 'Permeability', '', 1.1, 7, 0.1, 1, 'Relative permeability of the fluid.'],
+    ['rho', 'Fluid density', 'kg/m³', 1090, 1500, 10, 1, 'The carrier liquid is kept lighter than this.'],
     ['contactAngle', 'Wetting angle', '°', 30, 110, 1, 1, 'Contact angle on the glass. Higher means the fluid wets it less.'],
     ['drag', 'Viscous drag', '1/s', 5, 60, 1, 1, 'Braking by the surrounding liquid.'],
-    ['nu', 'Viscosity', 'mm²/s', 2, 30, 1, 1e-6, 'Internal viscosity of the fluid.'],
+    ['nu', 'Viscosity', 'mm²/s', 2, 35, 1, 1e-6, 'Internal viscosity of the fluid.'],
   ]],
   ['Environment', [
     ['g', 'Gravity', 'm/s²', 2, 15, 0.01, 1, 'Acts on the density difference only: the fluid is buoyed up by the carrier.'],
@@ -43,7 +47,7 @@ const GROUPS = [
     ['slew', 'Current ramp time', 'ms', 5, 605, 2.5, 1, 'Time a coil takes to go from off to full: short is a sharp switch, long is soft.'],
   ]],
   ['Tank', [
-    ['poolHeight', 'Pool level', 'mm', 6, 14, 0.5, 1, 'Height of the resting pool. Takes effect when you refill the tank.'],
+    ['poolHeight', 'Total fluid', 'mm', 4, 24, 0.5, 1, 'How much ferrofluid is in the tank, and the level it rests at. Takes effect when you refill the tank.'],
   ]],
 ];
 export const SPECS = Object.fromEntries(GROUPS.flatMap(([group, rows]) => rows.map(([key, name, unit, min, max, step, scale, tip]) =>
@@ -52,6 +56,8 @@ const MOVE_KEYS = ['span', 'maxClaim', 'fallFrom', 'launchGap', 'slew'];      //
 const CLOCK_KEYS = ['volumePerBlob', 'hopTime', ...MOVE_KEYS];
 // the ramp time is shown in ms, the controller wants a slew rate (current units per second)
 SPECS.slew.to = SPECS.slew.from = v => 1300 / v;
+// what the recipe rows set; the lubrication drag (no row) goes with the concentration too
+const DERIVED = { conc: ['Ms', 'muR', 'rho', 'nu'], surfactant: ['sigma', 'contactAngle'] };
 // shown as they are on this grid: [factor, decimals] (stored as for the 14 mm magnet)
 const ON_GRID = { volumePerBlob: [BLOB_SCALE, 0], hopTime: [SCALE, 2], maxClaim: [1 / SCALE, 0] };
 
@@ -101,6 +107,22 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   const defaultOf = key => CLOCK_KEYS.includes(key) ? STYLES[style].clock[key] ?? STYLES[DEFAULT_STYLE].clock[key]
     : key === 'poolHeight' ? Math.round((STYLES[style].params.poolHeight + POOL_SHIFT) * 2) / 2 : STYLES[style].params[key] ?? DEFAULTS[key];
   const overridden = key => CLOCK_KEYS.includes(key) ? key in overrides : key in OV;
+  const styleValue = key => STYLES[style].params[key] ?? DEFAULTS[key];
+  /** the properties the recipe now in force gives, in SI */
+  function recipe() {
+    const base = Object.fromEntries(['Ms', 'muR', 'rho', 'nu', 'filmNu', 'sigma', 'contactAngle'].map(k => [k, styleValue(k)]));
+    return { ...atConcentration(base, PARAMS.conc, CONCENTRATION[style]), ...withSurfactant(base, PARAMS.surfactant) };
+  }
+  // the value of a row nobody has set: the recipe's, or the style's default
+  function unset(key) {
+    if (DERIVED.conc.includes(key) || DERIVED.surfactant.includes(key)) return recipe()[key];
+    return defaultOf(key);
+  }
+  // after the recipe or a reset: rows without a value of their own follow it
+  function follow() {
+    for (const k of [...DERIVED.conc, ...DERIVED.surfactant, 'rhoCarrier']) if (!overridden(k)) write(k, k in user ? toSI(k, user[k]) : unset(k));
+    if (!('filmNu' in OV)) PARAMS.filmNu = recipe().filmNu;
+  }
 
   function write(key, value) {             // value in SI
     if (CLOCK_KEYS.includes(key)) { opts[key] = value; if (applies(key)) onClock(key, value); } else PARAMS[key] = value;
@@ -139,6 +161,8 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     }
     for (const name in styleButtons) styleButtons[name].setAttribute('aria-pressed', String(name === style));
     const dg = (PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g;
+    // the pool's volume: level x width x the depth it fills
+    rows.poolHeight.output.textContent = `${(PARAMS.poolHeight * W * POOL_FILL / 1000).toFixed(1)} mL (${PARAMS.poolHeight.toFixed(1)} mm)`;
     lambda.textContent = `${(2e3 * Math.PI * Math.sqrt(PARAMS.sigma / dg)).toFixed(1)} mm`;
     mc.textContent = `${(criticalM() / 1e3).toFixed(2)} kA/m`;
   }
@@ -149,6 +173,8 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     if (key === 'rhoCarrier') v = Math.min(v, PARAMS.rho / s.scale - GAP);
     user[key] = v;
     write(key, toSI(key, v));
+    // moving a recipe slider takes the rows it governs with it
+    if (DERIVED[key]) { for (const k of DERIVED[key]) delete user[k]; follow(); }
     buoyancy(); save(); refresh();
   }
   // the style's own values (also those without a slider), then what the user has changed in it; the URL wins over both
@@ -157,6 +183,7 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     for (const [k, v] of Object.entries(preset.params)) if (!(k in OV) && !(k === 'poleR' && 'POLE_R' in OV) && !(k === 'poleRet' && 'POLE_RET' in OV)) PARAMS[k] = v;
     for (const k in SPECS) if (!overridden(k)) write(k, k in user ? toSI(k, user[k]) : defaultOf(k));
     for (const k of CLOCK_KEYS) if (overridden(k)) opts[k] = overrides[k];
+    follow();
     buoyancy();
   }
   function setStyle(name) {
@@ -167,7 +194,9 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     onStyle(style);
   }
   function reset(key) {
-    for (const k of key ? [key] : Object.keys(SPECS)) { delete user[k]; write(k, defaultOf(k)); }
+    for (const k of key ? [key] : Object.keys(SPECS)) { delete user[k]; write(k, defaultOf(k)); if (DERIVED[k]) for (const d of DERIVED[k]) delete user[d]; }
+    if (key && !DERIVED[key]) write(key, unset(key));       // one row goes back to what the recipe says
+    follow();
     buoyancy(); save(); refresh();
     if (!key && (DEPTH !== DEPTH_SPEC.def || GRID !== DEFAULT_GRID)) onTank({ depth: DEPTH_SPEC.def, grid: DEFAULT_GRID });
   }

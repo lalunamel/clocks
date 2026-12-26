@@ -19,7 +19,7 @@ function finish() {
   chrome.kill(); server.kill();
   setTimeout(() => { try { fs.rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(failures ? 1 : 0); }, 300);
 }
-setTimeout(() => { console.log('TIMEOUT'); failures++; finish(); }, 420000);
+setTimeout(() => { console.log('TIMEOUT'); failures++; finish(); }, 900000);
 
 const port = await new Promise(r => { let s = ''; chrome.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/127\.0\.0\.1:(\d+)/); if (m) r(m[1]); }); });
 const page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(x => x.type === 'page');
@@ -398,6 +398,35 @@ check('the clock recovers after the movement settings are put back', r.formed >=
 r = await run(`(async () => { app.settings.setStyle('spiky'); const off = document.getElementById('set-span').disabled, has = 'span' in app.clock.options; app.settings.setStyle('ferrolic');
   return { off, has, on: !document.getElementById('set-span').disabled, span: app.clock.options.span }; })()`);
 check('slug movement rows are off in Spiky', r.off && !r.has && r.on && r.span === 2, JSON.stringify(r));
+await run('localStorage.clear(); sessionStorage.clear()');
+
+// ---------------------------------------------------------------- fluid recipe
+await open('?instant&time=12:34');
+const recipe = `(async () => { const P = (await import('/src/config.js')).PARAMS; return [P.conc, P.surfactant, P.Ms, P.muR, P.rho, P.nu, P.filmNu, P.sigma, P.contactAngle, P.poolHeight]; })()`;
+const dflt = await run(recipe);
+check('default fluid is exactly the style\u2019s', `${dflt}` === '2.1,1,9500,2.5,1210,0.00002,2e-7,0.019,65,8.5', `${dflt}`);
+r = await run(`(async () => { const s = app.settings; s.set('conc', 4); const a = [s.get('Ms'), s.get('muR'), s.get('rho'), s.get('nu')];
+  const out = document.querySelector('output[for="set-Ms"]').textContent;
+  s.set('Ms', 12); s.set('surfactant', 3); const b = [s.get('Ms'), s.get('sigma'), s.get('contactAngle')];
+  return { a, out, b, stored: JSON.parse(localStorage.getItem('ferrofluid.settings.v2')).user.ferrolic }; })()`);
+check('recipe sliders move the rows they govern, which can then be changed', Math.abs(r.a[0] - 18.0952) < 0.01 && Math.abs(r.a[1] - 3.857) < 0.01 && r.a[2] > 1280 && r.a[3] > 20 && r.out === '18.1 kA/m' && r.b[0] === 12 && r.b[1] < 19 && r.b[2] < 65 && r.stored.conc === 4 && r.stored.Ms === 12 && !('sigma' in r.stored), JSON.stringify(r));
+await open('?instant&time=12:34');
+r = await run(`({ Ms: app.settings.get('Ms'), muR: app.settings.get('muR'), conc: app.settings.get('conc'), s: app.settings.get('surfactant') })`);
+check('recipe and hand-set rows persist', r.Ms === 12 && Math.abs(r.muR - 3.857) < 0.01 && r.conc === 4 && r.s === 3, JSON.stringify(r));
+r = await run(`(async () => { app.settings.set('conc', 4); document.querySelector('output[for="set-conc"]').dispatchEvent(new MouseEvent('dblclick')); const a = app.settings.get('Ms');
+  app.settings.set('conc', 0.5); app.settings.set('rhoCarrier', 1200); const c = app.settings.get('rhoCarrier'), rho = app.settings.get('rho');
+  app.settings.reset(); return { a, c, rho }; })()`);
+const back = await run(recipe);
+check('resetting a recipe row and reset to defaults bring the defaults back exactly; carrier stays lighter', r.a === 9.5 && r.c <= r.rho - 30 + 1e-6 && `${back}` === `${dflt}`, `${JSON.stringify(r)} ${back}`);
+r = await run(`(async () => { app.settings.set('poolHeight', 14); const out = document.querySelector('output[for="set-poolHeight"]').textContent; document.getElementById('refill').click(); await T.sleep(600);
+  const v = (await app.solver.stats()).volume; app.settings.reset(); return { out, v }; })()`);
+check('total fluid is shown in mL and applies on refill', r.out === '30.9 mL (14.0 mm)' && Math.abs(r.v / 30864 - 1) < 0.03, JSON.stringify(r));
+for (const bad of ['{"user":{"ferrolic":{"conc":99,"surfactant":-1}}}', '{"user":{"ferrolic":{"conc":"4","surfactant":null}}}']) {
+  await run(`localStorage.setItem('ferrofluid.settings.v2', ${JSON.stringify(bad)})`);
+  await open('?instant&time=12:34');
+  r = await run(recipe);
+  check(`bad stored recipe ignored: ${bad.slice(20, 50)}`, `${r}` === `${dflt}`, `${r}`);
+}
 await run('localStorage.clear(); sessionStorage.clear()');
 
 // ---------------------------------------------------------------- phone
