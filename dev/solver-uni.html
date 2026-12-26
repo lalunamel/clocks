@@ -1,0 +1,29 @@
+<!doctype html><title>uniform</title><style>body{margin:0;background:#888;font:11px monospace}canvas{display:inline-block;margin:1px}</style>
+<!-- ?sets=[["label",{P},r(M/Mc),h0mm,lambda_c mm],...]&t=1 : uniform layer in a uniform field -->
+<body><script type=module>
+import { createSolver } from '../src/solver.js';
+import { NX, NY, DX, PARAMS } from '../src/config.js';
+import { drawH } from './solver-draw.js';
+const q = new URLSearchParams(location.search), sets = JSON.parse(q.get('sets')), T = +(q.get('t') || 1);
+const dev = await (await navigator.gpu.requestAdapter()).requestDevice();
+dev.addEventListener('uncapturederror', e => console.error(e.error.message));
+const s = await createSolver(dev), base = { ...PARAMS };
+async function advance(t) { let left = t; while (left > 1e-6) { const e = dev.createCommandEncoder(); for (let k = 0; k < 6 && left > 1e-6; k++) { s.step(e, 1 / 60); left -= 1 / 60; } dev.queue.submit([e.finish()]); await dev.queue.onSubmittedWorkDone(); } }
+const out = [];
+for (const [label, P, r, h0, lc] of sets) {
+  Object.assign(PARAMS, base, { g: 0, poolHeight: 0 }, P); s.reset(null);
+  const kc = 2 * Math.PI / (lc * 1e-3), G = PARAMS.sigma * kc * kc, muf = 2 * PARAMS.muR / (1 + PARAMS.muR);
+  const Mc = Math.sqrt(4 * Math.sqrt(PARAMS.sigma * G) / (4e-7 * Math.PI * muf));
+  s.setUniformField({ M: r * Mc, G });
+  const h = new Float32Array(NX * NY); let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < h.length; k++) h[k] = h0 + 0.05 * (rnd() - 0.5);
+  s.writeHeight(h); await advance(T);
+  const a = await s.readHeight(); await advance(0.1); const b = await s.readHeight(); const st = await s.stats();
+  let mx = 0, mn = 99, d = 0, n = 0; for (let j = 100; j < NY - 100; j++) for (let i = 200; i < NX - 200; i++) { const k = j * NX + i; mx = Math.max(mx, b[k]); mn = Math.min(mn, b[k]); d += (a[k] - b[k]) ** 2; n++; }
+  const c = document.createElement('canvas'); c.width = c.height = 300; document.body.append(c);
+  drawH(c, b, [0, 0, 28], `${label} ${mn.toFixed(1)}..${mx.toFixed(1)}`);
+  out.push(`${label} M=${(r * Mc).toFixed(0)} h=${mn.toFixed(2)}..${mx.toFixed(2)} rms d/0.1s=${Math.sqrt(d / n).toFixed(3)} nan=${st.nan}`);
+}
+console.log(out.join('\n'));
+window.done = true;
+</script>

@@ -1,0 +1,21 @@
+<!doctype html><title>probe</title><pre id=o></pre>
+<!-- ?sets=[["label",{P},I,vol],...] prints time series of one blob on the centre magnet -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { NX, NY, DX, NMAG, PARAMS, COLS } from '../src/config.js';
+const sets = JSON.parse(new URLSearchParams(location.search).get('sets'));
+const dev = await (await navigator.gpu.requestAdapter()).requestDevice();
+dev.addEventListener('uncapturederror', e => console.error(e.error.message));
+const s = await createSolver(dev), base = { ...PARAMS };
+async function advance(t) { let left = t; while (left > 1e-6) { const e = dev.createCommandEncoder(); for (let k = 0; k < 6 && left > 1e-6; k++) { s.step(e, 1 / 60); left -= 1 / 60; } dev.queue.submit([e.finish()]); await dev.queue.onSubmittedWorkDone(); } }
+const out = [];
+for (const [label, P, I, vol] of sets) {
+  Object.assign(PARAMS, base, P); s.reset([{ x: 0, y: 0, volume: vol ?? 150 }]);
+  const cur = new Float32Array(NMAG); cur[4 * COLS + 9] = I ?? 1; s.setCurrents(cur);
+  let line = label;
+  for (const t of [0.05, 0.05, 0.1, 0.2, 0.4, 0.8]) { await advance(t); const st = await s.stats(); line += ` | h${st.maxH.toFixed(1)} v${st.maxSpeed.toFixed(0)}`; }
+  out.push(line);
+}
+console.log(out.join('\n'));
+window.done = true;
+</script>

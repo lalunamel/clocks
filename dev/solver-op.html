@@ -1,0 +1,27 @@
+<!doctype html><title>|k| operator test</title><pre id=o></pre>
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { NX, NY, DX } from '../src/config.js';
+const log = s => { o.textContent += s + '\n'; console.log(s); };
+const dev = await (await navigator.gpu.requestAdapter()).requestDevice();
+dev.addEventListener('uncapturederror', e => console.error(e.error.message));
+const s = await createSolver(dev);
+const rows = [];
+for (const lam of [5, 6, 8, 10, 14, 20, 30, 42, 60]) for (const ang of [0, 15, 30, 45, 90]) {
+  const th = ang * Math.PI / 180, q = 2 * Math.PI / lam, kx = q * Math.cos(th), ky = q * Math.sin(th);
+  const f = new Float32Array(NX * NY);
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) f[j * NX + i] = Math.cos(kx * i + ky * j + 0.4);
+  const r = await s.applyOperator(f);
+  let a = 0, b = 0, res = 0;
+  for (let j = 80; j < NY - 80; j++) for (let i = 120; i < NX - 120; i++) { const k = j * NX + i; a += r[k] * f[k]; b += f[k] * f[k]; }
+  const g = a / b;
+  for (let j = 80; j < NY - 80; j++) for (let i = 120; i < NX - 120; i++) { const k = j * NX + i; res += (r[k] - g * f[k]) ** 2; }
+  const exact = q / (DX * 1e-3);
+  rows.push({ lam, ang, err: (g / exact - 1) * 100, rms: Math.sqrt(res / b) / exact * 100 });
+}
+log('lambda(cells)  ' + [0, 15, 30, 45, 90].map(a => (a + 'deg').padStart(7)).join('') + '   gain err %;  max off-mode residual %');
+for (const lam of [...new Set(rows.map(r => r.lam))]) { const R = rows.filter(r => r.lam === lam);
+  log(String(lam).padStart(6) + '         ' + R.map(r => r.err.toFixed(2).padStart(7)).join('') + '   ' + Math.max(...R.map(r => r.rms)).toFixed(2)); }
+window.results = { rows, maxErr: Math.max(...rows.map(r => Math.abs(r.err))) };
+log('max |gain error| ' + window.results.maxErr.toFixed(2) + ' %'); window.done = true;
+</script>

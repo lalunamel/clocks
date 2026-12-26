@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>solver perf</title><pre id=o></pre>
+<!-- GPU time of one 60 Hz solver frame (timestamp queries) for a full clock face. ?P=key:val,.. -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { NMAG, COLS, PARAMS, magX, magY } from '../src/config.js';
+import { timeCells } from '../src/clock.js';
+for (const kv of (new URLSearchParams(location.search).get('P') || '').split(',').filter(Boolean)) { const [k, v] = kv.split(':'); PARAMS[k] = +v; }
+const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }), ts = ad.features.has('timestamp-query');
+const dev = await ad.requestDevice({ requiredFeatures: ts ? ['timestamp-query'] : [] });
+dev.addEventListener('uncapturederror', e => console.error(e.error.message));
+const s = await createSolver(dev);
+const cells = [...timeCells('20:08')];
+s.reset(cells.map(i => ({ x: magX(i % COLS), y: magY(i / COLS | 0), volume: 300 })));
+const cur = new Float32Array(NMAG); for (const i of cells) cur[i] = 1;
+const set = ts && dev.createQuerySet({ type: 'timestamp', count: 2 });
+const res = ts && dev.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+const rd = ts && dev.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+const out = { blobs: cells.length };
+async function frames(n, moving) { for (let k = 0; k < n; k++) { cur[0] = moving ? 0.001 * (k % 2) : 0; s.setCurrents(cur); const e = dev.createCommandEncoder(); s.step(e, 1 / 60); dev.queue.submit([e.finish()]); if (k % 6 === 5) await dev.queue.onSubmittedWorkDone(); } await dev.queue.onSubmittedWorkDone(); }
+await frames(60, false);
+out.activeTiles = await s.activeTiles();
+for (const moving of [false, true]) {
+  let t0 = performance.now(); await frames(60, moving); out[moving ? 'wallMsMoving' : 'wallMsStatic'] = +((performance.now() - t0) / 60).toFixed(2);
+  if (ts) { const q = [];
+    for (let k = 0; k < 20; k++) { cur[0] = moving ? 0.001 * (k % 2) : 0; s.setCurrents(cur); const e = dev.createCommandEncoder(); s.step(e, 1 / 60, { timestampWrites: { querySet: set, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } }); e.resolveQuerySet(set, 0, 2, res, 0); e.copyBufferToBuffer(res, 0, rd, 0, 16); dev.queue.submit([e.finish()]); await rd.mapAsync(GPUMapMode.READ); const t = new BigUint64Array(rd.getMappedRange()); q.push(Number(t[1] - t[0]) / 1e6); rd.unmap(); }
+    q.sort((a, b) => a - b); out[moving ? 'gpuMsMoving' : 'gpuMsStatic'] = +q[10].toFixed(2); }
+}
+console.log(JSON.stringify(out)); o.textContent = JSON.stringify(out, null, 1); window.results = out; window.done = true;
+</script>

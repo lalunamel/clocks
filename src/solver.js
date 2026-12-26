@@ -1,0 +1,269 @@
+// Thin-layer ferrofluid solver (WebGPU). See SPEC.md. Pressure is the variational derivative of the free energy; the
+// spikes are the Rosensweig instability of that pressure. No procedural detail anywhere.
+import { NX, NY, DX, DEPTH, H as PANEL_H, COLS, ROWS, NMAG, POLE_R, POLE_RET, RING_IN, RING_OUT, PARAMS } from './config.js';
+import * as W from './solver/shaders.wgsl.js';
+
+const MU0 = 4e-7 * Math.PI;
+// H (r,z components) of a uniformly charged disc of radius POLE_R and unit strength: Hz on axis = 1 - d/sqrt(d^2+R^2)
+function discTable() {
+  const t = new Float32Array(97 * 79 * 2), R = POLE_R, NR = 24, NA = 48;
+  for (let id = 0; id < 79; id++) {
+    const d = 1 + id * 0.5;
+    for (let ir = 0; ir < 97; ir++) {
+      const r = ir * 0.5; let hr = 0, hz = 0;
+      const ring = (r0, r1, q0) => {   // charge density q0 on r0..r1
+        for (let a = 0; a < NR; a++) {
+          const s = r0 + (a + 0.5) / NR * (r1 - r0), dA = q0 * s * ((r1 - r0) / NR) * (2 * Math.PI / NA);
+          for (let b = 0; b < NA; b++) {
+            const th = (b + 0.5) / NA * 2 * Math.PI, x = r - s * Math.cos(th), y = s * Math.sin(th);
+            const q = dA / Math.pow(x * x + y * y + d * d, 1.5); hr += x * q; hz += d * q;
+          }
+        }
+      };
+      ring(0, R, 1);
+      if (POLE_RET) ring(RING_IN, RING_OUT, -POLE_RET * R * R / (RING_OUT ** 2 - RING_IN ** 2));
+      t[(id * 97 + ir) * 2] = hr / (2 * Math.PI); t[(id * 97 + ir) * 2 + 1] = hz / (2 * Math.PI);
+    }
+  }
+  return t;
+}
+
+export async function createSolver(device, opts = {}) {
+  const tex = (w, h, format, label) => device.createTexture({ label, size: [w, h], format,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC });
+  const buf = (size, usage) => device.createBuffer({ size, usage });
+  const S = [tex(NX, NY, 'rgba32float', 'S0'), tex(NX, NY, 'rgba32float', 'S1')];
+  const F = tex(NX, NY, 'rg32float', 'F');
+  const D = [1, 2, 3, 4, 5, 6].map(k => tex(NX >> k, NY >> k, 'r32float', 'D' + k));
+  const V = [1, 2, 3, 4, 5, 6].map(k => tex(NX >> k, NY >> k, 'r32float', 'V' + k));
+  const Lf = tex(NX, NY, 'rg32float', 'Lf');
+  // half grid: far part of its own |k| (Wb), induced source q and |k| q, mid-range field
+  const Wb = [2, 3, 4, 5, 6].map(k => tex(NX >> k, NY >> k, 'r32float', 'W' + k));
+  const Q = tex(NX >> 1, NY >> 1, 'r32float', 'Q'), AQ = tex(NX >> 1, NY >> 1, 'r32float', 'AQ'), Mid = tex(NX >> 1, NY >> 1, 'rg32float', 'Mid');
+  const P = tex(NX, NY, 'r32float', 'P');
+  const A = [0, 1, 2].map(k => tex(NX, NY, 'rg32float', 'A' + k));
+  const Pc = tex(NX, NY, 'rgba32float', 'Pc'), Mc = tex(NX, NY, 'rgba32float', 'Mc');
+  const out = tex(NX, NY, 'rgba16float', 'state');
+  const ubo = buf(W.UNIFORMS.length * 4, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+  const discB = buf(97 * 79 * 8, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  const curB = buf(NMAG * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  const hB = buf(W.CNX * W.CNY * 4 * 16, GPUBufferUsage.STORAGE);
+  const cB = buf(W.CNX * W.CNY * 3 * 16, GPUBufferUsage.STORAGE);
+  const volB = buf(NMAG * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const statB = buf(NY * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const NT = W.TX * W.TY;
+  const flagB = buf(NT * 4, GPUBufferUsage.STORAGE), prevB = buf(NT * 4, GPUBufferUsage.STORAGE);
+  const listB = buf(NT * 4, GPUBufferUsage.STORAGE), deadB = buf(NT * 4, GPUBufferUsage.STORAGE);
+  const clistB = buf(NT, GPUBufferUsage.STORAGE);
+  const argB = buf(36, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
+  const enB = buf(NY * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  device.queue.writeBuffer(discB, 0, discTable());
+
+  device.pushErrorScope('validation');
+  const mk = async (code, label) => device.createComputePipelineAsync({ label, layout: 'auto', compute: { module: device.createShaderModule({ code, label }), entryPoint: 'main' } });
+  const code = { fieldCoarse: W.fieldCoarse, fieldCoef: W.fieldCoef, fieldFull: W.fieldFull, classify: W.classify, argsReset: W.argsReset,
+    compact: W.compact, retire: W.retire, fpass: W.fpass, down: W.down, selfField: W.selfField, midField: W.midField, bandField: W.bandField, compactCoarse: W.compactCoarse, pressure: W.pressure, accel: W.accel,
+    blurX: W.blur('x'), blurY: W.blur('y'), velocity: W.velocity, flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: W.energy };
+  [1, 2, 3, 4, 5, 6].forEach(l => code['collapse' + l] = W.collapse(W.FARW[l - 1], l < 6));
+  [1, 2, 3, 4, 5].forEach(l => code['band' + l] = W.collapse(W.BAND.w[l - 1], l < 5));
+  const pl = Object.fromEntries(await Promise.all(Object.entries(code).map(async ([n, c]) =>
+    [n, await mk(c, n)])));
+  const bg = (p, res) => device.createBindGroup({ layout: pl[p].getBindGroupLayout(0),
+    entries: res.map((r, i) => r && ({ binding: i, resource: r instanceof GPUBuffer ? { buffer: r } : r instanceof GPUTexture ? r.createView() : r })).filter(Boolean) });
+  const U = ubo;
+  const two = f => [0, 1].map(f);
+  const G = {
+    fieldCoarse: bg('fieldCoarse', [U, discB, curB, hB]), fieldCoef: bg('fieldCoef', [U, hB, cB]), fieldFull: bg('fieldFull', [null, cB, Pc, Mc]),
+    classify: two(i => bg('classify', [U, S[i], flagB])), argsReset: bg('argsReset', [argB]),
+    compact: bg('compact', [U, flagB, prevB, listB, deadB, argB]), retire: two(i => bg('retire', [S[i], S[1 - i], deadB])),
+    fpass: two(i => bg('fpass', [U, S[i], Mc, F])),
+    down: D.map((d, k) => bg('down', [k ? D[k - 1] : F, d])),
+    collapse: [1, 2, 3, 4, 5, 6].map(l => bg('collapse' + l, [D[l - 1], V[l - 1], l < 6 ? V[l] : null])),
+    selfField: bg('selfField', [U, F, Mid, Lf, AQ, listB]),
+    midField: bg('midField', [U, D[0], Wb[0], Mid, Q, V[0], clistB]),
+    bandField: bg('bandField', [U, Q, Wb[0], AQ, clistB]),
+    downQ: bg('down', [Q, D[1]]),
+    band: [1, 2, 3, 4, 5].map(l => bg('band' + l, [D[l], Wb[l - 1], l < 5 ? Wb[l] : null])),
+    compactCoarse: bg('compactCoarse', [prevB, clistB, argB]),
+    pressure: two(i => bg('pressure', [U, S[i], Lf, Pc, P, listB])),
+    accel: two(i => bg('accel', [U, S[i], P, A[0], listB])),
+    blurX: bg('blurX', [A[0], A[1], null, listB]), blurY: bg('blurY', [A[1], A[2], A[0], listB]),
+    velocity: two(i => bg('velocity', [U, S[i], A[2], S[1 - i], listB])),
+    flux: two(i => bg('flux', [U, S[i], S[1 - i], listB])),
+    output: two(i => bg('output', [U, S[i], Mc, cB, out])),
+    volumes: two(i => bg('volumes', [U, S[i], volB])),
+    stats: two(i => bg('stats', [U, S[i], statB])),
+    energy: two(i => bg('energy', [U, S[i], Lf, Pc, prevB, enB])),
+  };
+  const err = await device.popErrorScope(); if (err) throw new Error(err.message);
+
+  const currents = new Float32Array(NMAG);
+  let cur = 0, fieldDirty = true, uniformField = null, hand = { x: 0, y: 0, strength: 0 }, lastKey = '';
+  const uArr = new Float32Array(W.UNIFORMS.length);
+
+  function writeUniforms(dt, linear = 0) {
+    const p = PARAMS, fluxDt = dt / p.fluxSteps;
+    const muFac = 2 * p.muR / (1 + p.muR);
+    const v = {
+      nx: NX, ny: NY, dx: DX * 1e-3, dt, rho: p.rho + p.addedMass * p.rhoCarrier, sigma: p.sigma,
+      drhog: (p.rho - p.rhoCarrier) * p.g, selfK: 0.5 * MU0 * muFac * (p.selfScale ?? 1), hstar: p.hFilm, contactC: 2 * p.sigma * (1 - Math.cos(p.contactAngle * Math.PI / 180)) / p.hFilm,
+      glassH: DEPTH * 1e-3 - 1.5e-3, glassA: p.glassA, drag0: p.drag, filmNu: p.filmNu, nu: p.nu,
+      umax: 0.23 * DX * 1e-3 / fluxDt, invMb2: 1 / (p.mbFrac * p.Ms * DX * 1e-3) ** 2, mb: p.mbFrac * p.Ms, s0: p.indSat,
+      kap: MU0 * (p.mbFrac * p.Ms) ** 2 * p.muR * (p.muR - 1) / (2 * (p.muR + 1) ** 2) * p.induced / (2 * 2 * Math.PI / p.lambdaC) * (p.selfScale ?? 1), mref: p.wetRef, Ms: p.Ms, lang: 3 * (p.muR - 1) / p.Ms,
+      H0: p.H0, handS: hand.strength, handX: hand.x, handY: hand.y, linear, fluxDt, deepH: p.deepH,
+    };
+    W.UNIFORMS.forEach((n, i) => uArr[i] = v[n] || 0);
+    device.queue.writeBuffer(ubo, 0, uArr);
+  }
+  const run = (pass, p, group, x = Math.ceil(NX / 8), y = Math.ceil(NY / 8)) => { pass.setPipeline(pl[p]); pass.setBindGroup(0, group); pass.dispatchWorkgroups(x, y); };
+  const sparse = (pass, p, group, off = 0) => { pass.setPipeline(pl[p]); pass.setBindGroup(0, group); pass.dispatchWorkgroupsIndirect(argB, off); };
+  const mip = (pass, p, group, t) => run(pass, p, group, Math.ceil(t.width / 8), Math.ceil(t.height / 8));
+
+  function recordField(pass) {
+    if (uniformField) return;
+    const x = Math.ceil(W.CNX / 8), y = Math.ceil(W.CNY / 8);
+    run(pass, 'fieldCoarse', G.fieldCoarse, x, y); run(pass, 'fieldCoef', G.fieldCoef, x, y); run(pass, 'fieldFull', G.fieldFull);
+  }
+  function recordTiles(pass) {
+    run(pass, 'classify', G.classify[cur], W.TX, W.TY); run(pass, 'argsReset', G.argsReset, 1, 1);
+    run(pass, 'compact', G.compact, Math.ceil(W.TX * W.TY / 64), 1); run(pass, 'compactCoarse', G.compactCoarse, Math.ceil(W.TX * W.TY / 256), 1);
+    sparse(pass, 'retire', G.retire[cur], 12);
+  }
+  // collapse the pyramid above D[0] (D2..D6) into Wb: the far part of the half-grid |k|
+  function recordBand(pass) { for (let l = 5; l >= 1; l--) mip(pass, 'band' + l, G.band[l - 1], Wb[l - 1]); }
+  // everything of the self-field that follows F = (f, df/dh)
+  function recordSelfTail(pass) {
+    D.forEach((d, k) => mip(pass, 'down', G.down[k], d));
+    for (let l = 6; l >= 1; l--) mip(pass, 'collapse' + l, G.collapse[l - 1], V[l - 1]);
+    recordBand(pass); sparse(pass, 'midField', G.midField, 24);
+    D.slice(1).forEach((d, k) => mip(pass, 'down', k ? G.down[k + 1] : G.downQ, d));
+    recordBand(pass); sparse(pass, 'bandField', G.bandField, 24);
+    sparse(pass, 'selfField', G.selfField);
+  }
+  // the self-field drives slow (tens of ms) motions: evaluated every few substeps
+  function recordSelf(pass) { recordTiles(pass); run(pass, 'fpass', G.fpass[cur]); recordSelfTail(pass); }
+  const zeroQ = new Float32Array((NX / 2) * (NY / 2));
+  const clearT = () => device.queue.writeTexture({ texture: Q }, zeroQ, { bytesPerRow: NX * 2 }, [NX / 2, NY / 2]);
+  function substep(pass) {
+    sparse(pass, 'pressure', G.pressure[cur]);
+    sparse(pass, 'accel', G.accel[cur]); sparse(pass, 'blurX', G.blurX); sparse(pass, 'blurY', G.blurY);
+    sparse(pass, 'velocity', G.velocity[cur]); cur ^= 1;
+    for (let k = 0; k < PARAMS.fluxSteps; k++) { sparse(pass, 'flux', G.flux[cur]); cur ^= 1; }
+  }
+
+  const pool = [];
+  async function readback(record, size) {
+    let r = pool.find(b => !b.busy && b.size === size);
+    if (!r) { r = { busy: false, size, b: buf(size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ) }; pool.push(r); }
+    r.busy = true;
+    const enc = device.createCommandEncoder(); record(enc, r.b); device.queue.submit([enc.finish()]);
+    await r.b.mapAsync(GPUMapMode.READ);
+    const data = new Float32Array(r.b.getMappedRange().slice(0)); r.b.unmap(); r.busy = false;
+    return data;
+  }
+  const reduce = (name, src, size, n) => readback((enc, dst) => {
+    const pass = enc.beginComputePass(); run(pass, name, G[name][cur], n, 1); pass.end(); enc.copyBufferToBuffer(src, 0, dst, 0, size);
+  }, size);
+
+  const api = {
+    stateTexture: out,
+    simTime: 0,
+    setCurrents(c) {
+      let same = true; for (let i = 0; i < NMAG; i++) { const v = c[i] || 0; if (v !== currents[i]) { same = false; currents[i] = v; } }
+      if (!same) { fieldDirty = true; device.queue.writeBuffer(curB, 0, currents); }
+    },
+    setHand(h) { hand = { ...h }; fieldDirty = true; },
+    step(encoder, dtSeconds, passDesc) {
+      const p = PARAMS;
+      const want = Math.min(Math.max(dtSeconds, 0), 1 / 30) * p.timeScale;
+      const n = want > 0 ? Math.max(1, Math.round(want / p.dtSub)) : 0;
+      const dt = n ? Math.min(want / n, p.dtSub * 1.2) : p.dtSub;
+      writeUniforms(dt);
+      const key = [p.Ms, p.muR, p.H0].join();
+      if (key !== lastKey) { fieldDirty = true; lastKey = key; }
+      const pass = encoder.beginComputePass(passDesc);
+      if (fieldDirty) { recordField(pass); fieldDirty = false; }
+      for (let i = 0; i < n; i++) { if (i % p.selfEvery === 0) recordSelf(pass); substep(pass); }
+      run(pass, 'output', G.output[cur]);
+      pass.end();
+      api.simTime += n * dt;
+      return n;
+    },
+    // blobs: [{x, y (mm), volume (mm^3)}]; null = the resting pool only
+    reset(blobs) {
+      const d = new Float32Array(NX * NY * 4), hs = PARAMS.hFilm, poolTop = -PANEL_H / 2 + PARAMS.poolHeight;
+      for (let j = 0; j < NY; j++) {
+        const y = (NY / 2 - (j + 0.5)) * DX;
+        for (let i = 0; i < NX; i++) {
+          const x = (i + 0.5 - NX / 2) * DX; let h = 0;
+          if (y < poolTop) h = (DEPTH - 1.8) * 1e-3;
+          for (const b of blobs || []) {
+            const R = Math.cbrt(b.volume / (0.2 * Math.PI)), r2 = (x - b.x) ** 2 + (y - b.y) ** 2;  // paraboloid, height 0.4 R
+            if (r2 < R * R) h += 0.4 * R * (1 - r2 / (R * R)) * 1e-3;
+          }
+          // thermal-like roughness, so that the pattern a drop picks is chosen by the physics, not by the grid's symmetry
+          if (h > 0) h += 3e-4 * ((Math.imul(j * NX + i + 1, 2654435761) >>> 0) / 4294967296 - 0.5);
+          d[(j * NX + i) * 4] = hs + Math.max(h, 0);
+        }
+      }
+      for (const s of S) device.queue.writeTexture({ texture: s }, d, { bytesPerRow: NX * 16 }, [NX, NY]);
+      cur = 0; fieldDirty = true; api.simTime = 0; clearT();
+      writeUniforms(PARAMS.dtSub);
+    },
+    async readVolumes() { return reduce('volumes', volB, NMAG * 4, NMAG); },
+    async stats() {
+      const d = await reduce('stats', statB, NY * 16, NY);
+      let v = 0, mh = 0, mv = 0, bad = 0;
+      for (let j = 0; j < NY; j++) { v += d[4 * j]; mh = Math.max(mh, d[4 * j + 1]); mv = Math.max(mv, d[4 * j + 2]); bad += d[4 * j + 3]; }
+      return { volume: v * 1000 * DX * DX, maxH: mh * 1000, maxSpeed: mv * 1000, nan: bad > 0 };  // mm^3, mm, mm/s
+    },
+    // ---- diagnostics used by dev/ pages ----
+    async readHeight() {   // Float32Array NX*NY of h - h* in mm
+      const d = await readback((enc, dst) => enc.copyTextureToBuffer({ texture: S[cur] }, { buffer: dst, bytesPerRow: NX * 16 }, [NX, NY]), NX * NY * 16);
+      const h = new Float32Array(NX * NY); for (let k = 0; k < h.length; k++) h[k] = (d[4 * k] - PARAMS.hFilm) * 1000;
+      return h;
+    },
+    writeHeight(hmm) {
+      const d = new Float32Array(NX * NY * 4); for (let k = 0; k < NX * NY; k++) d[4 * k] = PARAMS.hFilm + Math.max(hmm[k], 0) * 1e-3;
+      for (const s of S) device.queue.writeTexture({ texture: s }, d, { bytesPerRow: NX * 16 }, [NX, NY]);
+      cur = 0; clearT();
+    },
+    // artificially uniform applied field: magnetisation M (A/m), restoring gradient G (Pa/m). null restores the magnets.
+    setUniformField(f) {
+      uniformField = f; fieldDirty = true;
+      if (!f) return;
+      for (const [t, v] of [[Pc, [0, -f.G * 1e-3, 0, 0]], [Mc, [f.M, 0, 0, 0]]]) {
+        const d = new Float32Array(NX * NY * 4); for (let k = 0; k < NX * NY; k++) d.set(v, 4 * k);
+        device.queue.writeTexture({ texture: t }, d, { bytesPerRow: NX * 16 }, [NX, NY]);
+      }
+    },
+    // apply the discrete |k| (linear, 1/m) to a real field of NX*NY values
+    async applyOperator(f) {
+      const d = new Float32Array(NX * NY * 2); for (let k = 0; k < NX * NY; k++) { d[2 * k] = f[k]; d[2 * k + 1] = 1; }
+      device.queue.writeTexture({ texture: F }, d, { bytesPerRow: NX * 8 }, [NX, NY]);
+      writeUniforms(PARAMS.dtSub, 1);
+      const r = await readback((enc, dst) => {
+        const pass = enc.beginComputePass(); recordTiles(pass); recordSelfTail(pass); pass.end();
+        enc.copyTextureToBuffer({ texture: Lf }, { buffer: dst, bytesPerRow: NX * 8 }, [NX, NY]);
+      }, NX * NY * 8);
+      return r.filter((_, i) => !(i & 1));
+    },
+    // free energy in microjoules, whose gradient drives the flow: {pot (surface, gravity, applied, contact, glass), self, kin, total}
+    async energy() {
+      writeUniforms(PARAMS.dtSub);
+      const d = await readback((enc, dst) => {
+        const pass = enc.beginComputePass(); recordSelf(pass); run(pass, 'energy', G.energy[cur], NY, 1); pass.end();
+        enc.copyBufferToBuffer(enB, 0, dst, 0, NY * 16);
+      }, NY * 16);
+      let pot = 0, self = 0, kin = 0;
+      for (let j = 0; j < NY; j++) { pot += d[4 * j]; self += d[4 * j + 1]; kin += d[4 * j + 2]; }
+      return { pot: pot * 1e6, self: self * 1e6, kin: kin * 1e6, total: (pot + self) * 1e6 };
+    },
+    async activeTiles() {
+      const d = await readback((enc, dst) => enc.copyBufferToBuffer(argB, 0, dst, 0, 36), 36);
+      return new Uint32Array(d.buffer)[0];
+    },
+  };
+  api.reset(opts.fluid ?? null);
+  return api;
+}

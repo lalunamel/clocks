@@ -1,0 +1,85 @@
+# Ferrofluid clock: architecture and physics contract
+
+A real-time WebGPU simulation of a Ferrolic/Fetch-style clock: black ferrofluid in a thin vertical tank of clear liquid, held as
+digits by a grid of electromagnets behind the back glass. **Spikes must emerge from the physics (Rosensweig normal-field
+instability). No procedural/noise/stamped spikes anywhere, in solver or renderer.** Target: 60 fps on a base M1 (7-core GPU),
+frame budget ~8 ms solver + ~6 ms render. Plain ES modules + WGSL, no build step, no dependencies, no network fetches.
+
+## Reference look (from photos of the real thing)
+Brushed-aluminium box frame with mitred corners; luminous off-white rear panel, slightly warm; glossy near-black fluid. Digits are
+chains of fat blobs, one per magnet, bridged by thin necks. Active blobs have a ring of sharp spikes splaying outward round the
+silhouette (like a spiky leaf), following field lines, plus spikes pointing at the viewer. Moving blobs stretch and trail thin filaments.
+A black pool lies along the bottom. Blobs cast soft shadows on the white panel. Front glass has faint reflections.
+
+## Geometry (shared, `src/config.js`)
+World units mm. x right, y up, z toward viewer. Origin = panel centre, z=0 = inner face of back glass, front glass inner face z=D=10.
+Grid NX=640, NY=320, DX=0.42 mm -> panel 268.8 x 134.4. Cell (i,j): x=(i+.5-NX/2)*DX, y=(NY/2-(j+.5))*DX (**j=0 is the TOP row**).
+Magnets: COLS=19, ROWS=9, PITCH=14 mm, centred on panel. idx = r*COLS+c, r=0 top. Pole face at z=-2 mm, radius 5 mm.
+Digits are 3x5 on rows 1-5, at cols 1-3, 5-7, 11-13, 15-17; colon col 9 rows 2 and 4. Row 8 is above the resting pool.
+
+## Physics model
+The fluid is a single-valued layer 0<z<h(x,y,t) on the back glass: magnets are behind it, so attraction holds it there and spikes point
+outward. State: h and in-plane momentum. Work in SI inside the solver (or a documented consistent rescaling).
+
+    dh/dt + div(h u) = 0                       (exactly conservative, finite volume, h >= 0)
+    rho_eff du/dt = -grad(p) - c_drag u + visc (rho_eff includes the added mass of the carrier liquid)
+
+p is the variational derivative of the free energy, so statics are right by construction:
+
+    p = drho*g*y                               buoyancy-reduced gravity along the vertical panel
+      - P_a(x,y,h)                             applied field: mu0 * Integral_0^H M(H') dH' at z=h, Langevin
+      - (mu0/2) M * L[M h] * mu_fac            self-field (demagnetising) => this is what makes spikes
+      - sigma * div( grad h / sqrt(1+|grad h|^2) )   full nonlinear curvature
+      + p_contact(h)                           disjoining pressure / precursor: fluid does not wet the glass
+      + p_glass(h)                             steep penalty as h -> D (front glass)
+
+* Langevin: M = Ms(coth xi - 1/xi), P_a = mu0 Ms H/xi * ln(sinh xi / xi), xi = a H. Use overflow-safe forms and the small-xi series.
+* L = |k|, the half-space Dirichlet-to-Neumann operator, kernel 1/(2 pi r^3). A bump concentrates flux in its tip, which lowers
+  pressure there, which pulls in more fluid. Linear dispersion on a uniform layer in a uniform gradient G = mu0 M |dH/dz| + ...:
+      p_k/h_k = G + sigma k^2 - mu_fac mu0 M^2 k / 2,   mu_fac = 2 mu_r/(1+mu_r)
+  whose threshold is exactly Cowley-Rosensweig: k_c = sqrt(G/sigma), M_c^2 = (2/mu0)(1+1/mu_r) sqrt(G sigma).
+* L on GPU: octave pyramid. |k| ~ sum_i w_i (1 - Ghat_i(k)) with blur scales s_i spaced by 2 (fit the w_i, incl. the finest octaves,
+  against the ACTUAL discrete transfer functions; <=5% error for wavelengths 5 cells..60 cells). Magnetic charge sits at
+  height, so for finite amplitude use d_i = (Mh) - G_i(Mh) with the point-charge saturation d/(1+(d/(M s_i))^2)^{3/2}-like
+  factor per octave; this (and normal rotation, M_n^2 = M^2/(1+|grad h|^2)) is what limits the spike height.
+* Magnet field: each electromagnet = uniformly charged pole disc (softened point/ring charge is fine) at z=-2 plus the opposite pole ~25 mm
+  behind. Superpose for H vector. Evaluate into a coarse (e.g. 160x80) texture at several z slices whenever currents change, each texel
+  summing only nearby magnets, and interpolate. Magnets are iron-cored so currents may be 0..1.3.
+* Orders of magnitude: EFH1-like Ms~32 kA/m, rho 1210, carrier ~1050, drho*g ~1500 N/m^3, sigma ~0.02 N/m, M at an active
+  magnet ~13-18 kA/m, |dB/dz| ~8-20 T/m. Tune within plausible ranges so that at full current the
+  spike wavelength over a blob is ~3-3.8 mm (8-9 cells), a blob is ~11-13 mm across, 2.5-6 mm tall, and shows ~7-15 clear sharp spikes. With current off: smooth, spike-free drop.
+* Threshold behaviour must be visible: ramping current slowly up gives smooth dome -> sudden spikes; ramping down removes them.
+
+### Numerics guidance
+Explicit surface tension limits dt ~ dx^2, far too small. Equilibria depend only on p, so filter the *acceleration*, not p:
+u += -dt/rho * S grad p with S ~ (1 - a lap)^-1 (or a similar SPD smoother, a few Jacobi/Chebyshev sweeps, a chosen per dt so the
+stiffest mode is stable). Equilibrium stays exact, only fast capillary ripples are slowed. Overdamped mobility or implicit variants are
+acceptable if better. Upwind/limited fluxes; outflow limiter so h never goes negative; pressure must not see NaN.
+Contact line: a precursor film h* (~0.1 mm) below the render threshold; motion over dry glass must be free (no grid pinning), the film
+must not slowly drain the drops, and droplets must not show grid anisotropy (use 9-point isotropic Laplacians, isotropic blurs).
+
+## Module contracts
+`src/config.js` constants above + physical params object `PARAMS` (mutable, plain numbers).
+
+`src/solver.js`
+    const s = await createSolver(device, {fluid?: initial blobs})
+    s.setCurrents(Float32Array(COLS*ROWS))        // 0..1.3, slew-limited by caller
+    s.setHand({x,y,strength})                     // mm; a hand-held magnet in FRONT/behind, strength 0 = off
+    s.step(encoder, dtSeconds)                    // records all substeps; dt clamped; never blocks
+    s.stateTexture                                // rgba16float NX x NY, TEXTURE_BINDING: r = h (mm), g,b = field tilt Hx/Hz, Hy/Hz (y up) at mid-height smoothly
+                                                  // going to 0 where field is weak, clamped to |1.2|; a = M/Ms
+    s.reset(blobs)                                // blobs [{x,y,volume(mm^3)}] or null for pool only (default pool at the bottom)
+    s.readVolumes() -> Promise<Float32Array>      // mm^3 per magnet cell (pitch x pitch), async, non-blocking, reuse mapped buffers
+    s.stats() -> Promise<{volume,maxH,maxSpeed,nan}>
+`src/renderer.js`
+    const r = await createRenderer(device, canvas, format)
+    r.render(encoder, targetView, {stateTexture, currents:Float32Array, camera:{yaw,pitch,dist,fov,...}, xray:0..1, time, quality})
+    r.resize(w,h)
+`src/clock.js`  (no GPU, unit-testable in node)
+    const c = createClock({volumePerBlob}); c.setTime('12:34'); c.update(dt, volumes|null) -> Float32Array currents
+`src/main.js` + `index.html`: device, loop, input, UI.
+
+## Tools
+`node tools/serve.mjs [port]` static server. `node tools/shot.mjs <url> --out x.png --until 'expr' --wait ms --eval 'expr' --size WxH`
+runs real WebGPU in headless Chrome and prints console output. Use your own port. Kill what you start. Look at your screenshots with Read.
+The machine is a shared M1: keep GPU runs short. No package installs, no downloads. Put dev pages in `dev/`, scratch images in `dev/out/`.

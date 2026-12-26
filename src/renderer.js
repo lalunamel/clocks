@@ -1,0 +1,245 @@
+// Photoreal WebGPU renderer for the ferrofluid clock (see SPEC.md).
+//   const r = await createRenderer(device, canvas, format)
+//   r.resize(w, h)                      // backing-store pixels
+//   r.render(encoder, targetView, {stateTexture, currents, camera:{yaw,pitch,dist,fov}, xray, time, quality})
+//   r.pick(px, py, camera, z=0) -> {x,y} mm | null      (px,py in backing-store pixels, origin top left)
+//   r.defaultCamera() / fitDistance(aspect, fov)
+// camera: yaw>0 moves the eye right, pitch>0 up (radians); fov is vertical (radians, or degrees if > 3.2);
+// dist is from the panel centre in mm (omitted/0 = fit the frame); optional target [x,y,z] moves the orbit centre.
+import { NX, NY, W, H, DEPTH, NMAG } from './config.js';
+import { prepWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL } from './render/shaders.js';
+
+export const DEFAULT_FOV = 26 * Math.PI / 180;
+const BORDER = 11.5, FRONT_Z = DEPTH + 4, BACK_Z = -34, NEAR = 20, FAR = 4000;
+
+const rad = fov => !fov ? DEFAULT_FOV : fov > 3.2 ? fov * Math.PI / 180 : fov;
+
+/** Camera distance at which the whole frame fits, for any aspect ratio (width/height). */
+export function fitDistance(aspect, fov) {
+  const t = Math.tan(rad(fov) / 2);
+  const hw = W / 2 + BORDER, hh = H / 2 + BORDER;
+  return FRONT_Z + Math.max(hh * 1.12 / t, hw * 1.05 / (t * aspect));
+}
+
+function basis(camera, aspect) {
+  const yaw = camera?.yaw ?? 0, pitch = Math.max(-1.45, Math.min(1.45, camera?.pitch ?? 0));
+  const fov = rad(camera?.fov), dist = camera?.dist > 0 ? camera.dist : fitDistance(aspect, fov);
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const back = [sy * cp, sp, cy * cp], right = [cy, 0, -sy], up = [-sy * sp, cp, -cy * sp];
+  const tg = camera?.target ?? [0, 0, 0];
+  return { eye: back.map((v, k) => v * dist + tg[k]), right, up, fwd: back.map(v => -v), tan: Math.tan(fov / 2), aspect };
+}
+
+// frame + tank walls: a profile (o = distance outside the window, z) swept round the rectangle with mitred corners
+function frameMesh() {
+  const profile = [];
+  const seg = (a, b, na, nb = na) => profile.push([a, b, na, nb]);
+  const arc = (co, cz, r, a0, a1, n) => {   // angle measured from +o towards +z
+    for (let i = 0; i < n; i++) {
+      const p = a0 + (a1 - a0) * i / n, q = a0 + (a1 - a0) * (i + 1) / n;
+      seg([co + r * Math.cos(p), cz + r * Math.sin(p)], [co + r * Math.cos(q), cz + r * Math.sin(q)],
+        [Math.cos(p), Math.sin(p)], [Math.cos(q), Math.sin(q)]);
+    }
+  };
+  const inR = 0.9, outR = 2.0;
+  seg([0, -1], [0, FRONT_Z - inR], [-1, 0]);                  // tank wall
+  arc(inR, FRONT_Z - inR, inR, Math.PI, Math.PI / 2, 4);       // inner bevel
+  seg([inR, FRONT_Z], [BORDER - outR, FRONT_Z], [0, 1]);       // face
+  arc(BORDER - outR, FRONT_Z - outR, outR, Math.PI / 2, 0, 6); // outer bevel
+  seg([BORDER, FRONT_Z - outR], [BORDER, BACK_Z], [1, 0]);     // outer side
+  const verts = [];
+  const corners = [[-1, 1], [1, 1], [1, -1], [-1, -1]];
+  const sideN = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+  const pt = (c, o, z) => [c[0] * (W / 2 + o), c[1] * (H / 2 + o), z];
+  for (let s = 0; s < 4; s++) {
+    const a = corners[s], b = corners[(s + 1) % 4], n = sideN[s];
+    for (const [p, q, np, nq] of profile) {
+      const nA = [n[0] * np[0], n[1] * np[0], np[1]], nB = [n[0] * nq[0], n[1] * nq[0], nq[1]];
+      const v = [[pt(a, ...p), nA], [pt(b, ...p), nA], [pt(b, ...q), nB], [pt(a, ...p), nA], [pt(b, ...q), nB], [pt(a, ...q), nB]];
+      for (const [x, m] of v) verts.push(...x, ...m);
+    }
+  }
+  return new Float32Array(verts);
+}
+
+export async function createRenderer(device, canvas, format) {
+  const module = code => device.createShaderModule({ code });
+  const [prepM, geomM, blurM, shadeM, postM] = [prepWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL].map(module);
+  for (const m of [prepM, geomM, blurM, shadeM, postM]) {
+    const info = await m.getCompilationInfo();
+    const errs = info.messages.filter(x => x.type === 'error');
+    if (errs.length) throw new Error('WGSL: ' + errs.map(e => `${e.lineNum}:${e.linePos} ${e.message}`).join('; '));
+  }
+  const T = GPUTextureUsage, B = GPUBufferUsage;
+  const tex = (w, h, fmt, usage, samples = 1) => device.createTexture({ size: [w, h], format: fmt, usage, sampleCount: samples });
+  const store = () => tex(NX, NY, 'rgba16float', T.TEXTURE_BINDING | T.STORAGE_BINDING);
+  const texO = store(), texDx = store(), texDy = store();
+  const zmap = tex(NX, NY, 'r16float', T.TEXTURE_BINDING | T.RENDER_ATTACHMENT);
+  const zb1 = tex(NX / 2, NY / 2, 'rgba16float', T.TEXTURE_BINDING | T.STORAGE_BINDING);
+  const zb2 = tex(NX / 4, NY / 4, 'rgba16float', T.TEXTURE_BINDING | T.STORAGE_BINDING);
+  const zb3 = tex(NX / 8, NY / 8, 'rgba16float', T.TEXTURE_BINDING | T.STORAGE_BINDING);
+  const lin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const ubuf = device.createBuffer({ size: 160, usage: B.UNIFORM | B.COPY_DST });
+  const curBuf = device.createBuffer({ size: NMAG * 4, usage: B.STORAGE | B.COPY_DST });
+  const postBuf = device.createBuffer({ size: 16, usage: B.UNIFORM | B.COPY_DST });
+
+  const comp = m => device.createComputePipelineAsync({ layout: 'auto', compute: { module: m, entryPoint: 'main' } });
+  const [prepP, blurP] = await Promise.all([comp(prepM), comp(blurM)]);
+
+  // shared explicit layout for the mesh pipelines
+  const geomBGL = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
+    { binding: 1, visibility: GPUShaderStage.VERTEX, texture: {} },
+  ] });
+  const geomLayout = device.createPipelineLayout({ bindGroupLayouts: [geomBGL] });
+  const ms = { count: 4 };
+  const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' };
+  const fluidP = await device.createRenderPipelineAsync({
+    layout: geomLayout, multisample: ms, depthStencil: depthState, primitive: { cullMode: 'none' },
+    vertex: { module: geomM, entryPoint: 'vs' }, fragment: { module: geomM, entryPoint: 'fs', targets: [{ format: 'rgba16float' }] },
+  });
+  const frameP = await device.createRenderPipelineAsync({
+    layout: geomLayout, multisample: ms, depthStencil: depthState, primitive: { cullMode: 'none' },
+    vertex: { module: geomM, entryPoint: 'vsFrame', buffers: [{ arrayStride: 24, attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }] }] },
+    fragment: { module: geomM, entryPoint: 'fsFrame', targets: [{ format: 'rgba16float' }] },
+  });
+  const maxBlend = { color: { operation: 'max', srcFactor: 'one', dstFactor: 'one' }, alpha: { operation: 'max', srcFactor: 'one', dstFactor: 'one' } };
+  const topP = await device.createRenderPipelineAsync({
+    layout: geomLayout, primitive: { cullMode: 'none' },
+    vertex: { module: geomM, entryPoint: 'vsTop' }, fragment: { module: geomM, entryPoint: 'fsTop', targets: [{ format: 'r16float', blend: maxBlend }] },
+  });
+  const full = (m, vs, fs, fmt, blend) => device.createRenderPipelineAsync({
+    layout: 'auto', vertex: { module: m, entryPoint: vs }, fragment: { module: m, entryPoint: fs, targets: [{ format: fmt, blend }] } });
+  const addBlend = { color: { operation: 'add', srcFactor: 'one', dstFactor: 'one' }, alpha: { operation: 'add', srcFactor: 'one', dstFactor: 'one' } };
+  const [shadeP, downP, upP, finalP] = await Promise.all([
+    full(shadeM, 'vs', 'fs', 'rgba16float'), full(postM, 'vs', 'down', 'rgba16float'),
+    full(postM, 'vs', 'up', 'rgba16float', addBlend), full(postM, 'vs', 'final_', format),
+  ]);
+
+  // grid index buffer
+  const idx = new Uint32Array((NX - 1) * (NY - 1) * 6);
+  for (let j = 0, k = 0; j < NY - 1; j++) for (let i = 0; i < NX - 1; i++) {
+    const a = j * NX + i, b = a + 1, c = a + NX, d = c + 1;
+    idx.set([a, c, b, b, c, d], k); k += 6;
+  }
+  const ibuf = device.createBuffer({ size: idx.byteLength, usage: B.INDEX | B.COPY_DST });
+  device.queue.writeBuffer(ibuf, 0, idx);
+  const fm = frameMesh();
+  const fbuf = device.createBuffer({ size: fm.byteLength, usage: B.VERTEX | B.COPY_DST });
+  device.queue.writeBuffer(fbuf, 0, fm);
+
+  const bind = (layout, res) => device.createBindGroup({ layout, entries: res.map((r, i) => r && ({ binding: i, resource: r.createView ? r.createView() : r })).filter(Boolean) });
+  const geomBG = bind(geomBGL, [{ buffer: ubuf }, texO]);
+  const blurBG = [[zmap, zb1], [zb1, zb2], [zb2, zb3]].map(([s, d]) => bind(blurP.getBindGroupLayout(0), [s, lin, d]));
+  const prepBGs = new WeakMap();
+
+  let width = 0, height = 0, targets = null;
+  function destroyTargets() { if (targets) for (const t of targets.all) t.destroy(); targets = null; }
+  function makeTargets(w, h) {
+    destroyTargets();
+    const RT = T.RENDER_ATTACHMENT | T.TEXTURE_BINDING;
+    const g = tex(w, h, 'rgba16float', RT, 4), d = tex(w, h, 'depth32float', RT, 4), hdr = tex(w, h, 'rgba16float', RT);
+    const mips = [];
+    for (let k = 1; k <= 5; k++) mips.push(tex(Math.max(1, w >> k), Math.max(1, h >> k), 'rgba16float', RT));
+    // zb3 is the widest blur, used for large soft occlusion
+    const shadeBG = bind(shadeP.getBindGroupLayout(0), [{ buffer: ubuf }, g, d, texO, texDx, texDy, zmap, zb1, zb3, lin, { buffer: curBuf }]);
+    const chain = [hdr, ...mips];
+    const downBG = mips.map((_, k) => bind(downP.getBindGroupLayout(0), [chain[k], lin]));
+    const upBG = mips.slice(1).map(m => bind(upP.getBindGroupLayout(0), [m, lin]));
+    const finalBG = bind(finalP.getBindGroupLayout(0), [hdr, lin, mips[0], { buffer: postBuf }]);
+    targets = { w, h, g, d, hdr, mips, shadeBG, downBG, upBG, finalBG, all: [g, d, hdr, ...mips] };
+  }
+
+  const u = new Float32Array(40);
+  const cur = new Float32Array(NMAG);
+
+  function writeUniforms(cam, o, w, h) {
+    const { eye, right, up, fwd, tan, aspect } = cam;
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const sx = 1 / (tan * aspect), sy = 1 / tan, za = FAR / (FAR - NEAR), zb = -NEAR * za;
+    // column-major viewProj, depth 0..1
+    u.set([
+      right[0] * sx, up[0] * sy, fwd[0] * za, fwd[0],
+      right[1] * sx, up[1] * sy, fwd[1] * za, fwd[1],
+      right[2] * sx, up[2] * sy, fwd[2] * za, fwd[2],
+      -dot(right, eye) * sx, -dot(up, eye) * sy, -dot(fwd, eye) * za + zb, -dot(fwd, eye),
+    ], 0);
+    u.set([...eye, o.time ?? 0], 16);
+    u.set([...right.map(v => v * tan * aspect), 0], 20);
+    u.set([...up.map(v => v * tan), 0], 24);
+    u.set([...fwd, 0], 28);
+    u.set([w, h, 1 / w, 1 / h], 32);
+    u.set([Math.max(0, Math.min(1, o.xray ?? 0)), o.quality ?? 2, NEAR, FAR], 36);
+    device.queue.writeBuffer(ubuf, 0, u);
+  }
+
+  function pass(encoder, view, pipeline, bg, load = 'clear') {
+    const p = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: load, storeOp: 'store' }] });
+    p.setPipeline(pipeline); p.setBindGroup(0, bg); p.draw(3); p.end();
+  }
+
+  const api = {
+    resize(w, h) { width = Math.max(1, Math.round(w)); height = Math.max(1, Math.round(h)); },
+
+    render(encoder, targetView, o) {
+      if (!width) api.resize(canvas.width, canvas.height);
+      const q = o.quality ?? 2;
+      const scale = q < 0.5 ? 0.75 : 1;
+      const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+      if (!targets || targets.w !== w || targets.h !== h) makeTargets(w, h);
+      writeUniforms(basis(o.camera, width / height), o, w, h);
+      if (o.currents) { cur.set(o.currents.subarray ? o.currents.subarray(0, NMAG) : o.currents); device.queue.writeBuffer(curBuf, 0, cur); }
+      device.queue.writeBuffer(postBuf, 0, new Float32Array([q < 0.5 ? 0 : 0.012, (o.time ?? 0) % 64, format.endsWith('-srgb') ? 0 : 1, 0]));
+
+      let prepBG = prepBGs.get(o.stateTexture);
+      if (!prepBG) prepBGs.set(o.stateTexture, prepBG = bind(prepP.getBindGroupLayout(0), [o.stateTexture, texO, texDx, texDy]));
+      let c = encoder.beginComputePass();
+      c.setPipeline(prepP); c.setBindGroup(0, prepBG); c.dispatchWorkgroups(NX / 8, NY / 8); c.end();
+
+      const top = encoder.beginRenderPass({ colorAttachments: [{ view: zmap.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+      top.setPipeline(topP); top.setBindGroup(0, geomBG); top.setIndexBuffer(ibuf, 'uint32'); top.drawIndexed(idx.length); top.end();
+
+      c = encoder.beginComputePass();
+      c.setPipeline(blurP);
+      [[NX / 2, NY / 2], [NX / 4, NY / 4], [NX / 8, NY / 8]].forEach(([x, y], k) => {
+        c.setBindGroup(0, blurBG[k]); c.dispatchWorkgroups(Math.ceil(x / 8), Math.ceil(y / 8));
+      });
+      c.end();
+
+      const g = encoder.beginRenderPass({
+        colorAttachments: [{ view: targets.g.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [-1, 0, 0, 0] }],
+        depthStencilAttachment: { view: targets.d.createView(), depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1 },
+      });
+      g.setBindGroup(0, geomBG);
+      g.setPipeline(frameP); g.setVertexBuffer(0, fbuf); g.draw(fm.length / 6);
+      g.setPipeline(fluidP); g.setIndexBuffer(ibuf, 'uint32'); g.drawIndexed(idx.length);
+      g.end();
+
+      pass(encoder, targets.hdr.createView(), shadeP, targets.shadeBG);
+      const m = targets.mips;
+      if (q >= 0.5) {
+        m.forEach((t, k) => pass(encoder, t.createView(), downP, targets.downBG[k]));
+        for (let k = m.length - 2; k >= 0; k--) pass(encoder, m[k].createView(), upP, targets.upBG[k], 'load');
+      }
+      pass(encoder, targetView, finalP, targets.finalBG);
+    },
+
+    /** Screen pixel -> point on the plane z (default the rear panel). Null if the ray misses it. */
+    pick(px, py, camera, z = 0) {
+      const w = width || canvas.width, h = height || canvas.height;
+      const { eye, right, up, fwd, tan, aspect } = basis(camera, w / h);
+      const nx = (px / w * 2 - 1) * tan * aspect, ny = (1 - py / h * 2) * tan;
+      const d = [0, 1, 2].map(k => fwd[k] + right[k] * nx + up[k] * ny);
+      const t = (z - eye[2]) / d[2];
+      return t > 0 ? { x: eye[0] + d[0] * t, y: eye[1] + d[1] * t } : null;
+    },
+
+    fitDistance: (fov, aspect) => fitDistance(aspect ?? (width || canvas.width) / (height || canvas.height), fov),
+    defaultCamera(aspect) {
+      return { yaw: 0, pitch: 0.06, fov: DEFAULT_FOV, dist: fitDistance(aspect ?? (width || canvas.width) / (height || canvas.height), DEFAULT_FOV) };
+    },
+    destroy() { destroyTargets(); for (const t of [texO, texDx, texDy, zmap, zb1, zb2, zb3]) t.destroy(); for (const b of [ubuf, curBuf, postBuf, ibuf, fbuf]) b.destroy(); },
+  };
+  return api;
+}

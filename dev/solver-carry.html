@@ -1,0 +1,52 @@
+<!doctype html><title>carry</title><pre id=o></pre>
+<!-- transport tests with the clock's crossfade shape. ?P={json params}&vol=150&hop=0.4&I=1.3&tests=carry,lift -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { NMAG, PARAMS, COLS, magX, magY } from '../src/config.js';
+const q = new URLSearchParams(location.search), num = (k, d) => q.has(k) ? +q.get(k) : d;
+const dev = await (await navigator.gpu.requestAdapter()).requestDevice();
+dev.addEventListener('uncapturederror', e => console.error(e.error.message));
+const s = await createSolver(dev), base = { ...PARAMS };
+const hop = num('hop', 0.4), IC = num('I', 1.3), VOL = num('vol', 150);
+const ease = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x), id = ([r, c]) => r * COLS + c;
+async function frames(n, cur) { let e = dev.createCommandEncoder(); for (let k = 0; k < n; k++) { if (cur) s.setCurrents(cur(k / 60)); s.step(e, 1 / 60); dev.queue.submit([e.finish()]); e = dev.createCommandEncoder(); if (k % 6 === 5) await dev.queue.onSubmittedWorkDone(); } await dev.queue.onSubmittedWorkDone(); }
+const near = (v, [r, c], rad = 1) => { let t = 0; for (let i = r - rad; i <= r + rad; i++) for (let j = c - rad; j <= c + rad; j++) if (i >= 0 && i < 9 && j >= 0 && j < 19) t += v[i * COLS + j]; return t; };
+// move along path (list of [r,c]), crossfading; extra = static lit cells
+async function carry(path, extra = [], IC = +(q.get('I') || 1.3)) {
+  const n = path.length - 1, log = [];
+  for (let h = 0; h < n; h++) {
+    await frames(Math.round(hop * 60), t => { const x = t / hop, c = new Float32Array(NMAG); for (const e of extra) c[id(e)] = 1;
+      const [rb, ff, fb] = JSON.parse(q.get('shape') || '[0.3,0.5,0.9]'); c[id(path[h + 1])] = IC * ease(x / rb); c[id(path[h])] = Math.max(c[id(path[h])], IC * (1 - ease((x - ff) / (fb - ff)))); return c; });
+    const v = await s.readVolumes(); log.push(v[id(path[h + 1])].toFixed(0) + '/' + near(v, path[h + 1]).toFixed(0));
+  }
+  return log;
+}
+const hold = (cells, I = 1) => { const c = new Float32Array(NMAG); for (const e of cells) c[id(e)] = I; return () => c; };
+const out = [], res = {};
+const tests = (q.get('tests') || 'carry,lift').split(',');
+Object.assign(PARAMS, base, JSON.parse(q.get('P') || '{}'));
+if (tests.includes('carry')) {
+  const path = [[5, 4], [4, 4], [3, 4], [3, 5], [3, 6], [3, 7], [4, 7], [5, 7], [5, 6], [4, 6], [4, 5]], extra = JSON.parse(q.get('extra') || '[[2,7]]');
+  s.reset([...[path[0]], ...extra].map(([r, c]) => ({ x: magX(c), y: magY(r), volume: VOL })));
+  await frames(60, hold([path[0], ...extra]));
+  const v0 = (await s.readVolumes())[id(path[0])];
+  const log = await carry(path, extra);
+  await frames(30, hold([path.at(-1), ...extra]));
+  const v = await s.readVolumes(); res.carry = v[id(path.at(-1))] / v0; res.neighbour = v[id(extra[0])];
+  out.push(`carry 10 hops: start ${v0.toFixed(0)} -> end ${v[id(path.at(-1))].toFixed(0)} (${(100 * res.carry).toFixed(0)}%), neighbour ${res.neighbour.toFixed(0)}; per hop dest cell/3x3: ${log.join(' ')}`);
+}
+if (tests.includes('lift')) {
+  for (const [col, I] of JSON.parse(q.get('L') || '[[9,1.0],[9,1.3],[3,1.3]]')) {
+    s.reset(null); await frames(60, hold([]));
+    await frames(Math.round(num('lift', 0.9) * 60), t => hold([[8, col]], I * ease(t / 0.3))());
+    const v1 = (await s.readVolumes())[8 * COLS + col];
+    const log = [...await carry([[8, col], [7, col]], [], num('Il', IC)), ...await carry([[7, col], [6, col], [5, col], [4, col]])];
+    await frames(30, hold([[4, col]]));
+    const v = await s.readVolumes(); res['lift' + col + '_' + I] = v[id([4, col])];
+    out.push(`lift col${col} I=${I}: at row8 ${v1.toFixed(0)}; hops ${log.join(' ')}; end row4 ${v[id([4, col])].toFixed(0)}`);
+  }
+}
+const st = await s.stats(); out.push(`volume ${st.volume.toFixed(0)} maxH ${st.maxH.toFixed(1)} nan ${st.nan}`);
+console.log(out.join('\n')); o.textContent = out.join('\n');
+window.results = res; window.done = true;
+</script>

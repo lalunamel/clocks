@@ -1,0 +1,177 @@
+// node dev/clock-test.mjs : controller tests against a toy fluid (volume follows the strongest nearby lit magnet).
+import assert from 'node:assert/strict';
+import { createClock, timeCells } from '../src/clock.js';
+import { COLS, ROWS, NMAG } from '../src/config.js';
+
+const VPB = 300, DT = 1 / 30;
+const nb = i => {
+  const r = (i / COLS) | 0, c = i % COLS, out = [];
+  if (r > 0) out.push(i - COLS);
+  if (r < ROWS - 1) out.push(i + COLS);
+  if (c > 0) out.push(i - 1);
+  if (c < COLS - 1) out.push(i + 1);
+  return out;
+};
+
+// Fluid: moves towards a clearly stronger 4-neighbour; unheld fluid sags to the pool; a strong
+// lit bottom-row magnet draws one blob's worth from the pool (a gentle current is enough in the real solver).
+function toyFluid() {
+  const v = new Float32Array(NMAG), drawing = new Float32Array(NMAG);
+  return {
+    v,
+    step(I, dt) {
+      const delta = new Float32Array(NMAG);
+      for (let i = 0; i < NMAG; i++) {
+        if (v[i] <= 0) continue;
+        let best = i;
+        for (const n of nb(i)) if (I[n] > I[best] && I[n] > I[i] + 0.35) best = n;
+        if (best !== i && I[best] > 0.3) {
+          const q = v[i] * Math.min(1, dt * 18);
+          delta[i] -= q; delta[best] += q;
+        } else if (I[i] < 0.2) {
+          const q = v[i] * Math.min(1, dt * 4);
+          delta[i] -= q;
+          if (i + COLS < NMAG) delta[i + COLS] += q;
+        }
+      }
+      for (let i = 0; i < NMAG; i++) v[i] = Math.max(0, v[i] + delta[i]);
+      for (let i = NMAG - COLS; i < NMAG; i++) {
+        if (I[i] > 0.3 && v[i] < VPB) v[i] = Math.min(VPB, v[i] + VPB * dt * 4);
+      }
+    },
+  };
+}
+
+function harness() {
+  const clock = createClock({ volumePerBlob: VPB });
+  const fluid = toyFluid();
+  const prev = new Float32Array(NMAG);
+  let last = new Map();
+  const h = {
+    clock, fluid, collisions: 0, maxSlew: 0, maxI: 0, time: 0,
+    tick(feedback = true) {
+      const I = clock.update(DT, feedback ? fluid.v : null);
+      for (let i = 0; i < NMAG; i++) {
+        assert.ok(I[i] >= 0 && I[i] <= 1.3 + 1e-6, `current out of range ${I[i]}`);
+        h.maxI = Math.max(h.maxI, I[i]);
+        h.maxSlew = Math.max(h.maxSlew, Math.abs(I[i] - prev[i]) / DT);
+        prev[i] = I[i];
+      }
+      // collision: two carriers at one cell, or swapping cells
+      const seen = new Map(), cur = new Map();
+      for (const k of clock.state.carriers) {
+        const at = k.r * COLS + k.c;
+        if (seen.has(at)) h.collisions++;
+        seen.set(at, k.id);
+        cur.set(k.id, at);
+      }
+      for (const [id, at] of cur) {
+        const was = last.get(id), other = seen.get(was);
+        if (was !== undefined && was !== at && other !== undefined && other !== id && last.get(other) === at) h.collisions++;
+      }
+      last = cur;
+      fluid.step(I, DT);
+      h.time += DT;
+    },
+    /** run until idle and the fluid matches the target; returns seconds taken */
+    settle(limit = 60) {
+      const t0 = h.time;
+      last = new Map();
+      for (;;) {
+        h.tick();
+        if (!clock.state.moving && h.matches()) return h.time - t0;
+        assert.ok(h.time - t0 < limit,
+          `no convergence for ${clock.state.time}: missing ${h.missing()} stray ${h.stray()}`);
+      }
+    },
+    missing: () => clock.targetCells().filter(c => fluid.v[c] < 0.45 * VPB),
+    stray() {
+      const t = new Set(clock.targetCells()), out = [];
+      // the bottom row is the pool surface: leftovers there just sag back in
+      for (let i = 0; i < NMAG - COLS; i++) if (!t.has(i) && fluid.v[i] > 0.3 * VPB) out.push(i);
+      return out;
+    },
+    matches: () => !h.missing().length && !h.stray().length,
+  };
+  return h;
+}
+
+const fmt = m => `${String((m / 60) | 0).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+let seed = 1234;
+const rnd = n => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n;
+
+assert.equal(timeCells('12:34').size, timeCells(' 12:34 ').size);
+assert.ok(timeCells('9:05').size < timeCells('09:05').size);
+
+// 1) startup from an empty display, then all 1440 minute changes
+{
+  const h = harness();
+  h.clock.setTime('00:00');
+  console.log(`startup 00:00: ${h.settle().toFixed(1)} s`);
+  const times = [], plans = [];
+  for (let m = 1; m <= 1440; m++) {
+    const t0 = performance.now();
+    h.clock.setTime(fmt(m % 1440));
+    plans.push(performance.now() - t0);
+    times.push(h.settle());
+  }
+  times.sort((a, b) => a - b); plans.sort((a, b) => a - b);
+  const q = (a, f) => a[Math.min(a.length - 1, (a.length * f) | 0)];
+  console.log(`1440 minute changes: median ${q(times, .5).toFixed(1)} s, p99 ${q(times, .99).toFixed(1)} s, max ${q(times, 1).toFixed(1)} s`);
+  console.log(`planning ms: median ${q(plans, .5).toFixed(1)}, p99 ${q(plans, .99).toFixed(1)}, max ${q(plans, 1).toFixed(1)}`);
+  console.log(`jobs per clearance tier ${h.clock.stats.tiers}, top-ups ${h.clock.stats.topUps}, collisions ${h.collisions}, max I ${h.maxI.toFixed(2)}, max slew ${h.maxSlew.toFixed(2)}/s`);
+  assert.equal(h.collisions, 0);
+  assert.ok(h.maxSlew <= h.clock.options.slew + 1e-3);
+}
+
+// 2) random jumps, 12h blank digit, arbitrary patterns, retargeting mid-transition
+{
+  const h = harness();
+  h.clock.setTime('12:00', { instant: true });
+  for (const c of h.clock.targetCells()) h.fluid.v[c] = VPB;
+  let max = 0;
+  for (let n = 0; n < 300; n++) {
+    h.clock.setTime(n % 3 ? fmt(rnd(1440)) : `${1 + rnd(12)}:${String(rnd(60)).padStart(2, '0')}`);
+    max = Math.max(max, h.settle());
+  }
+  console.log(`300 random jumps: max ${max.toFixed(1)} s`);
+  for (let n = 0; n < 300; n++) {
+    h.clock.setTime(fmt(rnd(1440)));
+    for (let k = rnd(120); k > 0; k--) h.tick();
+  }
+  h.clock.setTime('23:59');
+  console.log(`300 interrupted transitions, then settled in ${h.settle().toFixed(1)} s`);
+  max = 0;
+  for (let n = 0; n < 60; n++) {
+    h.clock.setPattern(Array.from({ length: 5 + rnd(45) }, () => rnd(NMAG - COLS)));
+    max = Math.max(max, h.settle(90));
+  }
+  console.log(`60 random patterns: max ${max.toFixed(1)} s, collisions ${h.collisions}`);
+  assert.equal(h.collisions, 0);
+}
+
+// 3) closed loop: stolen blobs come back; a dead fluid never livelocks
+{
+  const h = harness();
+  h.clock.setTime('10:08');
+  h.settle();
+  for (let n = 0; n < 50; n++) {
+    for (let k = 0; k < 90; k++) h.tick();
+    const t = h.clock.targetCells();
+    for (let k = 0; k <= rnd(5); k++) h.fluid.v[t[rnd(t.length)]] = 0;
+    h.settle();
+  }
+  console.log(`50 blob thefts repaired, ${h.clock.stats.topUps} top-ups`);
+
+  const dead = createClock({ volumePerBlob: VPB });
+  dead.setTime('88:88');
+  const zero = new Float32Array(NMAG);
+  for (let t = 0; t < 600 / DT; t++) dead.update(DT, zero);
+  const n = dead.stats.topUps, cells = dead.targetCells().length;
+  console.log(`dead fluid, 10 min: ${n} top-ups over ${cells} cells`);
+  assert.ok(n < cells * 10, 'retries must back off');
+  dead.setTime('11:11');
+  for (let t = 0; t < 30 / DT; t++) dead.update(DT, null);
+  assert.ok(!dead.state.moving);
+}
+console.log('all clock tests passed');

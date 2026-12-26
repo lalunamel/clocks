@@ -1,0 +1,49 @@
+<!doctype html><title>solver view</title><style>body{margin:0;background:#888;font:12px monospace}canvas{display:block}#o{position:fixed;left:4px;top:4px;color:#000;white-space:pre}</style>
+<canvas id=c></canvas><div id=o></div>
+<!-- ?digit=4 &I=1 &vol=150 &t=2 (sim s before first frame) &crop=x,y,w (mm) &live=1 &P=key:val,key:val -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { NX, NY, DX, COLS, NMAG, PARAMS, magX, magY } from '../src/config.js';
+const q = new URLSearchParams(location.search), num = (k, d) => q.has(k) ? +q.get(k) : d;
+for (const kv of (q.get('P') || '').split(',').filter(Boolean)) { const [k, v] = kv.split(':'); PARAMS[k] = +v; }
+const DIG = ['111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001', '111100111001111', '111100111101111', '111001001001001', '111101111101111', '111101111001111'];
+const I = num('I', 1), vol = num('vol', 150), digit = num('digit', 4), col = num('col', 7);
+const lit = [];
+for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) if (DIG[digit][r * 3 + c] === '1') lit.push([r + 1, col + c]);
+const currents = new Float32Array(NMAG); for (const [r, c] of lit) currents[r * COLS + c] = I;
+const dev = await (await navigator.gpu.requestAdapter()).requestDevice();
+dev.addEventListener('uncapturederror', e => console.error(e.error.message));
+const s = await createSolver(dev, { fluid: lit.map(([r, c]) => ({ x: magX(c), y: magY(r), volume: vol })) });
+s.setCurrents(currents);
+async function advance(t) { let left = t; while (left > 1e-6) { const e = dev.createCommandEncoder(); for (let k = 0; k < 6 && left > 1e-6; k++) { s.step(e, 1 / 60); left -= 1 / 60; } dev.queue.submit([e.finish()]); await dev.queue.onSubmittedWorkDone(); } }
+const crop = (q.get('crop') || `${magX(col + 1)},${magY(3)},90`).split(',').map(Number);
+c.width = innerWidth; c.height = innerHeight;
+const g = c.getContext('2d'), img = g.createImageData(c.width, c.height);
+async function draw() {
+  const h = await s.readHeight(), W = c.width, H = c.height, mm = crop[2] / W;
+  const at = (x, y) => { const fx = Math.min(Math.max(x / DX + NX / 2 - .5, 0), NX - 1.001), fy = Math.min(Math.max(NY / 2 - .5 - y / DX, 0), NY - 1.001), i = fx | 0, j = fy | 0, tx = fx - i, ty = fy - j, k = j * NX + i;
+    return (h[k] * (1 - tx) + h[k + 1] * tx) * (1 - ty) + (h[k + NX] * (1 - tx) + h[k + NX + 1] * tx) * ty; };
+  const L = [-.55, .6, .58];
+  for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+    const x = crop[0] + (px - W / 2) * mm, y = crop[1] - (py - H / 2) * mm, v = at(x, y), k = (py * W + px) * 4;
+    let col = [225, 222, 214];
+    const cov = Math.min(Math.max((v - .08) / .12, 0), 1);
+    if (cov > 0) {
+      const e = DX * .7, gx = (at(x + e, y) - at(x - e, y)) / (2 * e), gy = (at(x, y + e) - at(x, y - e)) / (2 * e), n = Math.hypot(gx, gy, 1);
+      const nl = Math.max((-gx * L[0] - gy * L[1] + L[2]) / n, 0), sp = Math.pow(Math.max((-gx * -.3 - gy * .35 + .89) / n, 0), 40);
+      // diffuse grey plus a little height tint, so that relief is legible
+      const f = [12 + 120 * nl ** 2 + 110 * sp + 9 * v, 12 + 120 * nl ** 2 + 110 * sp + 9 * v, 16 + 125 * nl ** 2 + 115 * sp + 12 * v];
+      col = col.map((b, a) => b * (1 - cov) + f[a] * cov);
+    }
+    img.data.set([col[0], col[1], col[2], 255], k);
+  }
+  g.putImageData(img, 0, 0);
+}
+await advance(num('t', 2));
+await draw();
+const st = await s.stats(), vols = await s.readVolumes(); const hh = await s.readHeight(); let bm = 0; for (let k = NX * 60; k < NX * (NY - 30); k++) bm = Math.max(bm, hh[k]);
+o.textContent = `t=${s.simTime.toFixed(2)}s maxH=${st.maxH.toFixed(2)}mm blobMax=${bm.toFixed(2)} vmax=${st.maxSpeed.toFixed(1)}mm/s nan=${st.nan} vol/magnet=${lit.map(([r, c]) => vols[r * COLS + c].toFixed(0)).join(' ')}`;
+console.log(o.textContent);
+Object.assign(window, { s, advance, draw, crop, PARAMS }); window.done = true;
+if (q.has('live')) for (;;) { await advance(1 / 20); await draw(); await new Promise(requestAnimationFrame); }
+</script>
