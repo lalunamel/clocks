@@ -80,15 +80,16 @@ export function createSlugClock(opts = {}) {
     drawTime: 0.5, drawGain: 1,
     fallFrom: 0.75, fallBy: 1.15,  // tail release, as fractions of a hop
     level: 0.45, levelLow: 0.62, levelHigh: 1.2,   // coil trim that evens out the fluid along a stroke
-    settleTime: 1.0, trimFor: 6, drainAbove: 0.4, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
+    settleTime: 1.0, trimFor: 6, drainAbove: 0.4, dropVolume: 3, tapCurrent: 0.18, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
     ...opts,
   };
   const currents = new Float32Array(NMAG), want = new Float32Array(NMAG), trim = new Float32Array(NMAG);
   const tries = new Uint8Array(NMAG);
-  let target = new Set(), held = new Set(), jobs = [], T = 0, hop = o.hopTime, now = 0, quietSince = 0, seen = null, drained = false;
+  let target = new Set(), held = new Set(), jobs = [], T = 0, hop = o.hopTime, now = 0, quietSince = 0, seen = null, drained = false, taps = [];
+  const drawn = new Set();      // pool columns drawn from, still to be tidied
   let boxes = [];
   const state = { time: null, moving: false, repairing: false, carriers: [] };
-  const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0], repairs: { total: 0, sweep: 0, lift: 0, drain: 0 }, events: [] };
+  const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0], repairs: { total: 0, sweep: 0, lift: 0, drain: 0, tap: 0 }, events: [] };
 
   // groups of cells that are planned together: digit boxes for a time, connected strokes for any other pattern
   function groupsOf(set, clockFace) {
@@ -279,7 +280,7 @@ export function createSlugClock(opts = {}) {
       held.add(j.path[at]);
       for (let k = 0; k < at; k++) if (j.claim.has(j.path[k])) held.add(j.path[k]);
     }
-    jobs = [];
+    jobs = []; taps = [];
     state.carriers.length = 0;
   }
 
@@ -365,6 +366,18 @@ export function createSlugClock(opts = {}) {
       if (NB4[i].some(n => target.has(n)) && v[i] < 0.6 * V) continue;
       stray.push(i); tries[i]++; stats.repairs.total++; stats.repairs.sweep++;
     }
+    // A draw can leave a thread standing on the pool, below what the cell volumes can tell from the pool itself: one
+    // tap on each column drawn from takes it back
+    for (const c of drawn) taps.push({ c: BOTTOM * COLS + c, t: 0.5, I: o.tapCurrent });
+    drawn.clear();
+    // a drop left hanging just above the pool (held up as a needle by the far field of the digits) is taken back by a
+    // tap of the coil under it
+    for (let c = (BOTTOM - 1) * COLS; c < BOTTOM * COLS; c++) {
+      if (v[c] < o.dropVolume || v[c] > V || tries[c] >= o.maxTries) continue;
+      taps.push({ c: c + COLS, t: 0.5, I: o.tapCurrent * (1 + 0.3 * tries[c]++) });
+      stats.repairs.total++; stats.repairs.tap++;
+    }
+    if (taps.length) quietSince = now;
     if (stray.length) lists.push(gatherJobs(new Set(stray), new Set(), target, [0, COLS - 1], v));
     if (!lists.length) return;
     state.repairing = true;
@@ -417,6 +430,7 @@ export function createSlugClock(opts = {}) {
             const k = o.drawGain * drawCurrent(poolLevel(volumes)) / drawCurrent(8.5);
             // (from about 500 to 750 mm^3 the yield hangs on a hair: a slug of three cells or more asks for at least 775)
             const vol = j.claim.size > 2 ? Math.max(775, j.vol) : j.vol;
+            drawn.add(colOf(j.path[0]));
             j.draw = k * interp(DRAW, vol, 1); j.first = k * interp(DRAW, vol, 2);
           }
           put(j.path[0], j.draw);
@@ -437,13 +451,15 @@ export function createSlugClock(opts = {}) {
       state.carriers.push({ r: rowOf(near), c: colOf(near), from: at, to: next, u, kind: j.lift ? 'lift' : 'move', id: live });
     }
     jobs.length = live;
+    for (const p of taps) { put(p.c, p.I); p.t -= dt; }
+    taps = taps.filter(p => p.t > 0);
     const step = o.slew * dt;
     for (let i = 0; i < NMAG; i++) {
       const d = want[i] - currents[i];
       currents[i] += d > step ? step : d < -step ? -step : d;
     }
     state.moving = live > 0;
-    if (!state.moving && volumes) closedLoop(volumes);
+    if (!state.moving && !taps.length && volumes) closedLoop(volumes);
     return currents;
   }
 
