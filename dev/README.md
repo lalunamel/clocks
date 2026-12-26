@@ -17,6 +17,10 @@ or a new test failure. Results: `dev/out/check/summary.txt`, `sheet.png` (one pi
 (`magShape`, `polarity`, `conc`, `surfactant`, `span`, `slew`, `hopTime`, `poolHeight`, ...), in the panel's units.
 With `--set`, readings are compared with a baseline made with the same `--set`, if there is one.
 
+`full` also runs `rosensweig`: the solver against a published experiment on a flat layer (critical field, spike height,
+volume). The whole study is `node dev/rosensweig.mjs 'job=threshold' 'job=curve&induced=1' ...`; set-up, field
+conversion and the other jobs are at the top of `dev/rosensweig.html`.
+
 solver-test cases c, f and g fail today. They are listed as KNOWN FAILURE, never as passes.
 
 ## How it works

@@ -6,6 +6,7 @@ import * as W from './solver/shaders.wgsl.js';
 
 const MU0 = 4e-7 * Math.PI;
 export async function createSolver(device, opts = {}) {
+  const cell = opts.dx ?? DX;      // mm; another value only for resolution studies under a uniform field (dev/rosensweig)
   const tex = (w, h, format, label) => device.createTexture({ label, size: [w, h], format,
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC });
   const buf = (size, usage) => device.createBuffer({ size, usage });
@@ -49,7 +50,10 @@ export async function createSolver(device, opts = {}) {
   };
 
   device.pushErrorScope('validation');
-  const mk = async (code, label) => device.createComputePipelineAsync({ label, layout: 'auto', compute: { module: device.createShaderModule({ code, label }), entryPoint: 'main' } });
+  // opts.mirror (benchmark only): the self-field sees the panel mirrored in its walls, as a tile of an endless layer,
+  // instead of nothing beyond them
+  const walls = c => opts.mirror ? c.replace(/if \(all\(q >= vec2i\(0\)\) && all\(q < n\)\) (\{[^}]*?textureLoad\(\w+, )q,/g, '$1min(max(q, -1 - q), 2*n - 1 - q),') : c;
+  const mk = async (code, label) => device.createComputePipelineAsync({ label, layout: 'auto', compute: { module: device.createShaderModule({ code: walls(code), label }), entryPoint: 'main' } });
   const code = { fieldCoarse: W.fieldCoarse, fieldCoarseOther: W.fieldCoarseOther, fieldCoarseRect: W.fieldCoarseRect, fieldCoefSigned: W.fieldCoefSigned, fieldCoef: W.fieldCoef, fieldFull: W.fieldFull, classify: W.classify, argsReset: W.argsReset,
     compact: W.compact, retire: W.retire, fpass: W.fpass, down: W.down, selfField: W.selfField, midField: W.midField, bandField: W.bandField, compactCoarse: W.compactCoarse, pressure: W.pressure, accel: W.accel,
     blurX: W.blur('x'), blurY: W.blur('y'), velocity: W.velocity, flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: W.energy };
@@ -102,12 +106,12 @@ export async function createSolver(device, opts = {}) {
     const p = PARAMS, fluxDt = dt / p.fluxSteps;
     const muFac = 2 * p.muR / (1 + p.muR);
     const v = {
-      nx: NX, ny: NY, dx: DX * 1e-3, dt, rho: p.rho + p.addedMass * p.rhoCarrier, sigma: p.sigma,
+      nx: NX, ny: NY, dx: cell * 1e-3, dt, rho: p.rho + p.addedMass * p.rhoCarrier, sigma: p.sigma,
       drhog: (p.rho - p.rhoCarrier) * p.g, selfK: 0.5 * MU0 * muFac * (p.selfScale ?? 1), hstar: p.hFilm, contactC: p.sigma * (1 - Math.cos(p.contactAngle * Math.PI / 180)) / (Math.E * p.contactM), contactM: p.contactM, indLo: p.indLo, indHi: p.indHi,
       glassH: (DEPTH - GLASS_GAP) * 1e-3, glassZ: GLASS_ZONE * 1e-3, glassA: p.glassA * 1.5 / GLASS_GAP,   // (stiffer where there is less room)
       // Hele-Shaw: fluid touching both glasses, 12 nu / gap^2, counted from the 10 mm tank the other drag terms were set in
       hsDrag: 12 * p.nu * 1e6 * (1 / (DEPTH * DEPTH) - 1 / 100), drag0: p.drag, filmNu: p.filmNu, nu: p.nu,
-      umax: 0.23 * DX * 1e-3 / fluxDt, invMb2: 1 / (p.mbFrac * p.Ms * DX * 1e-3) ** 2, mb: p.mbFrac * p.Ms, s0: p.indSat,
+      umax: 0.23 * DX * 1e-3 / fluxDt, invMb2: 1 / (p.mbFrac * p.Ms * cell * 1e-3) ** 2, mb: p.mbFrac * p.Ms, s0: p.indSat,
       kap: MU0 * (p.mbFrac * p.Ms) ** 2 * p.muR * (p.muR - 1) / (2 * (p.muR + 1) ** 2) * p.induced / (2 * 2 * Math.PI / p.lambdaC) * (p.selfScale ?? 1), mref: p.wetRef, Ms: p.Ms, lang: 3 * (p.muR - 1) / p.Ms,
       backK, alt: p.polarity === 'alternate' ? 1 : 0, allAwake: options.sleep ? 0 : 1, 
       H0: p.H0, handS: hand.strength, handX: hand.x, handY: hand.y, linear, fluxDt, deepH: p.deepH,
@@ -227,7 +231,7 @@ export async function createSolver(device, opts = {}) {
       const d = await reduce('stats', statB, NY * 16, NY);
       let v = 0, mh = 0, mv = 0, bad = 0;
       for (let j = 0; j < NY; j++) { v += d[4 * j]; mh = Math.max(mh, d[4 * j + 1]); mv = Math.max(mv, d[4 * j + 2]); bad += d[4 * j + 3]; }
-      return { volume: v * 1000 * DX * DX, maxH: mh * 1000, maxSpeed: mv * 1000, nan: bad > 0 };  // mm^3, mm, mm/s
+      return { volume: v * 1000 * cell * cell, maxH: mh * 1000, maxSpeed: mv * 1000, nan: bad > 0 };  // mm^3, mm, mm/s
     },
     // ---- diagnostics used by dev/ pages ----
     async readHeight() {   // Float32Array NX*NY of h - h* in mm
@@ -248,6 +252,15 @@ export async function createSolver(device, opts = {}) {
         const d = new Float32Array(NX * NY * 4); for (let k = 0; k < NX * NY; k++) d.set(v, 4 * k);
         device.queue.writeTexture({ texture: t }, d, { bytesPerRow: NX * 16 }, [NX, NY]);
       }
+    },
+    // the self-field's share of the pressure for the present height (it is subtracted), Pa per cell
+    async selfPressure() {
+      writeUniforms(PARAMS.dtSub);
+      const d = await readback((enc, dst) => {
+        const pass = enc.beginComputePass(); recordSelf(pass); pass.end();
+        enc.copyTextureToBuffer({ texture: Lf }, { buffer: dst, bytesPerRow: NX * 8 }, [NX, NY]);
+      }, NX * NY * 8);
+      return d.filter((_, i) => !(i & 1));
     },
     // apply the discrete |k| (linear, 1/m) to a real field of NX*NY values
     async applyOperator(f) {
