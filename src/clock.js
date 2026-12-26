@@ -302,7 +302,7 @@ export function createClock(opts = {}) {
     riseBy: 0.01, fallFrom: 0.04, fallBy: 0.07,
     farPenalty: 3,
     // closed loop (volumes as fractions of volumePerBlob). Dead band: nothing is done between low and high.
-    lowFraction: 0.63, highFraction: 1.48, settleTime: 0.35, maxTries: 5, backoff: 30, budget: 60, refill: 0.3,
+    lowFraction: 0.63, highFraction: 1.48, settleTime: 0.35, maxTries: 5, backoff: 30, budget: 80, refill: 0.3,
     strayVolume: 1.5,                 // mm^3 in an unlit cell above the pool that is worth sweeping up
     // split / balance: the rich coil is nearly let go while its neighbour pulls, so the blob divides
     sinkCurrent: 0.3, shareCurrent: 0.25, shareTime: 0.35, dimCurrent: 0.8,
@@ -551,7 +551,7 @@ export function createClock(opts = {}) {
     // stays there, held by the far field of the digit above; and a coil on the drop itself would scoop up the pool)
     for (let c = (BOTTOM - 1) * COLS; c < BOTTOM * COLS; c++) {
       if (held.has(c) || v[c] <= o.strayVolume || !ready(c) || !free(c) || !free(c + COLS)) continue;
-      operate([c + COLS], [[0.5, [[c + COLS, o.sinkCurrent]]]], null, taken);
+      operate([c + COLS], [[0.5, [[c + COLS, o.sinkCurrent * (1 + 0.4 * Math.min(2, tries[c]))]]]], null, taken);
       spend(c, 'sweep');
       note('sweep', c, c + COLS);
     }
@@ -615,13 +615,13 @@ export function createClock(opts = {}) {
   }
 
   // the last resort: draw from the pool, only for a stroke that is short of fluid as a whole
-  function lifts(v, V, room, groups, taken) {
+  function lifts(v, V, room, groups, taken, anyway) {
     const draws = [];
     for (const g of groups) {
       if (g.some(c => taken.has(c))) continue;
       let short = g.reduce((s, c) => s + V - room.get(c), 0);
       for (const c of g.filter(c => target.has(c) && room.get(c) < o.lowFraction * V && ready(c)).sort((a, b) => v[a] - v[b])) {
-        if (short < 0.4 * V || draws.length >= 4) break;
+        if (short < 0.4 * V && !anyway || draws.length >= 4) break;
         short -= V;
         draws.push(c);
       }
@@ -641,7 +641,10 @@ export function createClock(opts = {}) {
     for (const c of held) if (v[c] >= o.lowFraction * V && v[c] <= o.highFraction * V && now - lastSpent[c] > 8) tries[c] = 0;
     const taken = shares(v, V, groups);
     const room = new Map([...held].map(c => [c, v[c]]));
-    const moves = sweeps(v, V, room, taken), draws = lifts(v, V, room, groups, taken);
+    const moves = sweeps(v, V, room, taken);
+    let draws = lifts(v, V, room, groups, taken);
+    // nothing else left to try: a short cell is fed from the pool even if its stroke has enough somewhere
+    if (!taken.size && !moves.length && !draws.length) draws = lifts(v, V, room, groups, taken, true);
     if (!moves.length && !draws.length) return;
     const kept = new Set(held);
     const list = [...moves, ...relay(draws, kept)];

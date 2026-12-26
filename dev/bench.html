@@ -166,9 +166,12 @@ if (t === 'probe') {
 // drive the real controller like main.js does (volumes polled every `poll` frames)
 const poll = +(q.get('poll') || 6);
 let ck, vols = null, busy = false, fc = 0;
+const cpu = [];          // controller time per frame, ms
 const tick = () => {
   if (fc++ % poll === 0 && !busy) { busy = true; s.readVolumes().then(v => { vols = v; busy = false; }); }
-  s.setCurrents(ck.update(1 / 60, vols));
+  const t0 = performance.now(), I = ck.update(1 / 60, vols);
+  cpu.push(performance.now() - t0);
+  s.setCurrents(I);
 };
 const summary = (v, lit, V) => {
   const a = [...lit].map(i => Math.round(v[i])); a.sort((x, y) => x - y); res.dist = a.join(' ');
@@ -234,7 +237,7 @@ if (t === 'run') {
   const seq = JSON.parse(q.get('m') || '["12:34","12:35","12:36","12:37","12:38","12:39"]');
   ck.setTime(seq[0], { instant: true }); s.reset([...ck.targetCells()].map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: V })));
   s.setCurrents(ck.currents); await frames(90); vols = null;
-  for (const b of seq.slice(1)) { ck.setTime(b); const r = { time: await runUntilIdle(+(q.get('lim') || 30)) }; Object.assign(r, await measure(V)); res[b] = r; delete res.dist; }
+  for (const b of seq.slice(1)) { ck.setTime(b); const r = { time: await runUntilIdle(b === seq.at(-1) ? 40 : +(q.get('lim') || 30)) }; Object.assign(r, await measure(V)); res[b] = r; delete res.dist; }
   await draw(ck.targetCells());
 }
 if (t === 'lift') {
@@ -253,5 +256,6 @@ if (t === 'lift') {
   await draw();
 }
 res.gpuErrors = gpuErrors;
+if (cpu.length) { cpu.sort((a, b) => a - b); res.cpuMs = { median: cpu[cpu.length >> 1], p99: cpu[(cpu.length * 0.99) | 0], max: cpu.at(-1) }; }
 window.res = res; window.done = true;
 </script>
