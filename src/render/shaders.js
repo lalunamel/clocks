@@ -492,6 +492,8 @@ fn ramp(t: f32) -> vec3f {           // perceptually ordered, light to dark
 fn lineAt(d: f32, half: f32, px: f32) -> f32 { return clamp((half - abs(d)) / px + 0.5, 0.0, 1.0); }
 fn fieldOverlay(base: vec3f, p: vec2f, px: f32) -> vec3f {
   let g = fieldGrid(p); let i = vec2i(floor(g)); let f = g - floor(g);
+  // nothing to draw far from any magnet that is on (saves most of the cost there)
+  if (max(max(node(i.x, i.y, 1).w, node(i.x + 1, i.y, 1).w), max(node(i.x, i.y + 1, 1).w, node(i.x + 1, i.y + 1, 1).w)) < 500.0) { return base; }
   let wx = weights(f.x); let wy = weights(f.y); let dx = dweights(f.x); let dy = dweights(f.y);
   var v = vec4f(0.0); var vx = vec4f(0.0); var vy = vec4f(0.0);     // q of onset() and its derivatives
   for (var b = 0; b < 4; b++) {
