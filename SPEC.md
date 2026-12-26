@@ -83,3 +83,20 @@ must not slowly drain the drops, and droplets must not show grid anisotropy (use
 `node tools/serve.mjs [port]` static server. `node tools/shot.mjs <url> --out x.png --until 'expr' --wait ms --eval 'expr' --size WxH`
 runs real WebGPU in headless Chrome and prints console output. Use your own port. Kill what you start. Look at your screenshots with Read.
 The machine is a shared M1: keep GPU runs short. No package installs, no downloads. Put dev pages in `dev/`, scratch images in `dev/out/`.
+
+## Transport (where the design differs from the text above)
+* Contact term: a disjoining pressure on the mobile film, p = A (m/mc) exp(1-m/mc), m = h - h*, A = sigma(1-cos theta)/(e mc),
+  mc = `contactM` 80 um, theta 65 deg. The earlier x^2(1-x) form on h*/h peaked below a droplet's Laplace pressure, so drops
+  drained into the precursor film.
+* The induced-magnetisation term is gated to where the applied M/Ms at the glass exceeds 0.6..0.85 (a holding coil). Ungated, it
+  froze columns into needles in weak far fields and stopped blobs following the next coil.
+* Fluid: rhoCarrier 1050, sigma 0.014, Ms 14 kA/m, H0 100 kA/m, resting pool 8 mm, filmNu 2e-7, wetRef 0.2 mm.
+* Hops are 0.5 s with a near-hard switch (coil slew 80/s; old coil off over 0.04..0.07 of the hop). A slow ramp lets the blob
+  fall; a long overlap tears it in two.
+* Pool draw: a row-8 coil at about 0.2 for 1 s brings up one blob. The current follows the estimated pool level
+  (`DRAW` table in clock.js; recalibrate with `dev/bench.sh draw` after changing H0, poolHeight, contact or densities).
+  A lift goes straight up out of its column: a carrier at full current in row 8 scoops far too much.
+* Held coils run at 0.95, carriers at 1.3. Moves longer than 4 hops are penalised in the assignment (drain and redraw instead).
+* Known limits: 2 mm^3 droplets thin away into a sub-threshold film; some drops stay levitated as needles by the far field of lit
+  coils; repair lifts make some transitions exceed 12 s.
+* Measuring: `dev/bench.sh drop|col|hop|seq|carry|lift|group|start|change` (deterministic, no renderer).
