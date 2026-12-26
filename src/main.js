@@ -25,7 +25,7 @@ const LEVELS = [[2, 2], [1.6, 2], [1.3, 2], [1, 1], [0.8, 1], [0.8, 0]];
 const DEF = { yaw: num('yaw', 0), pitch: num('pitch', 0.06), zoom: clamp(num('zoom', 1), 0.8, 5) };
 const camera = { ...DEF, fov: 26 * Math.PI / 180, dist: 0, target: [0, 0, 0] };
 const goal = { ...DEF, x: 0, y: 0 };
-const parallax = { x: 0, y: 0 };
+let panned = false;          // moved by hand: the view centre may then be anywhere on the panel, at any zoom
 
 let device, context, format, solver, renderer;
 let xray = clamp(num('xray', 0), 0, 1), power = 1;
@@ -76,8 +76,8 @@ function syncTime(opts) {
 function label() {
   const on = freeform.coils.reduce((n, v) => n + (v > 0), 0);
   canvas.setAttribute('aria-label', view === 'freeform'
-    ? `Ferrofluid tank, freeform mode, ${on} magnets on. Click or drag across magnets to switch them; right-drag to orbit, scroll or pinch to zoom.`
-    : `Ferrofluid clock${shown ? ` showing ${shown.trim()}` : ''}. Drag to orbit, scroll or pinch to zoom.`);
+    ? `Ferrofluid tank, freeform mode, ${on} magnets on. Click or drag across magnets to switch them; right-drag to orbit, middle-drag to pan, scroll or pinch to zoom.`
+    : `Ferrofluid clock${shown ? ` showing ${shown.trim()}` : ''}. Drag to orbit, middle-drag to pan, scroll or pinch to zoom.`);
 }
 function setTime(str) {
   const t = parseTime(str);
@@ -118,8 +118,8 @@ function hint() {
   const h = $('hint');
   h.textContent = !CLOCKABLE ? 'This grid is too narrow for digits (17 columns): freeform only. Click or drag across magnets.'
     : view === 'freeform'
-    ? `Click or drag across magnets to switch them. ${coarse ? 'Drag outside them to orbit.' : 'Right-drag to orbit.'}`
-    : 'Drag to orbit, scroll or pinch to zoom.';
+    ? `Click or drag across magnets to switch them. ${coarse ? 'Drag outside them to orbit.' : 'Right-drag to orbit, middle-drag to pan.'}`
+    : coarse ? 'Drag to orbit, pinch to zoom.' : 'Drag to orbit, middle-drag to pan, scroll to zoom.';
   h.classList.remove('show'); void h.offsetWidth; h.classList.add('show');
 }
 function setMode(m) {
@@ -291,14 +291,12 @@ function adapt(dt) {
 const fit = () => renderer.fitDistance(camera.fov, canvas.width / canvas.height);
 function updateCamera(dt) {
   const k = 1 - Math.exp(-dt * 12);
-  // (no parallax while painting: the magnets must not move under the pointer)
-  const still = drag || q.has('instant') || view === 'freeform';
-  const px = still ? 0 : parallax.x, py = still ? 0 : parallax.y;
-  camera.yaw += (goal.yaw + px * 0.045 - camera.yaw) * k;
-  camera.pitch += (goal.pitch + py * 0.03 - camera.pitch) * k;
+  camera.yaw += (goal.yaw - camera.yaw) * k;
+  camera.pitch += (goal.pitch - camera.pitch) * k;
   camera.zoom += (goal.zoom - camera.zoom) * k;
-  camera.target[0] += (goal.x - camera.target[0]) * k;
-  camera.target[1] += (goal.y - camera.target[1]) * k;
+  const kp = pan ? 1 : k;                    // a pan follows the pointer at once
+  camera.target[0] += (goal.x - camera.target[0]) * kp;
+  camera.target[1] += (goal.y - camera.target[1]) * kp;
   camera.dist = fit() / camera.zoom;
 }
 const toPixels = (x, y) => {
@@ -310,17 +308,32 @@ function zoomAt(factor, x, y) {
   const p = renderer?.pick(...toPixels(x, y), camera, DEPTH / 2);
   if (p && f > 0) { goal.x += (p.x - goal.x) * f; goal.y += (p.y - goal.y) * f; }
   goal.zoom = zoom;
-  // the view centre may only wander as far as the zoom allows
-  const room = Math.max(0, 1 - 1 / zoom);
+  limitView();
+}
+// zooming alone lets the view centre wander only as far as the zoom allows; a pan may take it anywhere on the panel
+function limitView() {
+  const room = panned ? 1 : Math.max(0, 1 - 1 / goal.zoom);
   goal.x = clamp(goal.x, -W / 2 * room, W / 2 * room);
   goal.y = clamp(goal.y, -H / 2 * room, H / 2 * room);
 }
-const resetCamera = () => Object.assign(goal, DEF, { x: 0, y: 0 });
+const resetCamera = () => { panned = false; Object.assign(goal, DEF, { x: 0, y: 0 }); };
+
+// Panning (middle button): the point of the back panel that was taken hold of stays under the pointer. Worked out on the
+// view as it is heading (goal), so that easing still under way does not come into it.
+const panelPoint = (x, y) => renderer?.pick(...toPixels(x, y),
+  { ...camera, yaw: goal.yaw, pitch: goal.pitch, dist: fit() / goal.zoom, target: [goal.x, goal.y, 0] }, 0);
+function panTo(x, y) {
+  const at = panelPoint(x, y);
+  if (!at || !pan.at) return;
+  panned = true;
+  goal.x += pan.at.x - at.x; goal.y += pan.at.y - at.y;
+  limitView();
+}
 
 // ---------------------------------------------------------------- pointer
 const pointers = new Map();
 const hand = { mode: false, pointer: null, x: 0, y: 0, sent: null };
-let drag = null, pinch = 0, lastTap = 0, moved = 0, hover = null;
+let drag = null, pan = null, pinch = 0, lastTap = 0, moved = 0, hover = null;   // pan: {pointer, at: the point held}
 
 const magnetUnder = (x, y) => {
   const p = renderer?.pick(...toPixels(x, y), camera, POLE_Z);   // the pole faces, as seen through X-ray
@@ -334,7 +347,7 @@ function projectCss(x, y, z) {
   return [r.left + p.x * r.width / canvas.width, r.top + p.y * r.height / canvas.height];
 }
 function updateRing() {
-  const show = view === 'freeform' && hover && drag === null && hand.pointer === null && !hand.mode && pointers.size < 2
+  const show = view === 'freeform' && hover && drag === null && !pan && hand.pointer === null && !hand.mode && pointers.size < 2
     && !document.body.classList.contains('idle');
   freeform.showRing(show ? magnetUnder(hover.x, hover.y) : -1, projectCss);
 }
@@ -355,7 +368,8 @@ function updateHand() {
 
 canvas.addEventListener('pointerdown', e => {
   const free = view === 'freeform';
-  if (e.button > 0 && !(free && e.button === 2)) return;
+  if (e.button > 0 && e.button !== 1 && !(free && e.button === 2)) return;
+  if (e.button === 1) e.preventDefault();
   wake();
   try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -364,17 +378,16 @@ canvas.addEventListener('pointerdown', e => {
   if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     pinch = Math.hypot(a.x - b.x, a.y - b.y);
-    hand.pointer = null; drag = null;
+    hand.pointer = null; drag = null; pan = null;
     freeform.revert();               // it was a pinch all along
   } else if (pointers.size > 2) return;
+  else if (e.button === 1) { camera.target[0] = goal.x; camera.target[1] = goal.y; pan = { pointer: e.pointerId, at: panelPoint(e.clientX, e.clientY) }; }
   else if (e.button === 0 && (hand.mode || e.shiftKey)) hand.pointer = e.pointerId;
   else if (!free || e.button === 2 || e.altKey || e.ctrlKey || !freeform.begin(e)) drag = e.pointerId;
 });
 canvas.addEventListener('pointermove', e => {
-  if (e.pointerType === 'mouse') {
-    parallax.x = e.clientX / innerWidth * 2 - 1;
-    parallax.y = e.clientY / innerHeight * 2 - 1;
-  }
+  // (a release that never arrived, e.g. swallowed by a menu: nothing moves with no button held)
+  if (e.pointerType === 'mouse' && e.buttons === 0 && pointers.has(e.pointerId)) release(e);
   if (e.pointerType !== 'touch') hover = { x: e.clientX, y: e.clientY };
   const p = pointers.get(e.pointerId);
   if (!p) return;
@@ -385,7 +398,8 @@ canvas.addEventListener('pointermove', e => {
     const [a, b] = [...pointers.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
     if (pinch > 0 && d > 0) zoomAt(d / pinch, (a.x + b.x) / 2, (a.y + b.y) / 2);
     pinch = d;
-  } else if (freeform.move(e)) return;
+  } else if (pan?.pointer === e.pointerId) panTo(e.clientX, e.clientY);
+  else if (freeform.move(e)) return;
   else if (drag === e.pointerId) {
     goal.yaw = clamp(goal.yaw - dx * 0.004, -0.8, 0.8);
     goal.pitch = clamp(goal.pitch + dy * 0.003, -0.35, 0.6);
@@ -400,8 +414,11 @@ function release(e) {
   pointers.delete(e.pointerId);
   if (hand.pointer === e.pointerId) hand.pointer = null;
   if (drag === e.pointerId) drag = null;
+  if (pan?.pointer === e.pointerId) pan = null;
   pinch = 0;
 }
+// (no autoscroll, and no paste on the systems that paste with the middle button)
+for (const type of ['mousedown', 'auxclick']) canvas.addEventListener(type, e => { if (e.button === 1) e.preventDefault(); });
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
 canvas.addEventListener('dblclick', () => { if (!hand.mode && view === 'clock') resetCamera(); });
@@ -412,7 +429,6 @@ canvas.addEventListener('wheel', e => {
   const scale = e.deltaMode === 1 ? 30 : 1;
   zoomAt(Math.exp(-e.deltaY * scale * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY);
 }, { passive: false });
-document.addEventListener('pointerleave', () => { parallax.x = parallax.y = 0; });
 
 // ---------------------------------------------------------------- UI
 let idleTimer = 0;
@@ -489,7 +505,7 @@ addEventListener('keydown', e => {
   if (act) { e.preventDefault(); act(); }
 });
 addEventListener('keyup', e => { if (e.key === 'Shift') canvas.classList.toggle('magnet', hand.mode); });
-addEventListener('blur', () => { freeform.end(); hover = null; hand.pointer = null; drag = null; pointers.clear(); canvas.classList.toggle('magnet', hand.mode); });
+addEventListener('blur', () => { freeform.end(); hover = null; hand.pointer = null; drag = null; pan = null; pointers.clear(); canvas.classList.toggle('magnet', hand.mode); });
 
 // ---------------------------------------------------------------- loop
 function readBack(now) {

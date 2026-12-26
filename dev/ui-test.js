@@ -172,6 +172,55 @@ await shot('ui-reformed.png');
 r = await run(`(async () => { app.setMode('freeform'); const x = document.getElementById('xray'); x.value = 0.2; x.dispatchEvent(new Event('input')); app.setMode('clock'); return app.xray; })()`);
 check('a moved X-ray slider is left alone', r === 0.2, String(r));
 
+// ---------------------------------------------------------------- the mouse and the view
+await open('?time=12:34');
+r = await run(`(async () => {
+  await T.sleep(500);
+  const view = () => [app.camera.yaw, app.camera.pitch, app.goal.yaw, app.goal.pitch, app.goal.x, app.goal.y].map(v => +v.toFixed(5)).join();
+  const before = view();
+  for (const p of [[5, 5], [1270, 700], [640, 100]]) T.ev('pointermove', p, { buttons: 0 });
+  await T.sleep(600);
+  const still = view() === before;
+  // a release that never arrived: the first move with no button held ends the drag
+  T.ev('pointerdown', [300, 300]); T.ev('pointermove', [330, 300], { buttons: 0 });
+  const yaw = app.goal.yaw; T.ev('pointermove', [500, 320], { buttons: 0 });
+  const stuck = yaw !== 0 || app.goal.yaw !== 0;
+  return { still, stuck };
+})()`);
+check('moving the mouse with no button held does not turn the view', r.still && !r.stuck, JSON.stringify(r));
+const PAN = `(async () => {
+  const out = [];
+  for (const [zoom, yaw, pitch] of [[1, 0, 0.06], [3.5, 0, 0.06], [2, 0.6, 0.35]]) {
+    document.body.focus(); dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+    Object.assign(app.goal, { zoom, yaw, pitch }); await T.sleep(900);
+    const from = [500, 320], to = [640, 390];
+    const at = app.renderer.pick(from[0] * T.canvas.width / innerWidth, from[1] * T.canvas.height / innerHeight, app.camera, 0);
+    const o = { button: 1, buttons: 4 };
+    const painted = String(T.lit());
+    const down = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: from[0], clientY: from[1], pointerId: 1, pointerType: 'mouse', ...o });
+    T.canvas.dispatchEvent(down);
+    T.ev('pointermove', to, { buttons: 4 }); await T.sleep(150);
+    const now = T.at(at.x, at.y, 0), painting = String(T.lit()) !== painted;
+    T.ev('pointerup', to, o);
+    out.push({ zoom, off: Math.hypot(now[0] - to[0], now[1] - to[1]), moved: Math.hypot(app.goal.x, app.goal.y), turned: app.goal.yaw !== yaw, prevented: down.defaultPrevented, painting });
+  }
+  const md = new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true }); T.canvas.dispatchEvent(md);
+  // far past the edge: the centre stays on the panel; zooming keeps a panned view where it is
+  dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); await T.sleep(900);
+  T.drag([100, 100], [9000, 9000], { button: 1, buttons: 4 });
+  const far = [app.goal.x, app.goal.y];
+  dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+  const reset = [app.goal.x, app.goal.y, app.goal.zoom];
+  return { out, auto: md.defaultPrevented, far, reset };
+})()`;
+const panOk = r => r.out.every(v => v.off < 1.5 && v.moved > 5 && !v.turned && v.prevented && !v.painting) && r.auto
+  && Math.abs(r.far[0]) <= 134.5 && Math.abs(r.far[1]) <= 67.3 && `${r.reset}` === '0,0,1';
+r = await run(PAN);
+check('middle drag pans the clock: the held point follows the pointer; limits; reset', panOk(r), JSON.stringify(r));
+await run(`app.setMode('freeform')`);
+r = await run(PAN);
+check('middle drag pans in freeform, painting nothing', panOk(r), JSON.stringify(r));
+
 // ---------------------------------------------------------------- settings
 await open('?instant&time=12:34');
 await run('localStorage.clear()');
