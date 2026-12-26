@@ -577,7 +577,7 @@ export function createClock(opts = {}) {
           if (n === notTo) continue;                // not straight back where it has just come from
           const have = room.get(n), starved = have < o.lowFraction * V;
           if (big ? have < 0.85 * V && have + amount <= 1.3 * V && d < 6 : have + amount <= 1.3 * V)
-            offer(n, d + 1 - (starved ? (big ? 5 : 2) : 0) + have / V);
+            offer(n, d + 1 - (big && starved ? 5 : 0) + have / V);      // a droplet goes the shortest way: long trips fail
         } else {
           if (rowOf(n) >= LOW) continue;
           const nd = d + 1 + 0.6 * beside(n);
