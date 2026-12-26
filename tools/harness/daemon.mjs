@@ -15,13 +15,13 @@ const waiting = new Map();
 
 function browser() {
   if (chrome) return chrome;
-  chrome = launchChrome();
+  const mine = chrome = launchChrome();
   chrome.onmessage = s => {
     const m = /^\{"id":(\d+)/.exec(s);
     if (m && +m[1] >= 2e9) { waiting.get(+m[1])?.(JSON.parse(s)); waiting.delete(+m[1]); return; }
     holder?.socket.write(s + '\n');
   };
-  chrome.onclose = () => { if (!stopping) stop(1); };
+  chrome.onclose = () => { if (!stopping && chrome === mine) stop(1); };
   return chrome;
 }
 const ask = (method, params = {}) => new Promise(r => { const id = ++own; waiting.set(id, r); chrome.send(JSON.stringify({ id, method, params })); setTimeout(() => r({}), 5000); });
@@ -61,7 +61,11 @@ const server = net.createServer(socket => {
   const c = { socket, who: '' };
   socket.on('error', () => {});
   socket.on('data', lines(s => {
-    if (holder === c) return chrome.send(s);
+    if (holder === c) {
+      // the job found the browser's GPU unusable: the next one gets a new browser
+      if (s === '{"cmd":"discard"}') c.discard = true; else chrome.send(s);
+      return;
+    }
     let m; try { m = JSON.parse(s); } catch { return socket.destroy(); }
     if (m.cmd === 'lock') { c.who = `${m.who} (pid ${m.pid})`; queue.push(c); next(); }
     else if (m.cmd === 'status') socket.end(JSON.stringify({ pid: process.pid, chrome: chrome?.pid ?? null, holder: holder ? `${holder.who}, ${((Date.now() - holder.since) / 1000).toFixed(0)} s` : null, waiting: queue.map(q => q.who) }) + '\n');
@@ -71,7 +75,9 @@ const server = net.createServer(socket => {
     const q = queue.indexOf(c);
     if (q >= 0) queue.splice(q, 1);
     if (holder !== c) return;
-    holder = null; busy = true; await sweep(); busy = false; next();
+    holder = null; busy = true;
+    if (c.discard && chrome) { const old = chrome; chrome = null; await old.kill(); } else await sweep();
+    busy = false; next();
   });
 });
 

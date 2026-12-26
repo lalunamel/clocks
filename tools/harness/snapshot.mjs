@@ -7,7 +7,7 @@ import { CHROME } from './cdp.mjs';
 
 // left out: what only draws (and the demos page, which the app does not load)
 const DRAWING_ONLY = /^src\/(renderer\.js|render\/|demos\/|ui\.css)/;
-const KEEP = 40;      // snapshots kept (about 28 MB each)
+const KEEP = 24;      // snapshots kept (about 25 MB each)
 
 let chrome = null;
 const chromeVersion = () => chrome ??= (() => { try { return execFileSync(CHROME, ['--version']).toString().trim(); } catch { return 'unknown'; } })();
@@ -54,8 +54,9 @@ export async function openSettled(cdp, server, root, opts = {}, { fresh = false 
   const page = await openApp(cdp, server, opts);
   try {
     await page.eval('__ff.timing = true');
+    const vol0 = await page.eval('__ff.orig.stats().then(s => s.volume)');     // the pool as filled, before the first frame
     const run = await page.eval('__ff.settle({min: 3, max: 30})');
-    const start = { ...run, ...await page.eval('__ff.measure()'), stepMs: await page.eval('__ff.stepMs()') };
+    const start = { vol0, ...run, ...await page.eval('__ff.measure()'), stepMs: await page.eval('__ff.stepMs()') };
     await page.eval(`__ff.save('${name}', ${JSON.stringify(start)})`);
     prune(dir);
     return { page, start, cached: false };

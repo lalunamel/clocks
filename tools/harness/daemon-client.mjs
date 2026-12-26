@@ -19,7 +19,7 @@ export function lines(f) {
 
 const open = () => new Promise((res, rej) => { const s = net.connect(SOCKET, () => { s.removeAllListeners('error'); res(s); }); s.once('error', rej); });
 
-export async function connect(who = path.basename(process.argv[1] ?? 'job')) {
+async function lock(who = path.basename(process.argv[1] ?? 'job')) {
   let socket = null;
   for (let attempt = 0; !socket; attempt++) {
     socket = await open().catch(() => null);
@@ -42,5 +42,34 @@ export async function connect(who = path.basename(process.argv[1] ?? 'job')) {
   await wait;
   clearTimeout(note);
   const cdp = connectCDP(transport);
-  return { ...cdp, close: () => socket.end() };
+  /** discard: this browser is broken, have the daemon start another for the next job */
+  return { ...cdp, close: ({ discard = false } = {}) => socket.end(discard ? '{"cmd":"discard"}\n' : undefined) };
+}
+
+/** Can this browser still compute on the GPU? (Once its GPU process has failed a browser may never recover.) */
+async function healthy(cdp) {
+  const check = async () => {
+    const page = await cdp.newPage();
+    await page.goto('chrome://version');       // a secure page that needs no server
+    await page.until('location.protocol === "chrome:"', 5000);
+    const ok = await page.eval(`(async () => {
+      const a = await navigator.gpu?.requestAdapter(); if (!a) return false;
+      const d = await a.requestDevice(), b = d.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      d.queue.submit([]); await b.mapAsync(GPUMapMode.READ); d.destroy(); return true;
+    })()`);
+    await page.close();
+    return ok;
+  };
+  return Promise.race([check().catch(() => false), new Promise(r => setTimeout(r, 15000, false))]);
+}
+
+/** The lock and a working browser. */
+export async function connect(who = path.basename(process.argv[1] ?? 'job')) {
+  for (let attempt = 0; ; attempt++) {
+    const cdp = await lock(who);
+    if (await healthy(cdp)) return cdp;
+    cdp.close({ discard: true });
+    if (attempt >= 1) throw new Error('headless Chrome cannot use the GPU, even freshly started');
+    console.error('the shared browser cannot use the GPU: starting another');
+  }
 }

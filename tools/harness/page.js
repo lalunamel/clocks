@@ -124,7 +124,7 @@
       if (inflight.length >= 2) await inflight.shift();
       await deliver(ff.frame);
       const f = callback;
-      if (!f) throw new Error('the app stopped its frame loop');
+      if (!f) throw new Error('the app stopped its frame loop: ' + (document.getElementById('message')?.textContent || 'no message'));
       const before = ff.steps;
       if (times) ff.frameLog.push([times[ff.frame], 0]);
       f(times ? times[ff.frame] : frameTime(ff.frame));
@@ -241,14 +241,14 @@
     await ff.drain();
     const c = await cfg(), { NX, NY, DX, COLS, SCALE, magX, magY } = c;
     const h = await solver.readHeight(), v = await ff.orig.readVolumes(), st = await ff.orig.stats();
-    const free = app.mode === 'freeform', lit = litCells(), V = free ? null : app.clock.options.volumePerBlob;
+    const lit = litCells(), V = app.clock.options.volumePerBlob;     // (by hand too: the clock's fluid per magnet)
     const name = i => `${(i / COLS) | 0}.${i % COLS}`;
     const vols = lit.map(i => v[i]).sort((a, b) => a - b);
     const strays = components(h, 0.35, NX, NY, DX).filter(k => !k.pool && k.vol > 1 && !lit.some(i => Math.hypot(k.x - magX(i % COLS), k.y - magY((i / COLS) | 0)) < 8 * SCALE));
     return {
       lit: lit.length, target: V,
-      missing: free ? [] : lit.filter(i => v[i] < 0.4 * V).map(name),
-      thin: free ? [] : lit.filter(i => v[i] >= 0.4 * V && v[i] < 0.6 * V).map(name),
+      missing: lit.filter(i => v[i] < 0.4 * V).map(name),
+      thin: lit.filter(i => v[i] >= 0.4 * V && v[i] < 0.6 * V).map(name),
       strays: strays.length, strayVolume: strays.reduce((s, k) => s + k.vol, 0),
       blobMin: vols[0] ?? 0, blobMed: vols[vols.length >> 1] ?? 0, blobMax: vols.at(-1) ?? 0,
       roughness: ripple(h, NX, NY), volume: st.volume, maxH: st.maxH, nan: st.nan,

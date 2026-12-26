@@ -1,40 +1,29 @@
 // Browser checks for freeform mode and the settings panel, with real WebGPU in headless Chrome.
-//   node dev/ui-test.js [port]        (starts its own server and browser, stops both; screenshots go to dev/out/ui-*.png)
-import { spawn } from 'node:child_process';
+//   node dev/ui-test.js        (in the harness's shared browser, see dev/README.md; screenshots go to dev/out/ui-*.png)
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { connect } from '../tools/harness/daemon-client.mjs';
+import { serve } from '../tools/harness/server.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = +(process.argv[2] ?? 8710), URL0 = `http://127.0.0.1:${PORT}/`;
+const server = await serve(root, path.join(root, 'dev/snapshots')), URL0 = server.url;
+const cdp = await connect('ui-test'), page = await cdp.newPage();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-test-'));
-const server = spawn('node', [path.join(root, 'tools/serve.mjs'), String(PORT)], { stdio: 'ignore' });
-const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--enable-unsafe-webgpu', '--enable-features=WebGPU',
-  '--enable-webgpu-developer-features', '--no-first-run', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 let failures = 0;
 const problems = [];
 function finish() {
-  chrome.kill(); server.kill();
-  setTimeout(() => { try { fs.rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(failures ? 1 : 0); }, 300);
+  server.close(); cdp.close();
+  setTimeout(() => process.exit(failures ? 1 : 0), 100);
 }
 setTimeout(() => { console.log('TIMEOUT'); failures++; finish(); }, 900000);
 
-const port = await new Promise(r => { let s = ''; chrome.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/127\.0\.0\.1:(\d+)/); if (m) r(m[1]); }); });
-const page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(x => x.type === 'page');
-const ws = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise(r => { ws.onopen = r; });
-let id = 0;
-const pending = new Map();
-ws.onmessage = e => {
-  const m = JSON.parse(e.data);
-  if (m.id) { pending.get(m.id)?.(m); pending.delete(m.id); return; }
+page.events.add(m => {
   if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) problems.push(m.params.args.map(a => a.value ?? a.description).join(' '));
   if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
   if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') problems.push(m.params.entry.text);
-};
-const send = (method, params = {}) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+});
+const send = page.send;
 const run = async code => {
   const r = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: true });
   if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description);
@@ -75,7 +64,6 @@ const open = async (query = '') => {
   await run(HELPERS);
 };
 
-await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
 await size(1280, 720);
 
 // ---------------------------------------------------------------- freeform
