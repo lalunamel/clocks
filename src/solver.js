@@ -187,8 +187,10 @@ export async function createSolver(device, opts = {}) {
     step(encoder, dtSeconds, passDesc) {
       const p = PARAMS;
       const want = Math.min(Math.max(dtSeconds, 0), 1 / 30) * p.timeScale;
-      const n = want > 0 ? Math.max(1, Math.round(want / p.dtSub)) : 0;
-      const dt = n ? Math.min(want / n, p.dtSub * 1.2) : p.dtSub;
+      // (rounded up, so that no substep is longer than dtSub: at the lowest time speed 3.5 rounded to 3 made them 17 %
+      // longer and the pool edge bulged)
+      const n = want > 0 ? Math.max(1, Math.ceil(want / p.dtSub - 0.05)) : 0;
+      const dt = n ? want / n : p.dtSub;
       writeUniforms(dt);
       const key = [p.Ms, p.muR, p.H0].join();
       if (key !== lastKey) { fieldDirty = true; lastKey = key; }
