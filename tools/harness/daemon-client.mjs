@@ -60,7 +60,9 @@ async function healthy(cdp) {
     await page.close();
     return ok;
   };
-  return Promise.race([check().catch(() => false), new Promise(r => setTimeout(r, 15000, false))]);
+  let timer;
+  const late = new Promise(r => { timer = setTimeout(r, 15000, false); });
+  return Promise.race([check().catch(() => false), late]).finally(() => clearTimeout(timer));     // (or the job would linger)
 }
 
 /** The lock and a working browser. */

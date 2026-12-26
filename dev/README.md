@@ -37,5 +37,8 @@ solver-test cases c, f and g fail today. They are listed as KNOWN FAILURE, never
   the same build), so small changes in `thin`, `blob` or `strays` mean nothing; the tolerances allow for it.
 - Not covered: how the picture looks (read the contact sheet), pointer and UI behaviour beyond ui-test, long runs
   (hours), the hand magnet's effect on the fluid, the demos page beyond ui-test.
+- quick has no thin or deep tank: a change to the front-glass behaviour needs `--only depth-4,depth-20` or full.
+- The GPU device is now and then lost in a long run (seen twice in about 200 scenarios, cause unknown). The job is run
+  again in a new browser and the summary says so.
 - GPU times and frame rates move with whatever else uses the GPU, including the app open in another window.
 - `tools/shot.mjs` and the older `dev/*.sh` scripts start their own Chrome and do not take the lock.
