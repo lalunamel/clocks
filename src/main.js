@@ -545,7 +545,7 @@ function frame(now) {
   const encoder = device.createCommandEncoder();
   solver.step(encoder, dt);
   renderer.render(encoder, context.getCurrentTexture().createView(), {
-    stateTexture: solver.stateTexture, fieldBuffer: solver.field.buffer, currents: scaled, camera, xray, time: simTime, quality: LEVELS[level][1],
+    stateTexture: solver.stateTexture, fieldBuffer: solver.field.buffer, fieldVersion: solver.field.version, currents: scaled, camera, xray, time: simTime, quality: LEVELS[level][1],
     field: fieldOptions(),
   });
   device.queue.submit([encoder.finish()]);

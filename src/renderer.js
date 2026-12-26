@@ -8,7 +8,7 @@
 // camera: yaw>0 moves the eye right, pitch>0 up (radians); fov is vertical (radians, or degrees if > 3.2);
 // dist is from the panel centre in mm (omitted/0 = fit the frame); optional target [x,y,z] moves the orbit centre.
 import { NX, NY, DX, W, H, DEPTH, NMAG } from './config.js';
-import { cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL } from './render/shaders.js';
+import { cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL, fieldWGSL, FIELD_PX } from './render/shaders.js';
 
 export const DEFAULT_FOV = 26 * Math.PI / 180;
 const MAX_SUB = 4, CELLS = (NX + 1) * (NY + 1);
@@ -66,8 +66,8 @@ function frameMesh() {
 
 export async function createRenderer(device, canvas, format) {
   const module = code => device.createShaderModule({ code });
-  const [cullM, geomM, blurM, shadeM, postM] = [cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL].map(module);
-  for (const m of [cullM, geomM, blurM, shadeM, postM]) {
+  const [cullM, geomM, blurM, shadeM, postM, fieldM] = [cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL, fieldWGSL].map(module);
+  for (const m of [cullM, geomM, blurM, shadeM, postM, fieldM]) {
     const info = await m.getCompilationInfo();
     const errs = info.messages.filter(x => x.type === 'error');
     if (errs.length) throw new Error('WGSL: ' + errs.map(e => `${e.lineNum}:${e.linePos} ${e.message}`).join('; '));
@@ -123,6 +123,12 @@ export async function createRenderer(device, canvas, format) {
     full(postM, 'vs', 'up', 'rgba16float', addBlend), full(postM, 'vs', 'final_', format),
   ]);
 
+  // the field view's picture of the back panel
+  const fieldP = await full(fieldM, 'vs', 'fs', 'rgba16float');
+  const fieldTex = tex(Math.round(W * FIELD_PX), Math.round(H * FIELD_PX), 'rgba16float', T.TEXTURE_BINDING | T.RENDER_ATTACHMENT);
+  const fieldBGs = new WeakMap();
+  let fieldKey = '', fieldAge = 9;
+
   // one index buffer per subdivision level of a cell
   const grids = [];
   for (let n = 1; n <= MAX_SUB; n++) {
@@ -135,7 +141,6 @@ export async function createRenderer(device, canvas, format) {
     device.queue.writeBuffer(buffer, 0, new Uint16Array([...idx, ...(idx.length % 2 ? [0] : [])]));
     grids[n] = { buffer, count: idx.length };
   }
-  const noField = device.createBuffer({ size: 64, usage: B.STORAGE });     // for callers without a field (view off)
   const fm = frameMesh();
   const fbuf = device.createBuffer({ size: fm.byteLength, usage: B.VERTEX | B.COPY_DST });
   device.queue.writeBuffer(fbuf, 0, fm);
@@ -218,11 +223,23 @@ export async function createRenderer(device, canvas, format) {
       if (o.currents) { cur.set(o.currents.subarray ? o.currents.subarray(0, NMAG) : o.currents); device.queue.writeBuffer(curBuf, 0, cur); }
       device.queue.writeBuffer(postBuf, 0, new Float32Array([q < 0.5 ? 0 : 0.012, (o.time ?? 0) % 64, format.endsWith('-srgb') ? 0 : 1, 0]));
 
+      // redraw the field picture when it is out of date (o.fieldVersion changes with the field), at most every other frame
+      fieldAge++;
+      if (u[44] > 0) {
+        const key = `${o.fieldVersion}|${u.subarray(44, 52).join()}`;
+        if ((key !== fieldKey && fieldAge > 1) || o.fieldVersion === undefined) {
+          let bg = fieldBGs.get(o.fieldBuffer);
+          if (!bg) fieldBGs.set(o.fieldBuffer, bg = bind(fieldP.getBindGroupLayout(0), [{ buffer: ubuf }, { buffer: o.fieldBuffer }]));
+          pass(encoder, fieldTex.createView(), fieldP, bg);
+          fieldKey = key; fieldAge = 0;
+        }
+      } else fieldKey = '';
+
       const sg = stateGroups(o.stateTexture);
       let shadeBG = sg.shade.get(targets);
       // zb3 is the widest blur, used for large soft occlusion
       if (!shadeBG) sg.shade.set(targets, shadeBG = bind(shadeP.getBindGroupLayout(0),
-        [{ buffer: ubuf }, targets.g, targets.d, o.stateTexture, null, null, zmap, zb1, zb3, lin, { buffer: curBuf }, { buffer: o.fieldBuffer ?? noField }]));
+        [{ buffer: ubuf }, targets.g, targets.d, o.stateTexture, null, null, zmap, zb1, zb3, lin, { buffer: curBuf }, fieldTex]));
       args.set([grids[1].count, 0, 0, 0, 0, grids[sub].count, 0, 0, 0, 0]);
       device.queue.writeBuffer(argBuf, 0, args);
       let c = encoder.beginComputePass();
@@ -279,7 +296,7 @@ export async function createRenderer(device, canvas, format) {
     defaultCamera(aspect) {
       return { yaw: 0, pitch: 0.06, fov: DEFAULT_FOV, dist: fitDistance(aspect ?? (width || canvas.width) / (height || canvas.height), DEFAULT_FOV) };
     },
-    destroy() { destroyTargets(); for (const t of [zmap, zb1, zb2, zb3]) t.destroy(); for (const b of [noField, ubuf, curBuf, postBuf, allBuf, visBuf, argBuf, fbuf, ...grids.slice(1).map(g => g.buffer)]) b.destroy(); },
+    destroy() { destroyTargets(); for (const t of [fieldTex, zmap, zb1, zb2, zb3]) t.destroy(); for (const b of [ubuf, curBuf, postBuf, allBuf, visBuf, argBuf, fbuf, ...grids.slice(1).map(g => g.buffer)]) b.destroy(); },
   };
   return api;
 }

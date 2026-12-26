@@ -182,4 +182,5 @@ Drawn on the back panel, behind the fluid, from the solver's own field buffer (`
   Ms, muR, sigma and density sliders. It is the flat-film linear criterion applied point by point: it ignores film thickness,
   finite drops and the glasses. In the weak field between digits the gradient is small, so loops can appear where there is no
   fluid to spike.
-* Cost: about 1.6 ms of GPU at 2048x1536, nothing when off. With it on, 2048x1536 can run below 60 fps (about 53-55 on 31x15).
+* Cost: the picture is baked into a texture (5 texels/mm) when the field or a parameter changes, at most every other frame.
+  At 2048x1536: about 0.2 ms of GPU unchanged, 0.55 ms redrawn every frame, nothing when off.

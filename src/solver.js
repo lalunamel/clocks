@@ -183,7 +183,7 @@ export async function createSolver(device, opts = {}) {
     stateTexture: out,
     // the applied field itself, for the field view: per node of a COARSE-cell grid (row 0 at the top), one vec4 (Hx, Hy, Hz,
     // |H|) in A/m per sample height ZS, y up. Rewritten only when the coils or the hand magnet change.
-    field: { buffer: hB, nx: W.CNX, ny: W.CNY, cell: W.COARSE * DX, z: W.ZS },
+    field: { buffer: hB, nx: W.CNX, ny: W.CNY, cell: W.COARSE * DX, z: W.ZS, version: 0 },
     simTime: 0,
     setCurrents(c) {
       let same = true; for (let i = 0; i < NMAG; i++) { const v = c[i] || 0; if (v !== currents[i]) { same = false; currents[i] = v; } }
@@ -202,7 +202,7 @@ export async function createSolver(device, opts = {}) {
       if (key !== lastKey) { fieldDirty = true; lastKey = key; }
       if (poles()) fieldDirty = true;
       const pass = encoder.beginComputePass(passDesc);
-      if (fieldDirty) { recordField(pass); fieldDirty = false; }
+      if (fieldDirty) { recordField(pass); fieldDirty = false; api.field.version++; }
       for (let i = 0; i < n; i++) { if (i % p.selfEvery === 0) recordSelf(pass); substep(pass); }
       run(pass, 'output', G.output[cur]);
       pass.end();
