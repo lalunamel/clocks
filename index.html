@@ -13,6 +13,13 @@
 <div id="puck" aria-hidden="true" hidden></div>
 <svg id="ring" aria-hidden="true" data-magnet=""><path class="under"/><path/></svg>
 <div id="hint" role="status"></div>
+<figure id="legend" aria-label="Field view legend" hidden>
+  <figcaption>Field |H|, 3 mm above the back glass</figcaption>
+  <div class="bar"></div>
+  <div class="ticks"><span>0</span><span>10</span><span>20</span><span>30</span><span>40+ kA/m</span></div>
+  <div class="key"><i class="onset"></i><span>Spikes form inside: M<sub>n</sub> above the Rosensweig M<sub>c</sub> for the field gradient there</span></div>
+  <div class="key"><i class="dir"></i>Field direction along the glass</div>
+</figure>
 <aside id="settings" aria-label="Settings" hidden></aside>
 
 <div id="panel" role="toolbar" aria-label="Clock controls">
@@ -42,6 +49,7 @@
   </div>
   <div class="group">
     <button id="settingsBtn" type="button" aria-pressed="false" title="Physical parameters (P)">Settings</button>
+    <button id="field" type="button" aria-pressed="false" title="Show the magnetic field (G)">Field</button>
     <button id="hand" type="button" aria-pressed="false" title="Hand-held magnet (M, or hold Shift)">Hand magnet</button>
     <button id="full" type="button" title="Full screen (F)">Full screen</button>
     <output id="fps" aria-label="Frames per second">-- fps</output>

@@ -1,7 +1,7 @@
 // Photoreal WebGPU renderer for the ferrofluid clock (see SPEC.md).
 //   const r = await createRenderer(device, canvas, format)
 //   r.resize(w, h)                      // backing-store pixels
-//   r.render(encoder, targetView, {stateTexture, currents, camera:{yaw,pitch,dist,fov}, xray, time, quality})
+//   r.render(encoder, targetView, {stateTexture, fieldBuffer, currents, camera:{yaw,pitch,dist,fov}, xray, time, quality, field})
 //   r.pick(px, py, camera, z=0) -> {x,y} mm | null      (px,py in backing-store pixels, origin top left)
 //   r.project(x, y, z, camera) -> {x,y} px | null      (the inverse of pick)
 //   r.defaultCamera() / fitDistance(aspect, fov)
@@ -79,7 +79,7 @@ export async function createRenderer(device, canvas, format) {
   const zb2 = tex(NX / 4, NY / 4, 'rgba16float', T.TEXTURE_BINDING | T.STORAGE_BINDING);
   const zb3 = tex(NX / 8, NY / 8, 'rgba16float', T.TEXTURE_BINDING | T.STORAGE_BINDING);
   const lin = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-  const ubuf = device.createBuffer({ size: 176, usage: B.UNIFORM | B.COPY_DST });
+  const ubuf = device.createBuffer({ size: 208, usage: B.UNIFORM | B.COPY_DST });
   const curBuf = device.createBuffer({ size: NMAG * 4, usage: B.STORAGE | B.COPY_DST });
   const postBuf = device.createBuffer({ size: 16, usage: B.UNIFORM | B.COPY_DST });
 
@@ -168,7 +168,7 @@ export async function createRenderer(device, canvas, format) {
     targets = { w, h, g, d, hdr, mips, downBG, upBG, finalBG, all: [g, d, hdr, ...mips] };
   }
 
-  const u = new Float32Array(44);
+  const u = new Float32Array(52);
   const cur = new Float32Array(NMAG);
 
   function writeUniforms(cam, o, w, h) {
@@ -192,6 +192,9 @@ export async function createRenderer(device, canvas, format) {
     const pxPerCell = DX * h / (2 * tan * Math.max(1, Math.hypot(...eye) - 4));
     const sub = Math.max((o.quality ?? 2) < 1.5 ? 1 : 2, Math.min(MAX_SUB, Math.round(pxPerCell / 2.5)));
     u.set([sub, 0, 0, 0], 40);
+    const f = o.field;       // field view: {intensity (0 = off), muR, Ms, sigma, drhog}
+    u.set(f && f.intensity > 0 ? [f.intensity, 3 * (f.muR - 1) / f.Ms, f.Ms, 2 / (4e-7 * Math.PI) * (1 + 1 / f.muR)] : [0, 0, 0, 0], 44);
+    u.set(f && f.intensity > 0 ? [f.sigma, f.drhog, 0, 0] : [0, 0, 0, 0], 48);
     device.queue.writeBuffer(ubuf, 0, u);
     return sub;
   }
@@ -218,7 +221,7 @@ export async function createRenderer(device, canvas, format) {
       let shadeBG = sg.shade.get(targets);
       // zb3 is the widest blur, used for large soft occlusion
       if (!shadeBG) sg.shade.set(targets, shadeBG = bind(shadeP.getBindGroupLayout(0),
-        [{ buffer: ubuf }, targets.g, targets.d, o.stateTexture, null, null, zmap, zb1, zb3, lin, { buffer: curBuf }]));
+        [{ buffer: ubuf }, targets.g, targets.d, o.stateTexture, null, null, zmap, zb1, zb3, lin, { buffer: curBuf }, { buffer: o.fieldBuffer }]));
       args.set([grids[1].count, 0, 0, 0, 0, grids[sub].count, 0, 0, 0, 0]);
       device.queue.writeBuffer(argBuf, 0, args);
       let c = encoder.beginComputePass();

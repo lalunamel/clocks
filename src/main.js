@@ -241,6 +241,24 @@ function crash(err) {
   fail('The simulation could not start', String(err?.message || err));
 }
 
+// ---------------------------------------------------------------- field view
+const FIELD_KEY = 'ferrofluid.field';
+const fieldView = (() => {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(FIELD_KEY)); } catch { /* bad or unavailable */ }
+  const on = q.has('field') ? q.get('field') !== '0' : s?.on === true;
+  return { on, intensity: typeof s?.intensity === 'number' && s.intensity >= 0.2 && s.intensity <= 1.2 ? s.intensity : 0.8 };
+})();
+function setField(change) {
+  Object.assign(fieldView, change);
+  $('field').setAttribute('aria-pressed', String(fieldView.on));
+  $('legend').hidden = !fieldView.on;
+  try { localStorage.setItem(FIELD_KEY, JSON.stringify(fieldView)); } catch { /* not kept */ }
+}
+/** what the renderer draws, from the parameters of this frame */
+const fieldOptions = () => fieldView.on ? { intensity: fieldView.intensity, muR: PARAMS.muR, Ms: PARAMS.Ms, sigma: PARAMS.sigma,
+  drhog: (PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g } : null;
+
 // ---------------------------------------------------------------- size and adaptive quality
 let level = 0, slowFor = 0, fastFor = 0, patience = 8, raisedAt = -1e9;
 function resize() {
@@ -440,6 +458,7 @@ $('xray').oninput = e => userXray(e.target.value);
 $('power').oninput = e => setPower(e.target.value);
 $('hand').onclick = () => setHandMode(!hand.mode);
 $('full').onclick = fullscreen;
+$('field').onclick = () => setField({ on: !fieldView.on });
 if (!document.documentElement.requestFullscreen) $('full').hidden = true;
 
 addEventListener('keydown', e => {
@@ -455,7 +474,7 @@ addEventListener('keydown', e => {
   const actions = {
     ...clockKeys, f: fullscreen, r: resetCamera, '0': resetCamera,
     c: () => setMode(view === 'clock' ? 'freeform' : 'clock'), p: () => settings.toggle(),
-    x: () => userXray(xray > 0.5 ? 0 : 1), m: () => setHandMode(!hand.mode), h: () => { panel.hidden = !panel.hidden; },
+    x: () => userXray(xray > 0.5 ? 0 : 1), g: () => setField({ on: !fieldView.on }), m: () => setHandMode(!hand.mode), h: () => { panel.hidden = !panel.hidden; },
     ArrowUp: () => setPower(power + 0.05), ArrowDown: () => setPower(power - 0.05),
   };
   const act = actions[e.key.length === 1 ? e.key.toLowerCase() : e.key];
@@ -526,7 +545,8 @@ function frame(now) {
   const encoder = device.createCommandEncoder();
   solver.step(encoder, dt);
   renderer.render(encoder, context.getCurrentTexture().createView(), {
-    stateTexture: solver.stateTexture, currents: scaled, camera, xray, time: simTime, quality: LEVELS[level][1],
+    stateTexture: solver.stateTexture, fieldBuffer: solver.field.buffer, currents: scaled, camera, xray, time: simTime, quality: LEVELS[level][1],
+    field: fieldOptions(),
   });
   device.queue.submit([encoder.finish()]);
   inFlight++;
@@ -553,7 +573,7 @@ window.app = {
   get power() { return power; }, set power(v) { setPower(v); },
   get quality() { return { level, dprCap: LEVELS[level][0], quality: LEVELS[level][1] }; },
   setTime, goLive, camera, goal, fps: () => fps, setMode, get settings() { return settings; },
-  get mode() { return view; }, get coils() { return freeform.coils; }, get freeform() { return freeform; },
+  get mode() { return view; }, get field() { return fieldView; }, get coils() { return freeform.coils; }, get freeform() { return freeform; },
 };
 
 // another style is another way of moving the fluid: start again from the pool
@@ -564,7 +584,7 @@ function setStyle() {
 }
 const settings = createSettings({
   root: $('settings'), button: $('settingsBtn'), style: q.get('style'), overrides: URL_CLOCK,
-  onClock: setClockOption, onStyle: setStyle, onRefill: refill, onTank: rebuild, onToggle: wake,
+  onClock: setClockOption, onStyle: setStyle, onRefill: refill, onTank: rebuild, onToggle: wake, intensity: fieldView.intensity, onIntensity: v => setField({ intensity: v }),
 });
 ({ volumePerBlob: VOLUME, hopTime: HOP } = settings.options);
 clock = newClock();
@@ -575,6 +595,7 @@ new ResizeObserver(() => {
 }).observe(panel);
 
 labelHours();
+setField({});
 setXray(xray);
 setBrush(1);
 document.body.dataset.mode = view;

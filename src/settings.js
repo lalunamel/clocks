@@ -52,6 +52,8 @@ const sane = data => {
   }
   return out;
 };
+/** The critical magnetisation of the instability with gravity alone as the restoring force, A/m. */
+export const criticalM = () => Math.sqrt(2 / MU0 * (1 + 1 / PARAMS.muR) * Math.sqrt((PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g * PARAMS.sigma));
 /** {style, user: {style: {key: value}}}: only what the user set is stored */
 function readStore() {
   const data = readJSON(STORE), old = data ? null : readJSON(OLD_STORE);
@@ -66,7 +68,7 @@ function readStore() {
  * onClock(key, value) applies a controller option; onStyle(name) a change of style; onRefill() refills the tank;
  * onTank({depth} or {grid}) rebuilds the tank (the page reloads).
  */
-export function createSettings({ root, button, style: urlStyle, overrides = {}, onClock, onStyle, onRefill, onTank, onToggle }) {
+export function createSettings({ root, button, style: urlStyle, overrides = {}, onClock, onStyle, onRefill, onTank, onToggle, intensity, onIntensity }) {
   const stored = readStore();
   // the Spiky transport (a blob per magnet) fails on the finer grids: there the clock runs Ferrolic, whatever is stored
   const styleOk = name => name === DEFAULT_STYLE || GRID === DEFAULT_GRID || !CLOCKABLE;
@@ -111,7 +113,7 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     for (const name in styleButtons) styleButtons[name].setAttribute('aria-pressed', String(name === style));
     const dg = (PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g;
     lambda.textContent = `${(2e3 * Math.PI * Math.sqrt(PARAMS.sigma / dg)).toFixed(1)} mm`;
-    mc.textContent = `${(Math.sqrt(2 / MU0 * (1 + 1 / PARAMS.muR) * Math.sqrt(dg * PARAMS.sigma)) / 1e3).toFixed(2)} kA/m`;
+    mc.textContent = `${(criticalM() / 1e3).toFixed(2)} kA/m`;
   }
   function set(key, shown) {
     const s = SPECS[key];
@@ -185,6 +187,12 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     if (group === 'Tank') section.append(el('button', { type: 'button', id: 'refill', textContent: 'Refill tank', title: 'Empty the panel back into a pool of the chosen level', onclick: () => onRefill() }));
     body.append(section);
   }
+  // how strongly the field view is drawn (not a physical parameter)
+  const viewIn = el('input', { type: 'range', id: 'set-field', min: 0.2, max: 1.2, step: 0.05, value: intensity });
+  const viewOut = el('output', { htmlFor: 'set-field', textContent: `${Math.round(intensity * 100)}%` });
+  viewIn.oninput = () => { viewOut.textContent = `${Math.round(viewIn.value * 100)}%`; onIntensity(+viewIn.value); };
+  body.append(el('fieldset', { className: 'view' }, el('legend', { textContent: 'View' }),
+    el('div', { className: 'row', title: 'Strength of the magnetic field view (G)' }, el('label', { htmlFor: 'set-field', textContent: 'Field view intensity' }), viewOut, viewIn)));
   const lambda = el('output', { id: 'lambdaC' }), mc = el('output', { id: 'critM' });
   const derived = el('dl', { title: 'Rosensweig instability threshold of a deep layer, with buoyancy-reduced gravity' },
     el('dt', {}, 'Critical spike spacing ', el('span', { textContent: 'λc' })), el('dd', {}, lambda),

@@ -181,6 +181,9 @@ export async function createSolver(device, opts = {}) {
 
   const api = {
     stateTexture: out,
+    // the applied field itself, for the field view: per node of a COARSE-cell grid (row 0 at the top), one vec4 (Hx, Hy, Hz,
+    // |H|) in A/m per sample height ZS, y up. Rewritten only when the coils or the hand magnet change.
+    field: { buffer: hB, nx: W.CNX, ny: W.CNY, cell: W.COARSE * DX, z: W.ZS },
     simTime: 0,
     setCurrents(c) {
       let same = true; for (let i = 0; i < NMAG; i++) { const v = c[i] || 0; if (v !== currents[i]) { same = false; currents[i] = v; } }

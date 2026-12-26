@@ -1,4 +1,5 @@
 // WGSL for the ferrofluid renderer. No procedural fluid detail here: fluid geometry comes only from the state texture.
+import { CNX, CNY, COARSE, ZS } from '../solver/shaders.wgsl.js';
 import { NX, NY, DX, W, H, DEPTH, COLS, ROWS, PITCH, SCALE, POLE_Z, RING_IN, RING_OUT } from '../config.js';
 
 export const H0 = 0.35;                 // mm: below this there is no visible fluid (precursor film)
@@ -17,6 +18,8 @@ struct U {
   res: vec4f,      // w, h, 1/w, 1/h
   opt: vec4f,      // xray, quality, near, far
   sub: vec4f,      // x: mesh subdivisions per wet cell
+  fa: vec4f,       // field view: x intensity (0 = off), y Langevin a = 3(muR-1)/Ms, z Ms, w (2/mu0)(1+1/muR)
+  fb: vec4f,       // x sigma, y drho g
 }
 `;
 
@@ -458,6 +461,75 @@ fn magnets(ro: vec3f, rd: vec3f) -> vec3f {
   return col + plate * (0.55 + 0.45 * smoothstep(RING_OUT, RING_OUT + 2.0 * S, length(cell))) * left;
 }
 
+// ---------- field view ----------
+// The applied field the solver computed (coils and hand magnet), drawn on the back panel. Taken 3 mm above the back glass
+// (between its samples at 2 and 4 mm), about where the surface of held fluid stands: |H| as colour, short strokes along the
+// in-plane part, and a line round the places where that surface breaks into spikes.
+@group(0) @binding(11) var<storage, read> field: array<vec4f>;
+const FCELL = ${(COARSE * DX).toFixed(4)}; const FNX = ${CNX}; const FNY = ${CNY};
+const HFULL = 40000.0;               // A/m at the dark end of the scale (legend: 40 kA/m)
+const DZ = ${((ZS[2] - ZS[1]) / 1000).toFixed(4)};                  // m between the two sample heights
+fn node(x: i32, y: i32, k: i32) -> vec4f { return field[(clamp(y, 0, FNY - 1) * FNX + clamp(x, 0, FNX - 1)) * 4 + k]; }
+fn fieldGrid(p: vec2f) -> vec2f { return vec2f(p.x + W * 0.5, H * 0.5 - p.y) / FCELL - 0.5; }
+fn langevinM(h: f32) -> f32 { let x = u.fa.y * h; if (x < 0.1) { return u.fa.z * x / 3.0; } return u.fa.z * (1.0 / tanh(min(x, 20.0)) - 1.0 / x); }
+// Rosensweig's criterion with the forces of this place, q = (Hz at 2 and 4 mm, |H| at 2 and 4 mm). The instability is driven
+// by the magnetisation normal to the surface (a field along the glass only steadies it), and what holds the surface down is
+// gravity's scale and the pull of the field gradient towards the glass: M_n^2 > (2/mu0)(1 + 1/muR) sqrt(G sigma). (G = drho g, which alone gives the
+// Mc of the settings panel, plus that pull.) Returns M_n - Mc, > 0 where unstable.
+fn onset(q: vec4f) -> f32 {
+  let h = 0.5 * (q.z + q.w);
+  let M = langevinM(h);
+  let Mn = M * min(0.5 * abs(q.x + q.y) / max(h, 1.0), 1.0);
+  let G = u.fb.y + 1.2566e-6 * M * max(q.z - q.w, 0.0) / DZ;
+  return Mn - sqrt(u.fa.w * sqrt(G * u.fb.x));
+}
+fn ramp(t: f32) -> vec3f {           // perceptually ordered, light to dark
+  let a = vec3f(0.92, 0.80, 0.42); let b = vec3f(0.27, 0.58, 0.42); let c = vec3f(0.05, 0.23, 0.46); let d = vec3f(0.045, 0.015, 0.17);
+  if (t < 0.333) { return mix(a, b, t * 3.0); }
+  if (t < 0.667) { return mix(b, c, t * 3.0 - 1.0); }
+  return mix(c, d, t * 3.0 - 2.0);
+}
+fn lineAt(d: f32, half: f32, px: f32) -> f32 { return clamp((half - abs(d)) / px + 0.5, 0.0, 1.0); }
+fn fieldOverlay(base: vec3f, p: vec2f, px: f32) -> vec3f {
+  let g = fieldGrid(p); let i = vec2i(floor(g)); let f = g - floor(g);
+  let wx = weights(f.x); let wy = weights(f.y); let dx = dweights(f.x); let dy = dweights(f.y);
+  var v = vec4f(0.0); var vx = vec4f(0.0); var vy = vec4f(0.0);     // q of onset() and its derivatives
+  for (var b = 0; b < 4; b++) {
+    var row = vec4f(0.0); var drow = vec4f(0.0);
+    for (var a = 0; a < 4; a++) {
+      let n1 = node(i.x + a - 1, i.y + b - 1, 1); let n2 = node(i.x + a - 1, i.y + b - 1, 2);
+      let s = vec4f(n1.z, n2.z, n1.w, n2.w);
+      row += wx[a] * s; drow += dx[a] * s;
+    }
+    v += wy[b] * row; vx += wy[b] * drow; vy += dy[b] * row;
+  }
+  vx /= FCELL; vy /= -FCELL;
+  let amt = u.fa.x;
+  let h = 0.5 * (v.z + v.w);
+  let t = clamp(h / HFULL, 0.0, 1.0);
+  var c = mix(base, ramp(t), min(amt, 1.0) * 0.92 * smoothstep(0.015, 0.14, t));
+  // direction: a fixed lattice of strokes along the in-plane component (a dot where the field stands square to the glass)
+  let S = ${(4.2 * Math.max(0.75, Math.min(1, SCALE))).toFixed(3)};
+  let q = (floor(p / S) + 0.5) * S;
+  let gq = fieldGrid(q); let iq = vec2i(floor(gq)); let fq = gq - floor(gq);
+  let hq = mix(mix(node(iq.x, iq.y, 1), node(iq.x + 1, iq.y, 1), fq.x), mix(node(iq.x, iq.y + 1, 1), node(iq.x + 1, iq.y + 1, 1), fq.x), fq.y);
+  let dir = hq.xy / max(length(hq.xy), 1.0);
+  let flat_ = min(length(hq.xy) / max(hq.w, 1.0), 1.0);
+  let r = p - q;
+  let along = clamp(dot(r, dir), -0.4 * S * flat_, 0.4 * S * flat_);
+  let ink = lineAt(length(r - dir * along), max(0.13, 0.55 * px), px) * smoothstep(1000.0, 4000.0, hq.w);
+  c = mix(c, mix(vec3f(0.035, 0.04, 0.05), vec3f(0.85, 0.87, 0.9), smoothstep(0.42, 0.62, hq.w / HFULL)), ink * min(amt, 1.0) * 0.75);
+  // round where M_n passes the critical value: the line's slope comes from the field's derivatives
+  let e = 0.2;                      // mm
+  let F = onset(v);
+  let slope = vec2f(onset(v + e * vx) - F, onset(v + e * vy) - F) / e;
+  let d = F / max(length(slope), 1.0);
+  let w = max(0.32, 0.9 * px);
+  let show = smoothstep(800.0, 2000.0, h) * min(amt * 1.5, 1.0);
+  c = mix(c, vec3f(1.3), lineAt(d, w + max(0.3, 0.9 * px), px) * show);
+  return mix(c, vec3f(0.55, 0.012, 0.02), lineAt(d, w, px) * show);
+}
+
 // ---------- tank, frame, backdrop ----------
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 fn vnoise(p: vec2f) -> f32 {
@@ -587,6 +659,7 @@ fn throughGlass(col: vec3f, ro: vec3f, rd: vec3f) -> vec3f {
           let behind = magnets(ro, rd) + panelLum(p) * 0.012;
           c = mix(c, behind * mix(1.0, smoothstep(0.0, 2.0, hb1(p)) * -0.25 + 1.0, 0.5), u.opt.x * 0.97);
         }
+        if (u.fa.x > 0.0) { c = fieldOverlay(c, p, t * 2.0 * length(u.up.xyz) * u.res.w); }
         c = throughGlass(c, ro, rd);
       }
     }

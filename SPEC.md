@@ -165,3 +165,14 @@ Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical param
   doubled on the finer grids, so there the style choice is disabled and the clock runs Ferrolic. The stored choice is kept.
 * Checks: `dev/clock-test.mjs` runs the slug tests per grid; `dev/bench.sh start|change|run` and `dev/long.html` take
   `grid=`. Grids finer than 31x15 were not offered: a pitch much under 8 mm is badly resolved on the 0.42 mm grid.
+
+## Field view (Field button, key G; off by default; `localStorage 'ferrofluid.field'`, `?field=1`)
+Drawn on the back panel, behind the fluid, from the solver's own field buffer (`solver.field`: coils and hand magnet).
+* Colour: |H| 3 mm above the back glass (between the samples at 2 and 4 mm), light to dark over 0-40 kA/m.
+* Strokes: the in-plane part of H, on a fixed lattice; a dot where the field stands square to the glass.
+* Red line: where the magnetisation normal to the glass reaches Rosensweig's critical value,
+  M_n^2 = (2/mu0)(1 + 1/muR) sqrt(G sigma), G = drho g + mu0 M dH/dz (field and gradient between 2 and 4 mm). It follows the
+  Ms, muR, sigma and density sliders. It is the flat-film linear criterion applied point by point: it ignores film thickness,
+  finite drops and the glasses. In the weak field between digits the gradient is small, so loops can appear where there is no
+  fluid to spike.
+* Cost: about 1.7 ms of GPU at 2048x1536, nothing when off.

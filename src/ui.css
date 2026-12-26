@@ -129,3 +129,16 @@ button:disabled { opacity: .35; cursor: default; }
 }
 @media (pointer: coarse) { #settings .row input { height: 34px; } }
 @media (prefers-reduced-motion: reduce) { #panel, body.idle #panel { transition: none; } }
+
+#legend {
+  position: fixed; left: 12px; top: 12px; margin: 0; padding: 8px 10px; width: 262px; max-width: calc(100vw - 24px);
+  background: rgba(21, 22, 22, .9); border: 1px solid var(--rule); border-radius: 3px; pointer-events: none; font-size: 10px; line-height: 1.35;
+}
+#legend figcaption { letter-spacing: .1em; text-transform: uppercase; padding-bottom: 6px; }
+#legend .bar { height: 8px; background: linear-gradient(to right, #e4e0d6, #e8d79a 8%, #7fb592 33%, #3f6f9f 67%, #322a62); }
+#legend .ticks { display: flex; justify-content: space-between; font-family: var(--mono); color: var(--dim); padding: 2px 0 4px; }
+#legend .key { display: flex; align-items: center; gap: 7px; padding-top: 3px; color: var(--dim); }
+#legend sub { font-size: 8px; line-height: 0; }
+#legend i { flex: none; width: 18px; height: 0; }
+#legend i.onset { border-top: 3px solid #b8232a; box-shadow: 0 0 0 1px #eee; }
+#legend i.dir { border-top: 1px solid var(--ink); transform: rotate(-30deg); }

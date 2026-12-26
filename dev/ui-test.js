@@ -322,6 +322,34 @@ for (const bad of ['not json{', 'null', '7', '{"depth":"6","grid":"__proto__"}',
 }
 await run('localStorage.clear(); sessionStorage.clear()');
 
+// ---------------------------------------------------------------- field view
+await open('?instant&time=12:34');
+const fieldState = () => run(`({ on: app.field.on, i: app.field.intensity, pressed: document.getElementById('field').getAttribute('aria-pressed'),
+  legend: !document.getElementById('legend').hidden, stored: localStorage.getItem('ferrofluid.field') })`);
+r = await fieldState();
+check('field view is off by default', !r.on && r.pressed === 'false' && !r.legend, JSON.stringify(r));
+await run(`document.getElementById('field').click()`);
+r = await fieldState();
+check('Field button turns it on, with the legend', r.on && r.pressed === 'true' && r.legend, JSON.stringify(r));
+await run(`dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }))`);
+r = await fieldState();
+check('G toggles it', !r.on && r.pressed === 'false' && !r.legend, JSON.stringify(r));
+await run(`document.getElementById('field').click(); const d = document.getElementById('set-field'); d.value = 1.1; d.dispatchEvent(new Event('input'))`);
+await open('?instant&time=12:34');
+r = await fieldState();
+check('field view and intensity persist', r.on && r.i === 1.1 && r.legend, JSON.stringify(r));
+r = await run(`(async () => { app.setMode('freeform'); app.coils[60] = 1; document.getElementById('hand').click(); app.xray = 0.7;
+  await T.sleep(800); const s = await app.solver.stats(); document.getElementById('hand').click(); return { nan: s.nan, fps: app.fps() }; })()`);
+check('field view in freeform with X-ray and hand magnet', !r.nan && r.fps > 50, JSON.stringify(r));
+await shot('ui-field.png');
+for (const bad of ['not json{', 'null', '{"on":"yes","intensity":99}']) {
+  await run(`localStorage.setItem('ferrofluid.field', ${JSON.stringify(bad)})`);
+  await open('?instant&time=12:34');
+  r = await fieldState();
+  check(`bad stored field view ignored: ${bad}`, !r.on && r.i === 0.8, JSON.stringify(r));
+}
+await run('localStorage.clear(); sessionStorage.clear()');
+
 // ---------------------------------------------------------------- phone
 await size(375, 812, true);
 await open('?instant&time=12:34');
