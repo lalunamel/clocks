@@ -80,15 +80,15 @@ export function createSlugClock(opts = {}) {
     drawTime: 0.5, drawGain: 1,
     fallFrom: 0.75, fallBy: 1.15,  // tail release, as fractions of a hop
     level: 0.45, levelLow: 0.62, levelHigh: 1.2,   // coil trim that evens out the fluid along a stroke
-    settleTime: 1.0, trimFor: 6, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
+    settleTime: 1.0, trimFor: 6, drainAbove: 0.4, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
     ...opts,
   };
   const currents = new Float32Array(NMAG), want = new Float32Array(NMAG), trim = new Float32Array(NMAG);
   const tries = new Uint8Array(NMAG);
-  let target = new Set(), held = new Set(), jobs = [], T = 0, hop = o.hopTime, now = 0, quietSince = 0, seen = null;
+  let target = new Set(), held = new Set(), jobs = [], T = 0, hop = o.hopTime, now = 0, quietSince = 0, seen = null, drained = false;
   let boxes = [];
   const state = { time: null, moving: false, repairing: false, carriers: [] };
-  const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0], repairs: { total: 0, sweep: 0, lift: 0 }, events: [] };
+  const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0], repairs: { total: 0, sweep: 0, lift: 0, drain: 0 }, events: [] };
 
   // groups of cells that are planned together: digit boxes for a time, connected strokes for any other pattern
   function groupsOf(set, clockFace) {
@@ -287,6 +287,7 @@ export function createSlugClock(opts = {}) {
     target = next;
     boxes = groupsOf(next, clockFace);
     tries.fill(0);
+    drained = false;
     state.repairing = false;
     abort();
     quietSince = now;
@@ -338,6 +339,25 @@ export function createSlugClock(opts = {}) {
       stats.topUps += short.length;
       lists.push(liftJobs(new Set(short), new Set(g.filter(c => !short.includes(c))), spanOf(g)));
     }
+    // Fluid gathers in the digits over many changes (dumps merge into strokes, draws are not exact). A stroke with too
+    // much lets some go from a cell with nothing lit below: a slug leaves downwards, and gravity has it.
+    // (one round of this for each new picture)
+    for (const g of drained ? [] : boxes) {
+      let over = g.reduce((s, c) => s + v[c] - V, 0);
+      if (over < o.drainAbove * V * g.length) continue;
+      const open = g.filter(c => rowOf(c) >= 3 && rowOf(c) < POOLSIDE && !target.has(c + COLS) && !target.has(c + 2 * COLS) && v[c] > V && tries[c] < o.maxTries)
+        .sort((a, b) => v[b] - v[a]);
+      const list = [];
+      for (const c of open) {
+        if (over < 0.2 * V * g.length || list.some(j => cheb(j.path[0], c) < 2)) continue;
+        const path = [c];
+        while (rowOf(path[path.length - 1]) < POOLSIDE + 1) path.push(path[path.length - 1] + COLS);
+        list.push({ lift: false, path, claim: new Set([c]), dark: new Set([c]), vol: v[c] });
+        over -= 0.6 * v[c]; stats.repairs.total++; stats.repairs.drain++;
+      }
+      if (list.length) lists.push(list);
+    }
+    drained = true;
     const stray = [];
     for (let i = 0; i < POOLSIDE * COLS; i++) {
       if (target.has(i) || v[i] < o.strayFraction * V || tries[i] >= o.maxTries) continue;
