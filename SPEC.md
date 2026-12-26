@@ -153,6 +153,8 @@ Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical param
   down with real taps of the coil below (`slug.js`: any amount in the row above the pool, at fetch current; smaller remnants
   than usual in the rows above). This is a repair, a few seconds after a change: slabs can be seen until then, mostly at
   start-up. Up to 14 mm nothing differs.
+* Under 10 mm, fluid pressed on the front glass is slowed (dynamics only, `solver/shaders.wgsl.js` `wetw`): the penalty is
+  stiffer than a substep can follow and left grid-scale grain on the flattened colon dots (140-240 um, now under 25).
 
 ## Magnet grids (`config.GRIDS`, Settings > Tank; `?grid=`)
 13x6 (pitch 20 mm, freeform only), 19x9 (14, default), 25x12 (10.5), 31x15 (8.6). The geometry section above describes

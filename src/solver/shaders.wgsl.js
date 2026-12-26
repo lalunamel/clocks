@@ -409,7 +409,12 @@ fn h_(p: vec2i) -> f32 { return textureLoad(S, cl(p), 0).x; }
 // ---------------- face accelerations, SPD smoothing S = W G W ----------------
 // Face weight of the smoother. The sqrt(deepH/h) factor is the finite-depth correction of the wave speed (a deep column does
 // not move as a whole: omega^2 ~ k tanh(kh), not h k^2), which also bounds the stiffness. Statics do not depend on it.
-const wet = `fn wetw(a: f32, b: f32) -> f32 { let m = max(a, b) - u.hstar; return smoothstep(0.0, u.mref, m)*sqrt(min(1.0, u.deepH/max(m, 1e-6))); }`;
+// Thin tanks press the fluid flat on the front glass, where the penalty is stiffer than a substep can follow (Courant number
+// near 5: grid-scale grain). The same kind of factor holds it to about 1 there; it too leaves statics alone.
+const wet = `fn wetw(a: f32, b: f32) -> f32 { let m = max(a, b) - u.hstar; var w = smoothstep(0.0, u.mref, m)*sqrt(min(1.0, u.deepH/max(m, 1e-6)));${DEPTH < 10 ? `
+  let e = max(max(a, b) - u.glassH, 0.0);
+  w /= 1.0 + 0.5*u.glassA*1.0e6*e*min(max(m, 0.0), u.deepH)*u.dt*u.dt/(u.rho*u.dx*u.dx);` : ''}
+  return w; }`;
 
 export const accel = `${U}${clampFn}${sparse(4)}${wet}
 @group(0) @binding(1) var S: texture_2d<f32>;
