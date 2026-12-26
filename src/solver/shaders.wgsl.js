@@ -125,7 +125,7 @@ export const classify = `${U}
 @group(0) @binding(2) var<storage,read_write> flags: array<u32>;
 var<workgroup> wet: atomic<u32>;
 @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) g: vec3u, @builtin(workgroup_id) w: vec3u, @builtin(local_invocation_index) li: u32, @builtin(local_invocation_id) l: vec3u) {
-  if (textureLoad(S, vec2i(g.xy), 0).x - u.hstar > 1.0e-6) {
+  if (textureLoad(S, vec2i(g.xy), 0).x - u.hstar > 1.0e-5) {   // under 10 um the film is held by drag and wetting; it keeps its volume and wakes when fluid comes near
     var b = 1u;
     if (l.x < ${MARGIN}u) { b |= 2u; } if (l.x >= ${8 - MARGIN}u) { b |= 4u; }
     if (l.y < ${MARGIN}u) { b |= 8u; } if (l.y >= ${8 - MARGIN}u) { b |= 16u; }
@@ -477,6 +477,9 @@ ${SPARSE_MAIN}
 export const flux = `${U}${clampFn}${sparse(3)}
 @group(0) @binding(1) var S: texture_2d<f32>;
 @group(0) @binding(2) var o: texture_storage_2d<rgba32float,write>;
+@group(0) @binding(4) var<storage,read> active_: array<u32>;
+// A sleeping tile is not updated, so a face shared with one must carry nothing, or volume would leak there.
+fn awake(l: u32, at: u32, t: u32) -> f32 { if (l != at) { return 1.0; } return select(0.0, 1.0, active_[t] != 0u); }
 fn mm(a: f32, b: f32) -> f32 { if (a*b <= 0.0) { return 0.0; } return select(b, a, abs(a) < abs(b)); }
 // flux through the face between cells 1 and 2 of the four collinear values
 fn face(h0: f32, h1: f32, h2: f32, h3: f32, v: f32) -> f32 {
@@ -489,10 +492,11 @@ ${SPARSE_MAIN}
   let W = textureLoad(S, cl(p+vec2i(-1,0)),0); let N = textureLoad(S, cl(p+vec2i(0,-1)),0);
   let hE = textureLoad(S, cl(p+vec2i(1,0)),0).x; let hEE = textureLoad(S, cl(p+vec2i(2,0)),0).x; let hWW = textureLoad(S, cl(p+vec2i(-2,0)),0).x;
   let hS = textureLoad(S, cl(p+vec2i(0,1)),0).x; let hSS = textureLoad(S, cl(p+vec2i(0,2)),0).x; let hNN = textureLoad(S, cl(p+vec2i(0,-2)),0).x;
-  let fE = face(W.x, c.x, hE, hEE, c.y);
-  let fW = select(0.0, face(hWW, W.x, c.x, hE, W.y), p.x > 0);
-  let fS = face(N.x, c.x, hS, hSS, c.z);
-  let fN = select(0.0, face(hNN, N.x, c.x, hS, N.z), p.y > 0);
+  let t = tiles[wid.x]; let tx = t % ${TX}u; let ty = t / ${TX}u;
+  let fE = awake(lid.x, 7u, select(t, t + 1u, tx < ${TX - 1}u))*face(W.x, c.x, hE, hEE, c.y);
+  let fW = awake(lid.x, 0u, select(t, t - 1u, tx > 0u))*select(0.0, face(hWW, W.x, c.x, hE, W.y), p.x > 0);
+  let fS = awake(lid.y, 7u, select(t, t + ${TX}u, ty < ${TY - 1}u))*face(N.x, c.x, hS, hSS, c.z);
+  let fN = awake(lid.y, 0u, select(t, t - ${TX}u, ty > 0u))*select(0.0, face(hNN, N.x, c.x, hS, N.z), p.y > 0);
   let h = c.x - (u.fluxDt/u.dx)*((fE - fW) + (fS - fN));
   textureStore(o, p, vec4f(h, c.y, c.z, 0.0));
 }`;

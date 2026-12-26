@@ -325,6 +325,17 @@ function readBack(now) {
   }
 }
 
+// A slow frame that then simulates more time makes the next frame slower still, and the loop locks at about 45 fps.
+// So a late frame advances one 60 Hz step at most; only a GPU that stays too slow for that gets longer steps.
+let lateFor = 0, longUntil = 0;
+function stepFor(real) {
+  if (simTime < longUntil) return Math.min(real, 1 / 30);
+  const dt = Math.min(real, 1 / 58);
+  lateFor = Math.max(0, lateFor + (real > 1 / 50 ? dt : -dt));
+  if (lateFor > 6) { lateFor = 0; longUntil = simTime + 30; }
+  return dt;
+}
+
 function frame(now) {
   raf = requestAnimationFrame(frame);
   if (inFlight >= 2) return;                       // never let the GPU queue build up
@@ -334,7 +345,7 @@ function frame(now) {
     frameMs += (real * 1000 - frameMs) * 0.05;
     fps = 1000 / frameMs;
   }
-  const dt = Math.min(real, 1 / 30);               // the solver never advances faster than this
+  const dt = stepFor(real);
   simTime += dt;
 
   if (simTime >= startAt) syncTime();
