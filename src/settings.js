@@ -3,12 +3,13 @@
 import { PARAMS, DEFAULTS, OV, DEPTH, DEPTH_SPEC, POOL_SHIFT, GRID, GRIDS, DEFAULT_GRID, SCALE, BLOB_SCALE } from './config.js';
 import { CLOCKABLE } from './layout.js';
 import { STYLES, DEFAULT_STYLE } from './styles.js';
+import { SHAPES, POLARITIES } from './magnets.js';
 
 const STORE = 'ferrofluid.settings.v2', OLD_STORE = 'ferrofluid.settings';   // v1 held changes to what is now 'spiky'
 const MU0 = 4e-7 * Math.PI;
 const GAP = 30;           // kg/m^3, the carrier liquid stays this much lighter than the fluid
 
-// key, name, unit, min, max, step, scale (display -> SI), tooltip
+// key, name, unit, min, max, step, scale (display -> SI), tooltip; a choice is key, name, {value: {name, tip}}
 const GROUPS = [
   ['Fluid', [
     ['Ms', 'Magnetic strength', 'kA/m', 6, 20, 0.5, 1e3, 'Saturation magnetisation of the fluid. Stronger means sharper spikes.'],
@@ -28,6 +29,10 @@ const GROUPS = [
     ['timeScale', 'Time speed', '×', 0.25, 1.15, 0.05, 1, 'Simulated seconds per second. Faster costs more graphics time.'],
     ['induced', 'Induced magnetisation boost', '×', 0, 4, 0.1, 1, 'Fluid memory of magnetism: 1 = theory, the default 3 is boosted.'],
   ]],
+  ['Magnets', [
+    ['magShape', 'Pole shape', SHAPES],
+    ['polarity', 'Polarity', POLARITIES],
+  ]],
   ['Clock', [
     ['volumePerBlob', 'Fluid per magnet', 'mm³', 130, 300, 5, 1, 'Fluid the clock aims to keep on each magnet. Applies from the next time change.'],
     ['hopTime', 'Travel time per magnet', 's', 0.4, 1.2, 0.01, 1, 'Longer is slower. Applies from the next time change.'],
@@ -37,7 +42,7 @@ const GROUPS = [
   ]],
 ];
 export const SPECS = Object.fromEntries(GROUPS.flatMap(([group, rows]) => rows.map(([key, name, unit, min, max, step, scale, tip]) =>
-  [key, { key, group, name, unit, min, max, step, scale, tip }])));
+  [key, typeof unit === 'object' ? { key, group, name, options: unit } : { key, group, name, unit, min, max, step, scale, tip }])));
 const CLOCK_KEYS = ['volumePerBlob', 'hopTime'];
 // shown as they are on this grid: [factor, decimals] (stored as for the 14 mm magnet)
 const ON_GRID = { volumePerBlob: [BLOB_SCALE, 0], hopTime: [SCALE, 2] };
@@ -48,7 +53,7 @@ const sane = data => {
   const out = {};
   for (const [k, v] of Object.entries(data && typeof data === 'object' ? data : {})) {
     const s = Object.hasOwn(SPECS, k) && SPECS[k];
-    if (s && typeof v === 'number' && v >= s.min && v <= s.max) out[k] = v;
+    if (s && (s.options ? typeof v === 'string' && Object.hasOwn(s.options, v) : typeof v === 'number' && v >= s.min && v <= s.max)) out[k] = v;
   }
   return out;
 };
@@ -79,7 +84,8 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   const rows = {}, styleButtons = {};
 
   const si = key => CLOCK_KEYS.includes(key) ? opts[key] : PARAMS[key];
-  const get = key => +(si(key) / SPECS[key].scale).toPrecision(10);
+  const get = key => SPECS[key].options ? si(key) : +(si(key) / SPECS[key].scale).toPrecision(10);
+  const toSI = (key, shown) => SPECS[key].options ? shown : shown * SPECS[key].scale;
   const defaultOf = key => CLOCK_KEYS.includes(key) ? STYLES[style].clock[key]
     : key === 'poolHeight' ? Math.round((STYLES[style].params.poolHeight + POOL_SHIFT) * 2) / 2 : STYLES[style].params[key] ?? DEFAULTS[key];
   const overridden = key => CLOCK_KEYS.includes(key) ? key in overrides : key in OV;
@@ -104,7 +110,15 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
 
   function refresh() {
     for (const key in rows) {
-      const s = SPECS[key], r = rows[key], v = get(key), digits = (String(s.step).split('.')[1] || '').length;
+      const s = SPECS[key], r = rows[key];
+      if (s.options) {
+        const v = si(key), shown = Object.hasOwn(s.options, v) ? v : defaultOf(key);
+        r.input.value = shown;
+        r.note.textContent = r.row.title = s.options[shown].tip;
+        r.row.classList.toggle('changed', v !== defaultOf(key));
+        continue;
+      }
+      const v = get(key), digits = (String(s.step).split('.')[1] || '').length;
       r.input.value = v;
       const [f, places] = ON_GRID[key] ?? [1, digits];
       r.output.textContent = `${(v * f).toFixed(places)}${s.unit ? ' ' + s.unit : ''}`;
@@ -117,18 +131,18 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   }
   function set(key, shown) {
     const s = SPECS[key];
-    if (!s || !Number.isFinite(+shown)) return;
-    let v = Math.min(s.max, Math.max(s.min, +shown));
+    if (!s || (s.options ? !Object.hasOwn(s.options, shown) : !Number.isFinite(+shown))) return;
+    let v = s.options ? shown : Math.min(s.max, Math.max(s.min, +shown));
     if (key === 'rhoCarrier') v = Math.min(v, PARAMS.rho / s.scale - GAP);
     user[key] = v;
-    write(key, v * s.scale);
+    write(key, toSI(key, v));
     buoyancy(); save(); refresh();
   }
   // the style's own values (also those without a slider), then what the user has changed in it; the URL wins over both
   function apply() {
     const preset = STYLES[style];
     for (const [k, v] of Object.entries(preset.params)) if (!(k in OV) && !(k === 'poleR' && 'POLE_R' in OV) && !(k === 'poleRet' && 'POLE_RET' in OV)) PARAMS[k] = v;
-    for (const k in SPECS) if (!overridden(k)) write(k, k in user ? user[k] * SPECS[k].scale : defaultOf(k));
+    for (const k in SPECS) if (!overridden(k)) write(k, k in user ? toSI(k, user[k]) : defaultOf(k));
     for (const k of CLOCK_KEYS) if (overridden(k)) opts[k] = overrides[k];
     buoyancy();
   }
@@ -175,6 +189,16 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     const section = el('fieldset', { className: group.toLowerCase() }, el('legend', { textContent: group }));
     for (const [key] of list) {
       const s = SPECS[key], id = `set-${key}`;
+      if (s.options) {
+        const input = el('select', { id, onchange: () => set(key, input.value) },
+          ...Object.entries(s.options).map(([value, o]) => el('option', { value, textContent: o.name })));
+        const note = el('p', { className: 'note' });
+        const label = el('label', { htmlFor: id, textContent: s.name, title: 'Double-click to reset', ondblclick: () => reset(key) });
+        const row = el('div', { className: 'row pick' }, label, input, note);
+        section.append(row);
+        rows[key] = { row, input, note };
+        continue;
+      }
       const input = el('input', { type: 'range', id, min: s.min, max: s.max, step: s.step });
       const output = el('output', { htmlFor: id, title: 'Double-click to reset' });
       const row = el('div', { className: 'row', title: s.tip }, el('label', { htmlFor: id, textContent: s.name }), output, input);

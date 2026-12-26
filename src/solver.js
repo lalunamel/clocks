@@ -1,38 +1,10 @@
 // Thin-layer ferrofluid solver (WebGPU). See SPEC.md. Pressure is the variational derivative of the free energy; the
 // spikes are the Rosensweig instability of that pressure. No procedural detail anywhere.
-import { NX, NY, DX, DEPTH, POOL_FILL, GLASS_GAP, GLASS_ZONE, H as PANEL_H, NMAG, RING_NOM, PARAMS } from './config.js';
+import { NX, NY, DX, DEPTH, POOL_FILL, GLASS_GAP, GLASS_ZONE, H as PANEL_H, NMAG, PARAMS } from './config.js';
+import { geometry, radialTable, rectTable, RADIAL, RECT } from './magnets.js';
 import * as W from './solver/shaders.wgsl.js';
 
 const MU0 = 4e-7 * Math.PI;
-const discs = new Map();      // tables already built, by pole geometry
-const [RING_IN, RING_OUT] = RING_NOM;
-// H (r,z components) of a uniformly charged disc of radius POLE_R and unit strength: Hz on axis = 1 - d/sqrt(d^2+R^2)
-function discTable(R, POLE_RET) {
-  const id = `${R},${POLE_RET}`;
-  if (discs.has(id)) return discs.get(id);
-  const t = new Float32Array(97 * 79 * 2), NR = 24, NA = 48;
-  for (let id = 0; id < 79; id++) {
-    const d = 1 + id * 0.5;
-    for (let ir = 0; ir < 97; ir++) {
-      const r = ir * 0.5; let hr = 0, hz = 0;
-      const ring = (r0, r1, q0) => {   // charge density q0 on r0..r1
-        for (let a = 0; a < NR; a++) {
-          const s = r0 + (a + 0.5) / NR * (r1 - r0), dA = q0 * s * ((r1 - r0) / NR) * (2 * Math.PI / NA);
-          for (let b = 0; b < NA; b++) {
-            const th = (b + 0.5) / NA * 2 * Math.PI, x = r - s * Math.cos(th), y = s * Math.sin(th);
-            const q = dA / Math.pow(x * x + y * y + d * d, 1.5); hr += x * q; hz += d * q;
-          }
-        }
-      };
-      ring(0, R, 1);
-      if (POLE_RET) ring(RING_IN, RING_OUT, -POLE_RET * R * R / (RING_OUT ** 2 - RING_IN ** 2));
-      t[(id * 97 + ir) * 2] = hr / (2 * Math.PI); t[(id * 97 + ir) * 2 + 1] = hz / (2 * Math.PI);
-    }
-  }
-  discs.set(id, t);
-  return t;
-}
-
 export async function createSolver(device, opts = {}) {
   const tex = (w, h, format, label) => device.createTexture({ label, size: [w, h], format,
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC });
@@ -50,7 +22,8 @@ export async function createSolver(device, opts = {}) {
   const Pc = tex(NX, NY, 'rgba32float', 'Pc'), Mc = tex(NX, NY, 'rgba32float', 'Mc');
   const out = tex(NX, NY, 'rgba16float', 'state');
   const ubo = buf(W.UNIFORMS.length * 4, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-  const discB = buf(97 * 79 * 8, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  const discB = buf(RADIAL.nr * RADIAL.nd * 8, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  const rectB = buf(RECT.n * RECT.n * RECT.nd * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
   const curB = buf(NMAG * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
   const hB = buf(W.CNX * W.CNY * 4 * 16, GPUBufferUsage.STORAGE);
   const cB = buf(W.CNX * W.CNY * 3 * 16, GPUBufferUsage.STORAGE);
@@ -62,18 +35,22 @@ export async function createSolver(device, opts = {}) {
   const clistB = buf(NT, GPUBufferUsage.STORAGE);
   const argB = buf(36, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
   const enB = buf(NY * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
-  let discKey = '';
+  // the pole tables: round poles in discB (the hand magnet keeps the style's disc there when the grid's poles are square)
+  let poleKey = '', rectangular = false, backK = 1;
   const poles = () => {
-    const key = [PARAMS.poleR, PARAMS.poleRet].join();
-    if (key === discKey) return false;
-    discKey = key; device.queue.writeBuffer(discB, 0, discTable(PARAMS.poleR, PARAMS.poleRet));
+    const key = [PARAMS.magShape, PARAMS.poleR, PARAMS.poleRet, PARAMS.polarity].join();
+    if (key === poleKey) return false;
+    poleKey = key;
+    const g = geometry(PARAMS.magShape, PARAMS.poleR, PARAMS.poleRet);
+    rectangular = g.kind === 'rect'; backK = g.back;
+    if (rectangular) device.queue.writeBuffer(rectB, 0, rectTable(g.a, g.b));
+    device.queue.writeBuffer(discB, 0, radialTable(rectangular ? geometry('style', PARAMS.poleR, PARAMS.poleRet).rings : g.rings));
     return true;
   };
-  poles();
 
   device.pushErrorScope('validation');
   const mk = async (code, label) => device.createComputePipelineAsync({ label, layout: 'auto', compute: { module: device.createShaderModule({ code, label }), entryPoint: 'main' } });
-  const code = { fieldCoarse: W.fieldCoarse, fieldCoef: W.fieldCoef, fieldFull: W.fieldFull, classify: W.classify, argsReset: W.argsReset,
+  const code = { fieldCoarse: W.fieldCoarse, fieldCoarseOther: W.fieldCoarseOther, fieldCoarseRect: W.fieldCoarseRect, fieldCoefSigned: W.fieldCoefSigned, fieldCoef: W.fieldCoef, fieldFull: W.fieldFull, classify: W.classify, argsReset: W.argsReset,
     compact: W.compact, retire: W.retire, fpass: W.fpass, down: W.down, selfField: W.selfField, midField: W.midField, bandField: W.bandField, compactCoarse: W.compactCoarse, pressure: W.pressure, accel: W.accel,
     blurX: W.blur('x'), blurY: W.blur('y'), velocity: W.velocity, flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: W.energy };
   [1, 2, 3, 4, 5, 6].forEach(l => code['collapse' + l] = W.collapse(W.FARW[l - 1], l < 6));
@@ -85,7 +62,7 @@ export async function createSolver(device, opts = {}) {
   const U = ubo;
   const two = f => [0, 1].map(f);
   const G = {
-    fieldCoarse: bg('fieldCoarse', [U, discB, curB, hB]), fieldCoef: bg('fieldCoef', [U, hB, cB]), fieldFull: bg('fieldFull', [null, cB, Pc, Mc]),
+    fieldCoarse: bg('fieldCoarse', [U, discB, curB, hB]), fieldCoarseRect: bg('fieldCoarseRect', [U, discB, curB, hB, rectB]), fieldCoef: bg('fieldCoef', [U, hB, cB]), fieldCoarseOther: bg('fieldCoarseOther', [U, discB, curB, hB]), fieldCoefSigned: bg('fieldCoefSigned', [U, hB, cB]), fieldFull: bg('fieldFull', [null, cB, Pc, Mc]),
     classify: two(i => bg('classify', [U, S[i], flagB])), argsReset: bg('argsReset', [argB]),
     compact: bg('compact', [U, flagB, prevB, listB, deadB, argB]), retire: two(i => bg('retire', [S[i], S[1 - i], deadB])),
     fpass: two(i => bg('fpass', [U, S[i], Mc, F])),
@@ -124,6 +101,7 @@ export async function createSolver(device, opts = {}) {
       hsDrag: 12 * p.nu * 1e6 * (1 / (DEPTH * DEPTH) - 1 / 100), drag0: p.drag, filmNu: p.filmNu, nu: p.nu,
       umax: 0.23 * DX * 1e-3 / fluxDt, invMb2: 1 / (p.mbFrac * p.Ms * DX * 1e-3) ** 2, mb: p.mbFrac * p.Ms, s0: p.indSat,
       kap: MU0 * (p.mbFrac * p.Ms) ** 2 * p.muR * (p.muR - 1) / (2 * (p.muR + 1) ** 2) * p.induced / (2 * 2 * Math.PI / p.lambdaC) * (p.selfScale ?? 1), mref: p.wetRef, Ms: p.Ms, lang: 3 * (p.muR - 1) / p.Ms,
+      backK, alt: p.polarity === 'alternate' ? 1 : 0, 
       H0: p.H0, handS: hand.strength, handX: hand.x, handY: hand.y, linear, fluxDt, deepH: p.deepH,
     };
     W.UNIFORMS.forEach((n, i) => uArr[i] = v[n] || 0);
@@ -136,7 +114,10 @@ export async function createSolver(device, opts = {}) {
   function recordField(pass) {
     if (uniformField) return;
     const x = Math.ceil(W.CNX / 8), y = Math.ceil(W.CNY / 8);
-    run(pass, 'fieldCoarse', G.fieldCoarse, x, y); run(pass, 'fieldCoef', G.fieldCoef, x, y); run(pass, 'fieldFull', G.fieldFull);
+    const alt = PARAMS.polarity === 'alternate', other = alt || backK !== 1;
+    const coarse = rectangular ? 'fieldCoarseRect' : other ? 'fieldCoarseOther' : 'fieldCoarse';
+    const coef = alt || PARAMS.magShape !== 'style' ? 'fieldCoefSigned' : 'fieldCoef';
+    run(pass, coarse, G[coarse], x, y); run(pass, coef, G[coef], x, y); run(pass, 'fieldFull', G.fieldFull);
   }
   function recordTiles(pass) {
     run(pass, 'classify', G.classify[cur], W.TX, W.TY); run(pass, 'argsReset', G.argsReset, 1, 1);
@@ -197,10 +178,10 @@ export async function createSolver(device, opts = {}) {
       // longer and the pool edge bulged)
       const n = want > 0 ? Math.max(1, Math.ceil(want / p.dtSub - 0.05)) : 0;
       const dt = n ? want / n : p.dtSub;
+      if (poles()) fieldDirty = true;      // (before the uniforms: they depend on the shape)
       writeUniforms(dt);
       const key = [p.Ms, p.muR, p.H0].join();
       if (key !== lastKey) { fieldDirty = true; lastKey = key; }
-      if (poles()) fieldDirty = true;
       const pass = encoder.beginComputePass(passDesc);
       if (fieldDirty) { recordField(pass); fieldDirty = false; api.field.version++; }
       for (let i = 0; i < n; i++) { if (i % p.selfEvery === 0) recordSelf(pass); substep(pass); }
@@ -284,6 +265,7 @@ export async function createSolver(device, opts = {}) {
       return new Uint32Array(d.buffer)[0];
     },
   };
+  poles();
   api.reset(opts.fluid ?? null);
   return api;
 }

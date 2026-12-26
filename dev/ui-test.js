@@ -350,6 +350,37 @@ for (const bad of ['not json{', 'null', '{"on":"yes","intensity":99}']) {
 }
 await run('localStorage.clear(); sessionStorage.clear()');
 
+// ---------------------------------------------------------------- magnet shapes
+await open('?instant&time=12:34');
+r = await run(`(async () => {
+  app.settings.toggle(true);
+  const sel = document.getElementById('set-magShape'), pol = document.getElementById('set-polarity');
+  const shapes = [...sel.options].map(o => o.value), nans = [];
+  app.setMode('freeform');
+  for (const shape of shapes) { sel.value = shape; sel.dispatchEvent(new Event('change')); await T.sleep(500); if ((await app.solver.stats()).nan) nans.push(shape); }
+  pol.value = 'alternate'; pol.dispatchEvent(new Event('change'));
+  sel.value = 'ring'; sel.dispatchEvent(new Event('change'));
+  const before = app.settings.get('magShape');
+  sel.focus(); sel.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true })); const xray = app.xray;
+  sel.blur();
+  return { shapes: shapes.length, nans, before, xray, changed: document.querySelectorAll('#settings .row.changed').length };
+})()`);
+check('magnet shape and polarity apply live; keys in a choice do not act on the tank', r.shapes === 8 && !r.nans.length && r.before === 'ring' && r.xray === 0.6 && r.changed === 2, JSON.stringify(r));
+await open('?instant&time=12:34');
+r = await run(`({ shape: app.settings.get('magShape'), pol: app.settings.get('polarity') })`);
+check('magnet shape persists', r.shape === 'ring' && r.pol === 'alternate', JSON.stringify(r));
+r = await run(`(async () => { await T.sleep(2000); app.settings.reset(); app.setTime('15:07'); return [app.settings.get('magShape'), app.settings.get('polarity'), localStorage.getItem('ferrofluid.settings.v2')]; })()`);
+check('reset restores the style magnets', `${r}` === 'style,alike,', JSON.stringify(r));
+r = await run(FORMED);
+check('the clock recovers once the default magnets are back', r.formed >= r.of - 2 && !r.stats.nan, `${r.formed}/${r.of}`);
+for (const bad of ['{"user":{"ferrolic":{"magShape":"__proto__","polarity":7}}}', '{"user":{"ferrolic":{"magShape":"toString"}}}']) {
+  await run(`localStorage.setItem('ferrofluid.settings.v2', ${JSON.stringify(bad)})`);
+  await open('?instant&time=12:34');
+  r = await run(`[app.settings.get('magShape'), app.settings.get('polarity')]`);
+  check(`bad stored magnet ignored: ${bad.slice(20, 50)}`, `${r}` === 'style,alike', JSON.stringify(r));
+}
+await run('localStorage.clear(); sessionStorage.clear()');
+
 // ---------------------------------------------------------------- phone
 await size(375, 812, true);
 await open('?instant&time=12:34');

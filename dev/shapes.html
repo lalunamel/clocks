@@ -1,0 +1,40 @@
+<!doctype html><meta charset="utf-8"><title>magnet shapes</title><style>body{margin:0;background:#151616}canvas{display:block}</style><canvas id=cv></canvas>
+<!-- The same lit coils in Freeform under each magnet shape (or ?shape=&pol=). Fluid starts as blobs on the lit magnets, 6 s,
+     then the real renderer with the field view. ?x=xray &field=0. window.res = volumes left in the lit cells. -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { createRenderer } from '../src/renderer.js';
+import { STYLES } from '../src/styles.js';
+import { PARAMS, NMAG, COLS, BLOB_SCALE, magX, magY } from '../src/config.js';
+const q = new URLSearchParams(location.search), style = STYLES[q.get('style') || 'ferrolic'];
+Object.assign(PARAMS, style.params);
+PARAMS.magShape = q.get('shape') || 'style'; PARAMS.polarity = q.get('pol') || 'alike';
+for (const [k, v] of new URLSearchParams(location.search)) if (k in PARAMS && typeof PARAMS[k] === 'number') PARAMS[k] = +v;
+const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
+let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });
+cv.width = 900; cv.height = 620;
+const ctx = cv.getContext('webgpu'), format = navigator.gpu.getPreferredCanvasFormat();
+ctx.configure({ device: dev, format, alphaMode: 'opaque' });
+const s = await createSolver(dev), r = await createRenderer(dev, cv, format);
+r.resize(cv.width, cv.height);
+// a row of four, a column of three, a diagonal pair and a single
+const cells = [[2, 6], [2, 7], [2, 8], [2, 9], [4, 6], [5, 6], [6, 6], [4, 9], [5, 10], [4, 12], [2, 12]];
+const lit = cells.map(([row, c]) => row * COLS + c), cur = new Float32Array(NMAG);
+for (const i of lit) cur[i] = 1;
+s.reset(cells.map(([row, c]) => ({ x: magX(c), y: magY(row), volume: 230 * BLOB_SCALE })));
+s.setCurrents(cur);
+for (let k = 0; k < 60 * +(q.get('t') || 6); k++) {
+  const e = dev.createCommandEncoder(); s.step(e, 1 / 60); dev.queue.submit([e.finish()]);
+  if (k % 4 === 3) await dev.queue.onSubmittedWorkDone();
+}
+const camera = { yaw: +(q.get('yaw') || 0), pitch: 0.02, fov: 26 * Math.PI / 180, target: [0, 6, 0] };
+camera.dist = r.fitDistance(camera.fov, cv.width / cv.height) / +(q.get('zoom') || 1.85);
+const e = dev.createCommandEncoder();
+r.render(e, ctx.getCurrentTexture().createView(), { stateTexture: s.stateTexture, fieldBuffer: s.field.buffer, fieldVersion: s.field.version, currents: cur, camera,
+  xray: +(q.get('x') || 0), time: 1, quality: 2,
+  field: q.get('field') === '0' ? null : { intensity: 0.8, muR: PARAMS.muR, Ms: PARAMS.Ms, sigma: PARAMS.sigma, drhog: (PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g } });
+dev.queue.submit([e.finish()]);
+const v = await s.readVolumes(), st = await s.stats();
+window.res = { lit: lit.map(i => Math.round(v[i])).join(' '), maxH: +st.maxH.toFixed(1), nan: st.nan, vol: Math.round(st.volume), gpuErrors };
+window.done = true;
+</script>

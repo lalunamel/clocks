@@ -467,6 +467,7 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape' && settings.open) { e.preventDefault(); settings.toggle(false); return; }
   // sliders keep their own keys, but must not swallow the panel's
   if (e.target.tagName === 'INPUT' && !(e.target.type === 'range' && e.key.toLowerCase() === 'p')) return;
+  if (e.target.tagName === 'SELECT' && e.key.toLowerCase() !== 'p') return;     // letters pick options there
   const clockKeys = view !== 'clock' ? {} : {
     l: goLive, '+': addMinute, '=': addMinute, s: shuffle,
     t: () => { $('time').focus(); try { $('time').showPicker?.(); } catch { /* needs a gesture */ } },

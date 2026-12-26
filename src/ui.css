@@ -104,6 +104,11 @@ button:disabled { opacity: .35; cursor: default; }
 #settings .row input { grid-column: 1 / -1; width: 100%; height: 22px; }
 #settings .row.changed label, #settings .row.changed output { color: var(--ink); }
 #settings .row.changed label::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 5px; background: currentColor; vertical-align: 1px; }
+#settings .row.pick { grid-template-columns: auto 1fr; }
+#settings select {
+  min-width: 0; width: 100%; height: 26px; font: inherit; color: var(--ink); background: #1d1e1e; border: 1px solid var(--rule); border-radius: 2px;
+}
+#settings .note { grid-column: 1 / -1; margin: 3px 0 4px; color: var(--dim); font-size: 10px; line-height: 1.4; }
 #refill { clear: both; margin-top: 6px; border: 1px solid var(--rule); }
 #settings footer { padding: 8px 12px; border-top: 1px solid var(--rule); }
 #settings dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin: 0 0 8px; color: var(--dim); font-size: 10px; }
@@ -127,7 +132,7 @@ button:disabled { opacity: .35; cursor: default; }
   button { padding: 0 6px; letter-spacing: .04em; }
   input[type="time"] { width: 8.8em; }
 }
-@media (pointer: coarse) { #settings .row input { height: 34px; } }
+@media (pointer: coarse) { #settings .row input, #settings select { height: 34px; } #settings select { font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) { #panel, body.idle #panel { transition: none; } }
 
 #legend {

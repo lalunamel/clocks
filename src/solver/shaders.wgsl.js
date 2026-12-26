@@ -1,10 +1,11 @@
 // WGSL for the ferrofluid solver. Internal units are SI (h in metres). Texel (i,j): j=0 is the top row, v is +j (downward).
 import { NX, NY, DEPTH, COLS, ROWS, PITCH, SCALE, POLE_Z_NOM, POLE_BACK_NOM } from '../config.js';
+import { RECT } from '../magnets.js';
 export const COARSE = 4, CNX = 160, CNY = 80;
 export const ZS = [0, 2, 4, 7]; // mm: heights at which the applied field is sampled, then fitted by a cubic in h
 
 export const UNIFORMS = ['nx','ny','dx','dt', 'rho','sigma','drhog','selfK', 'hstar','contactC','glassH','glassA',
-  'drag0','filmNu','nu','umax', 'satK','mref','Ms','lang', 'w1','w2','w3','w4', 'w5','wlap','H0','handS', 'handX','handY','linear','fluxDt', 'deepH','invMb2','kap','s0', 'mb','contactM','indLo','indHi', 'glassZ','hsDrag'];
+  'drag0','filmNu','nu','umax', 'satK','mref','Ms','lang', 'w1','w2','w3','w4', 'w5','wlap','H0','handS', 'handX','handY','linear','fluxDt', 'deepH','invMb2','kap','s0', 'mb','contactM','indLo','indHi', 'glassZ','hsDrag', 'backK','alt'];
 
 const U = `struct U { ${UNIFORMS.map(n => n + ':f32').join(', ')} };
 @group(0) @binding(0) var<uniform> u: U;
@@ -26,15 +27,31 @@ fn poly(c: vec4f, hm: f32) -> f32 {
 
 // ---------------- applied field ----------------
 const f = v => Number.isInteger(v) ? v.toFixed(1) : String(v);
-export const fieldCoarse = `${U}
-@group(0) @binding(1) var<storage,read> disc: array<vec2f>;   // (Hr,Hz) of unit pole disc, r 0..48 step .5, d 1..40 step .5
-@group(0) @binding(2) var<storage,read> cur: array<f32>;
-@group(0) @binding(3) var<storage,read_write> H: array<vec4f>;
+// Two versions: round poles look up a radial table of (Hr, Hz), rectangular ones a table of (Hx, Hy, Hz) over one quadrant.
+// Currents are never negative; the polarity of a magnet (checkerboard) is applied here, as the sign of its charge.
+const discLookup = `@group(0) @binding(1) var<storage,read> disc: array<vec2f>;   // (Hr,Hz) of unit pole, r 0..48 step .5, d 1..40 step .5
 fn discAt(r: f32, d: f32) -> vec2f {
   let fr = clamp(r*2.0, 0.0, 95.999); let fd = clamp((d-1.0)*2.0, 0.0, 77.999);
   let ir = u32(fr); let id = u32(fd); let t = vec2f(fr - f32(ir), fd - f32(id)); let k = id*97u + ir;
   return mix(mix(disc[k], disc[k+1u], t.x), mix(disc[k+97u], disc[k+98u], t.x), t.y);
-}
+}`;
+const rectLookup = `@group(0) @binding(4) var<storage,read> rect: array<vec4f>;  // x, y 0..45 step ${RECT.step}, d 1..40 step ${RECT.step}
+fn rectAt(p: vec2f, d: f32) -> vec3f {
+  let q = vec3f(abs(p.x), abs(p.y), d - 1.0)/${RECT.step};
+  let c = clamp(q, vec3f(0.0), vec3f(${RECT.n - 1.001}, ${RECT.n - 1.001}, ${RECT.nd - 1.001}));
+  let i = vec3u(c); let t = c - vec3f(i); let k = (i.z*${RECT.n}u + i.y)*${RECT.n}u + i.x;
+  let ny = ${RECT.n}u; let nz = ${RECT.n * RECT.n}u;
+  let lo = mix(mix(rect[k], rect[k+1u], t.x), mix(rect[k+ny], rect[k+ny+1u], t.x), t.y);
+  let hi = mix(mix(rect[k+nz], rect[k+nz+1u], t.x), mix(rect[k+nz+ny], rect[k+nz+ny+1u], t.x), t.y);
+  return mix(lo, hi, t.z).xyz * vec3f(sign(p.x), sign(p.y), 1.0);
+}`;
+// 'plain' is the shader of the default magnets and is kept word for word (the GPU compiler's arithmetic depends on it);
+// 'other' round poles add polarity and a missing back pole, 'rect' is the rectangular table.
+const coarse = (isRect, other) => `${U}
+@group(0) @binding(2) var<storage,read> cur: array<f32>;
+@group(0) @binding(3) var<storage,read_write> H: array<vec4f>;
+${discLookup}
+${isRect ? rectLookup : ''}
 const ZS = array<f32,4>(${ZS.map(z => z.toFixed(1)).join(',')});
 @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) g: vec3u) {
   if (g.x >= ${CNX}u || g.y >= ${CNY}u) { return; }
@@ -44,16 +61,20 @@ const ZS = array<f32,4>(${ZS.map(z => z.toFixed(1)).join(',')});
   let cc = i32(round(pos.x/${f(PITCH)} + ${f((COLS - 1) / 2)})); let rc = i32(round(${f((ROWS - 1) / 2)} - pos.y/${f(PITCH)}));
   for (var r = max(rc-3, 0); r <= min(rc+3, ${ROWS - 1}); r++) {
     for (var c = max(cc-3, 0); c <= min(cc+3, ${COLS - 1}); c++) {
-      let I = cur[r*${COLS} + c]; if (I == 0.0) { continue; }
+      ${other ? 'var' : 'let'} I = cur[r*${COLS} + c]; if (I == 0.0) { continue; }
+      ${other ? 'if (u.alt > 0.5 && ((r + c) & 1) == 1) { I = -I; }' : ''}
       let d = pos - vec2f((f32(c)-${f((COLS - 1) / 2)})*${f(PITCH)}, (${f((ROWS - 1) / 2)}-f32(r))*${f(PITCH)});
       let rr = length(d); let fade = 1.0 - smoothstep(${f(30 * SCALE)}, ${f(42 * SCALE)}, rr); if (fade <= 0.0) { continue; }
-      let dir = d/max(rr, 1e-4);
+      ${isRect ? '' : 'let dir = d/max(rr, 1e-4);'}
       for (var k = 0; k < 4; k++) {
         // the 14 mm magnet seen at distances divided by SCALE
-        let rs = rr/${f(SCALE)}; let zs = ZS[k]/${f(SCALE)};
+        let zs = ZS[k]/${f(SCALE)};
+        ${isRect ? `let q = d/${f(SCALE)};
+        let a = rectAt(q, zs + ${f(-POLE_Z_NOM)}); let b = rectAt(q, zs + ${f(-POLE_Z_NOM + POLE_BACK_NOM)});
+        acc[k] += (a - b*u.backK)*(I*fade*u.H0);` : `let rs = rr/${f(SCALE)};
         let a = discAt(rs, zs + ${f(-POLE_Z_NOM)}); let b = discAt(rs, zs + ${f(-POLE_Z_NOM + POLE_BACK_NOM)});
-        let v = (a - b)*(I*fade*u.H0);
-        acc[k] += vec3f(dir*v.x, v.y);
+        let v = (a - ${other ? 'b*u.backK' : 'b'})*(I*fade*u.H0);
+        acc[k] += vec3f(dir*v.x, v.y);`}
       }
     }
   }
@@ -63,12 +84,14 @@ const ZS = array<f32,4>(${ZS.map(z => z.toFixed(1)).join(',')});
       // strength>0: magnet held in front of the glass (pole at z=D+4); <0: behind (z=-6)
       let front = u.handS > 0.0;
       let dist = select(ZS[k] + 6.0, ${(DEPTH + 4).toFixed(2)} - ZS[k], front);
+      // (the hand magnet keeps the style's round pole whatever the grid's magnets are)
       let v = (discAt(rr, dist) - discAt(rr, dist + 25.0))*(abs(u.handS)*u.H0*2.0);
       acc[k] += vec3f(dir*v.x, select(v.y, -v.y, front));
     }
   }
   for (var k = 0u; k < 4u; k++) { H[(g.y*${CNX}u + g.x)*4u + k] = vec4f(acc[k], length(acc[k])); }
 }`;
+export const fieldCoarse = coarse(false, false), fieldCoarseOther = coarse(false, true), fieldCoarseRect = coarse(true, true);
 
 // Vandermonde inverse for the 4 sample heights, computed in JS and baked in
 function invV() {
@@ -95,6 +118,10 @@ export const fieldCoef = `${U}${langevin}
   let l = length(t); if (l > 1.2) { t *= 1.2/l; }
   C[n*3u+2u] = vec4f(t, 0.0, 0.0);
 }`;
+
+// For other magnets: where poles of both signs are about, spikes lean with the sign of Hz, and stand straight where it
+// crosses zero. (Only the drawn lean differs.)
+export const fieldCoefSigned = fieldCoef.replace('var t = vec2f(v.x, v.y)/max(abs(v.z), 1.0);', 'var t = vec2f(v.x, v.y)*v.z/max(v.z*v.z + 0.04*v.w*v.w, 1.0);');
 
 export const fieldFull = `${U}
 @group(0) @binding(1) var<storage,read> C: array<vec4f>;

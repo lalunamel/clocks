@@ -290,6 +290,33 @@ if (!GRID_ARG) {
   assert.ok(!dead.state.moving, 'gives up on a dead fluid');
   assert.ok(dead.stats.topUps <= 3 * dead.targetCells().length, 'retries must stop');
 }
+if (!GRID_ARG) {
+// 6) magnet shapes (src/magnets.js)
+{
+  const { SHAPES, geometry, radialTable, rectTable, rectField, RADIAL, RECT } = await import('../src/magnets.js');
+  // the closed form of a bar pole against a direct sum over its surface charge
+  const a = 6.5, b = 2.5, N = 600, dA = 4 * a * b / (N * N);
+  for (const [x, y, d] of [[0, 0, 3], [4, 1, 3], [-8, 4, 5], [20, -3, 10]]) {
+    const h = [0, 0, 0];
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const dx = x + a - (i + 0.5) * 2 * a / N, dy = y + b - (j + 0.5) * 2 * b / N, q = dA / (dx * dx + dy * dy + d * d) ** 1.5;
+      h[0] += dx * q; h[1] += dy * q; h[2] += d * q;
+    }
+    rectField(a, b, x, y, d).forEach((v, k) => assert.ok(Math.abs(v - h[k] / (2 * Math.PI)) < 1e-4, `bar field ${x},${y},${d}: ${v} ${h[k]}`));
+  }
+  for (const shape in SHAPES) {
+    const g = geometry(shape, 7, 0);
+    const t = g.kind === 'rect' ? rectTable(g.a, g.b) : radialTable(g.rings);
+    assert.equal(t.length, g.kind === 'rect' ? RECT.n * RECT.n * RECT.nd * 4 : RADIAL.nr * RADIAL.nd * 2);
+    assert.ok(t.every(Number.isFinite), `${shape}: table not finite`);
+  }
+  // 'style' is the style's own disc; a pot magnet carries no net charge (and has no back pole)
+  assert.deepEqual(geometry('style', 7, 0), { kind: 'radial', rings: [[0, 7, 1]], back: 1 });
+  const pot = geometry('pot', 7, 0);
+  assert.ok(Math.abs(pot.rings.reduce((s, [r0, r1, q]) => s + q * (r1 * r1 - r0 * r0), 0)) < 1e-9 && pot.back === 0);
+  console.log('magnet shape tests passed');
+}
+}
 if (GRID_ARG) console.log(`${GRID} slug tests passed`);
 else {
   for (const g of ['25x12', '31x15']) process.stdout.write(execFileSync(process.execPath, [process.argv[1], g]));

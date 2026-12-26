@@ -47,6 +47,8 @@ export const cellY = j => (NY / 2 - (j + 0.5)) * DX;
 // Physical parameters, SI unless noted. Mutable at runtime.
 export const PARAMS = {
   poleR: OV.POLE_R ?? 6, poleRet: OV.POLE_RET ?? 0.4,   // mm and fraction; the solver rebuilds its field table when they change
+  // magnet pole shape and polarity (src/magnets.js); 'style' is the style's own poleR / poleRet
+  magShape: 'style', polarity: 'alike',
   Ms: 14e3, rho: 1210, rhoCarrier: 1050, sigma: 0.014, g: 9.81,
   // solver
   muR: 2.5,            // ferrofluid relative permeability (Langevin small-field slope and image factor)
