@@ -9,8 +9,12 @@ import { PARAMS, DEFAULTS, COLS, magX, magY } from '../src/config.js';
 import { SPECS } from '../src/settings.js';
 import { createSolver } from '../src/solver.js';
 import { createClock } from '../src/clock.js';
+import { STYLES } from '../src/styles.js';
 
 const q = new URLSearchParams(location.search), DT = 1 / 60;
+// ?style=ferrolic|spiky: the values the others stay at
+const style = STYLES[q.get('style') || 'ferrolic'];
+Object.assign(DEFAULTS, style.params);
 const device = await (await navigator.gpu.requestAdapter()).requestDevice();
 device.addEventListener('uncapturederror', e => console.error(e.error.message));
 const solver = await createSolver(device);
@@ -28,7 +32,7 @@ for (let k = 0; k < +(q.get('n') ?? 10); k++) {
 
 async function run(set) {
   Object.assign(PARAMS, DEFAULTS);
-  const opt = { volumePerBlob: 180, hopTime: 0.5 };
+  const opt = { ...style.clock };
   for (const [k, v] of Object.entries(set)) if (k in opt) opt[k] = v; else PARAMS[k] = v * SPECS[k].scale;
   PARAMS.rhoCarrier = Math.min(PARAMS.rhoCarrier, PARAMS.rho - 30);
   const clock = createClock(opt);

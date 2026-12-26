@@ -198,36 +198,54 @@ await shot('ui-settings.png');
 
 r = await run(`(async () => {
   const s = app.settings;
-  const input = document.getElementById('set-sigma'); input.value = 18; input.dispatchEvent(new Event('input'));
+  const input = document.getElementById('set-sigma'); input.value = 17; input.dispatchEvent(new Event('input'));
   s.set('hopTime', 0.7); s.set('rho', 1100); s.set('rhoCarrier', 1350);
   const carrier = s.get('rhoCarrier');
   const changed = document.querySelectorAll('#settings .row.changed').length;
   const lambda = document.getElementById('lambdaC').textContent;
-  return { carrier, changed, lambda, hop: app.clock.options.hopTime, stored: localStorage.getItem('ferrofluid.settings') };
+  return { carrier, changed, lambda, hop: app.clock.options.hopTime, stored: localStorage.getItem('ferrofluid.settings.v2') };
 })()`);
 check('live change, carrier held below the fluid, rows marked', r.carrier === 1070 && r.changed === 4 && r.hop === 0.7, JSON.stringify(r));
 await open('?instant&time=12:34');
 r = await run(`({ sigma: app.settings.get('sigma'), hop: app.clock.options.hopTime, rho: app.settings.get('rho') })`);
-check('settings persist across a reload', r.sigma === 18 && r.hop === 0.7 && r.rho === 1100, JSON.stringify(r));
+check('settings persist across a reload', r.sigma === 17 && r.hop === 0.7 && r.rho === 1100, JSON.stringify(r));
 await open('?instant&time=12:34&p=%7B%22sigma%22%3A0.012%7D&hop=0.6');
 r = await run(`(() => { const a = app.settings.get('sigma'), h = app.clock.options.hopTime; app.settings.set('drag', 20);
-  return { a, h, stored: JSON.parse(localStorage.getItem('ferrofluid.settings')) }; })()`);
-check('URL overrides win and are not stored', r.a === 12 && r.h === 0.6 && r.stored.sigma === 18 && r.stored.hopTime === 0.7 && r.stored.drag === 20, JSON.stringify(r));
+  return { a, h, stored: JSON.parse(localStorage.getItem('ferrofluid.settings.v2')).user.ferrolic }; })()`);
+check('URL overrides win and are not stored', r.a === 12 && r.h === 0.6 && r.stored.sigma === 17 && r.stored.hopTime === 0.7 && r.stored.drag === 20, JSON.stringify(r));
 r = await run(`(async () => {
   document.getElementById('settingsBtn').click();
   document.querySelector('output[for="set-drag"]').dispatchEvent(new MouseEvent('dblclick'));
   const one = app.settings.get('drag');
   document.getElementById('defaults').click();
-  return { one, sigma: app.settings.get('sigma'), changed: document.querySelectorAll('#settings .row.changed').length, stored: localStorage.getItem('ferrofluid.settings') };
+  return { one, sigma: app.settings.get('sigma'), changed: document.querySelectorAll('#settings .row.changed').length, stored: localStorage.getItem('ferrofluid.settings.v2') };
 })()`);
-check('per-row reset and reset to defaults', r.one === 15 && r.sigma === 14 && r.changed === 0 && r.stored === null, JSON.stringify(r));
+check('per-row reset and reset to defaults', r.one === 15 && r.sigma === 19 && r.changed === 0 && r.stored === null, JSON.stringify(r));
 for (const bad of ['not json{', 'null', '[1,2]', '{"sigma":1e9,"drag":"x","__proto__":1,"nope":3,"g":null,"H0":-5}']) {
-  await run(`localStorage.setItem('ferrofluid.settings', ${JSON.stringify(bad)})`);
+  await run(`localStorage.clear(); localStorage.setItem('ferrofluid.settings.v2', ${JSON.stringify(bad)}); localStorage.setItem('ferrofluid.settings', ${JSON.stringify(bad)})`);
   await open('?instant&time=12:34');
   r = await run(`(async () => { await T.sleep(300); return { ready: app.ready, v: ['sigma', 'drag', 'g', 'H0'].map(k => app.settings.get(k)) }; })()`);
-  check(`bad stored data ignored: ${bad.slice(0, 20)}`, r.ready && `${r.v}` === '14,15,9.81,100', JSON.stringify(r));
+  check(`bad stored data ignored: ${bad.slice(0, 20)}`, r.ready && `${r.v}` === '19,15,9.81,100', JSON.stringify(r));
 }
+// styles: a choice sets the sliders and the transport, survives a reload, and old saved values go to Spiky
+await run(`localStorage.clear(); localStorage.setItem('ferrofluid.settings', '{"sigma":12,"volumePerBlob":200}')`);
+await open('?instant&time=12:34');
+r = await run(`(async () => { const s = app.settings, a = [s.style, s.get('sigma'), app.clock.options.volumePerBlob];
+  document.getElementById('style-spiky').click(); await T.sleep(300);
+  const b = [s.style, s.get('sigma'), s.get('Ms'), app.clock.options.volumePerBlob, 'maxClaim' in app.clock.options];
+  document.getElementById('defaults').click();
+  return { a, b, c: [s.style, s.get('sigma'), app.clock.options.volumePerBlob] }; })()`);
+check('style choice sets values and transport; reset goes to the style defaults', `${r.a}` === 'ferrolic,19,230' && `${r.b}` === 'spiky,12,14,200,false' && `${r.c}` === 'spiky,14,180', JSON.stringify(r));
+r = await run(FORMED);
+check('Spiky raises the digits after a change of style', r.formed >= r.of - 2, `${r.formed}/${r.of}`);
+await open('?instant&time=12:34');
+r = await run(`app.settings.style`);
+check('style persists', r === 'spiky', r);
+await run(`(async () => { app.setMode('freeform'); app.settings.setStyle('ferrolic'); await T.sleep(500); app.setMode('clock'); })()`);
+r = await run(FORMED);
+check('change of style in freeform, then back to the clock', r.formed >= r.of - 2 && !r.stats.nan, `${r.formed}/${r.of}`);
 await run('localStorage.clear()');
+await open('?instant&time=12:34');
 
 r = await run(`(async () => {
   await T.sleep(1500);

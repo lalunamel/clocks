@@ -1,8 +1,9 @@
 // The settings panel. Every row changes a real physical parameter (config.js PARAMS) or a controller option;
 // the solver picks it up at its next step. Values here are in display units.
 import { PARAMS, DEFAULTS, OV } from './config.js';
+import { STYLES, DEFAULT_STYLE } from './styles.js';
 
-const STORE = 'ferrofluid.settings';
+const STORE = 'ferrofluid.settings.v2', OLD_STORE = 'ferrofluid.settings';   // v1 held changes to what is now 'spiky'
 const MU0 = 4e-7 * Math.PI;
 const GAP = 30;           // kg/m^3, the carrier liquid stays this much lighter than the fluid
 
@@ -27,8 +28,8 @@ const GROUPS = [
     ['induced', 'Induced magnetisation boost', '×', 0, 4, 0.1, 1, 'Fluid memory of magnetism: 1 = theory, the default 3 is boosted.'],
   ]],
   ['Clock', [
-    ['volumePerBlob', 'Blob size', 'mm³', 130, 230, 5, 1, 'Fluid the clock aims to keep on each magnet. Applies from the next time change.'],
-    ['hopTime', 'Travel time per magnet', 's', 0.45, 1.2, 0.05, 1, 'Longer is slower. Applies from the next time change.'],
+    ['volumePerBlob', 'Fluid per magnet', 'mm³', 130, 300, 5, 1, 'Fluid the clock aims to keep on each magnet. Applies from the next time change.'],
+    ['hopTime', 'Travel time per magnet', 's', 0.4, 1.2, 0.01, 1, 'Longer is slower. Applies from the next time change.'],
   ]],
   ['Tank', [
     ['poolHeight', 'Pool level', 'mm', 6, 11, 0.5, 1, 'Depth of the resting pool. Takes effect when you refill the tank.'],
@@ -39,30 +40,38 @@ export const SPECS = Object.fromEntries(GROUPS.flatMap(([group, rows]) => rows.m
 const CLOCK_KEYS = ['volumePerBlob', 'hopTime'];
 
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
-const readStore = () => {
-  try {
-    const data = JSON.parse(localStorage.getItem(STORE));
-    const out = {};
-    for (const [k, v] of Object.entries(data && typeof data === 'object' ? data : {})) {
-      const s = Object.hasOwn(SPECS, k) && SPECS[k];
-      if (s && typeof v === 'number' && v >= s.min && v <= s.max) out[k] = v;
-    }
-    return out;
-  } catch { return {}; }
+const readJSON = key => { try { const d = JSON.parse(localStorage.getItem(key)); return d && typeof d === 'object' ? d : null; } catch { return null; } };
+const sane = data => {
+  const out = {};
+  for (const [k, v] of Object.entries(data && typeof data === 'object' ? data : {})) {
+    const s = Object.hasOwn(SPECS, k) && SPECS[k];
+    if (s && typeof v === 'number' && v >= s.min && v <= s.max) out[k] = v;
+  }
+  return out;
 };
+/** {style, user: {style: {key: value}}}: only what the user set is stored */
+function readStore() {
+  const data = readJSON(STORE), old = data ? null : readJSON(OLD_STORE);
+  const user = {};
+  for (const name in STYLES) user[name] = sane(data?.user?.[name]);
+  if (old) user.spiky = sane(old);
+  return { style: Object.hasOwn(STYLES, data?.style) ? data.style : DEFAULT_STYLE, user };
+}
 
 /**
- * clock: {volumePerBlob, hopTime} defaults; overrides: the same, from the URL (they win and are not stored).
- * onClock(key, value) applies a controller option; onRefill() refills the tank.
+ * overrides: controller options from the URL (they win and are not stored), style: the same for the style.
+ * onClock(key, value) applies a controller option; onStyle(name) a change of style; onRefill() refills the tank.
  */
-export function createSettings({ root, button, clock, overrides = {}, onClock, onRefill, onToggle }) {
-  const opts = { ...clock, ...overrides };
-  const user = readStore();               // only what the user set: this is all that is stored
-  const rows = {};
+export function createSettings({ root, button, style: urlStyle, overrides = {}, onClock, onStyle, onRefill, onToggle }) {
+  const stored = readStore();
+  let style = Object.hasOwn(STYLES, urlStyle) ? urlStyle : stored.style;
+  let user = stored.user[style];
+  const opts = {};
+  const rows = {}, styleButtons = {};
 
   const si = key => CLOCK_KEYS.includes(key) ? opts[key] : PARAMS[key];
   const get = key => +(si(key) / SPECS[key].scale).toPrecision(10);
-  const defaultOf = key => CLOCK_KEYS.includes(key) ? clock[key] : DEFAULTS[key];
+  const defaultOf = key => CLOCK_KEYS.includes(key) ? STYLES[style].clock[key] : STYLES[style].params[key] ?? DEFAULTS[key];
   const overridden = key => CLOCK_KEYS.includes(key) ? key in overrides : key in OV;
 
   function write(key, value) {             // value in SI
@@ -70,7 +79,8 @@ export function createSettings({ root, button, clock, overrides = {}, onClock, o
   }
   function save() {
     try {
-      if (Object.keys(user).length) localStorage.setItem(STORE, JSON.stringify(user));
+      localStorage.removeItem(OLD_STORE);
+      if (style !== DEFAULT_STYLE || Object.values(stored.user).some(u => Object.keys(u).length)) localStorage.setItem(STORE, JSON.stringify({ style, user: stored.user }));
       else localStorage.removeItem(STORE);
     } catch { /* storage may be unavailable */ }
   }
@@ -89,6 +99,7 @@ export function createSettings({ root, button, clock, overrides = {}, onClock, o
       r.output.textContent = `${v.toFixed(digits)}${s.unit ? ' ' + s.unit : ''}`;
       r.row.classList.toggle('changed', Math.abs(si(key) - defaultOf(key)) > Math.abs(defaultOf(key)) * 1e-9);
     }
+    for (const name in styleButtons) styleButtons[name].setAttribute('aria-pressed', String(name === style));
     const dg = (PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g;
     lambda.textContent = `${(2e3 * Math.PI * Math.sqrt(PARAMS.sigma / dg)).toFixed(1)} mm`;
     mc.textContent = `${(Math.sqrt(2 / MU0 * (1 + 1 / PARAMS.muR) * Math.sqrt(dg * PARAMS.sigma)) / 1e3).toFixed(2)} kA/m`;
@@ -102,6 +113,21 @@ export function createSettings({ root, button, clock, overrides = {}, onClock, o
     write(key, v * s.scale);
     buoyancy(); save(); refresh();
   }
+  // the style's own values (also those without a slider), then what the user has changed in it; the URL wins over both
+  function apply() {
+    const preset = STYLES[style];
+    for (const [k, v] of Object.entries(preset.params)) if (!(k in OV) && !(k === 'poleR' && 'POLE_R' in OV) && !(k === 'poleRet' && 'POLE_RET' in OV)) PARAMS[k] = v;
+    for (const k in SPECS) if (!overridden(k)) write(k, k in user ? user[k] * SPECS[k].scale : defaultOf(k));
+    for (const k of CLOCK_KEYS) if (overridden(k)) opts[k] = overrides[k];
+    buoyancy();
+  }
+  function setStyle(name) {
+    if (!Object.hasOwn(STYLES, name) || name === style) return;
+    style = name;
+    user = stored.user[style];
+    apply(); save(); refresh();
+    onStyle(style);
+  }
   function reset(key) {
     for (const k of key ? [key] : Object.keys(SPECS)) { delete user[k]; write(k, defaultOf(k)); }
     buoyancy(); save(); refresh();
@@ -110,6 +136,11 @@ export function createSettings({ root, button, clock, overrides = {}, onClock, o
   // ---- panel
   const close = el('button', { type: 'button', textContent: 'Close', title: 'Close (Esc)' });
   const body = el('div', { className: 'rows' });
+  const styles = el('fieldset', { className: 'style' }, el('legend', { textContent: 'Style' }));
+  for (const [name, s] of Object.entries(STYLES)) {
+    styles.append(styleButtons[name] = el('button', { type: 'button', id: `style-${name}`, textContent: s.name, onclick: () => setStyle(name) }));
+  }
+  body.append(styles);
   for (const [group, list] of GROUPS) {
     const section = el('fieldset', { className: group.toLowerCase() }, el('legend', { textContent: group }));
     for (const [key] of list) {
@@ -141,12 +172,11 @@ export function createSettings({ root, button, clock, overrides = {}, onClock, o
   close.onclick = () => toggle(false);
   button.onclick = () => toggle();
 
-  // apply what was stored, except where the URL says otherwise
-  for (const k in user) if (!overridden(k)) write(k, user[k] * SPECS[k].scale);
-  buoyancy(); refresh();
+  apply(); refresh();
 
   return {
-    specs: SPECS, set, get, reset, toggle, refresh,
+    specs: SPECS, set, get, reset, toggle, refresh, setStyle,
+    get style() { return style; },
     get open() { return !root.hidden; },
     get options() { return opts; },
     setFreeform(on) { for (const k of CLOCK_KEYS) { rows[k].input.disabled = on; rows[k].row.closest('fieldset').classList.toggle('off', on); } },

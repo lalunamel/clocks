@@ -3,6 +3,7 @@ import { COLS, NMAG, DEPTH, W, H, PARAMS, POLE_Z, magX, magY } from './config.js
 import { createClock } from './clock.js';
 import { createFreeform, magnetAt } from './freeform.js';
 import { createSettings } from './settings.js';
+import { STYLES } from './styles.js';
 
 const q = new URLSearchParams(location.search);
 const num = (k, d) => { const v = parseFloat(q.get(k)); return Number.isFinite(v) ? v : d; };
@@ -10,8 +11,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const $ = id => document.getElementById(id);
 const canvas = $('view'), panel = $('panel');
 
-let VOLUME = 180;                         // mm^3 of fluid per blob
-let HOP = 0.5;                            // s per magnet-to-magnet step
+let VOLUME, HOP;                          // mm^3 of fluid per magnet, s per magnet-to-magnet step (the style's, see settings)
 const URL_CLOCK = {};
 if (Number.isFinite(num('vol', NaN))) URL_CLOCK.volumePerBlob = num('vol');
 if (Number.isFinite(num('hop', NaN))) URL_CLOCK.hopTime = clamp(num('hop'), 0.15, 4);
@@ -31,7 +31,7 @@ let xray = clamp(num('xray', 0), 0, 1), power = 1;
 let hours12 = q.has('h') ? q.get('h') === '12' : localStorage.getItem('hours') === '12';
 let timeMode = q.has('time') ? 'manual' : 'live', manualTime = null, shown = null;
 const CLOCK_OV = JSON.parse(new URLSearchParams(location.search).get("c") || "{}"); // dev override of controller options
-const newClock = () => createClock({ volumePerBlob: VOLUME, hopTime: HOP, ...CLOCK_OV });
+const newClock = () => createClock({ mode: STYLES[settings.style].clock.mode, volumePerBlob: VOLUME, hopTime: HOP, ...CLOCK_OV });
 let clock;
 let view = 'clock';          // 'clock' | 'freeform'
 let resume = null;           // {t, coils}: all coils off, a fresh clock in t seconds (coils: what freeform had lit)
@@ -521,9 +521,15 @@ window.app = {
   get mode() { return view; }, get coils() { return freeform.coils; }, get freeform() { return freeform; },
 };
 
+// another style is another way of moving the fluid: start again from the pool
+function setStyle() {
+  ({ volumePerBlob: VOLUME, hopTime: HOP } = settings.options);
+  if (view === 'clock') refill(); else if (resume) resume.coils = null;
+  clock = newClock();
+}
 const settings = createSettings({
-  root: $('settings'), button: $('settingsBtn'), clock: { volumePerBlob: VOLUME, hopTime: HOP }, overrides: URL_CLOCK,
-  onClock: setClockOption, onRefill: refill, onToggle: wake,
+  root: $('settings'), button: $('settingsBtn'), style: q.get('style'), overrides: URL_CLOCK,
+  onClock: setClockOption, onStyle: setStyle, onRefill: refill, onToggle: wake,
 });
 ({ volumePerBlob: VOLUME, hopTime: HOP } = settings.options);
 clock = newClock();
