@@ -55,11 +55,11 @@ function walk(set, end) {
     seen.add(c); out.push(c);
     for (const n of NB4[c]) if (set.has(n) && !seen.has(n)) { visit(n); out.push(c); }
   })(end);
-  // (trailing returns to cells already listed are only needed between branches)
+  // (reversed, it starts at the last cell reached for the first time: nothing beyond that needs a visit)
   const first = new Set();
   let last = 0;
   out.forEach((c, i) => { if (!first.has(c)) { first.add(c); last = i; } });
-  return out.slice(0, last + 1).reverse().concat(trace(tree([out[last]], n => set.has(n) ? 1 : Infinity)[1], end).slice(1));
+  return out.slice(0, last + 1).reverse();
 }
 
 function components(cells) {
@@ -415,7 +415,9 @@ export function createSlugClock(opts = {}) {
           // latched when the draw begins
           if (j.draw === undefined) {
             const k = o.drawGain * drawCurrent(poolLevel(volumes)) / drawCurrent(8.5);
-            j.draw = k * interp(DRAW, j.vol, 1); j.first = k * interp(DRAW, j.vol, 2);
+            // (from about 500 to 750 mm^3 the yield hangs on a hair: a slug of three cells or more asks for at least 775)
+            const vol = j.claim.size > 2 ? Math.max(775, j.vol) : j.vol;
+            j.draw = k * interp(DRAW, vol, 1); j.first = k * interp(DRAW, vol, 2);
           }
           put(j.path[0], j.draw);
           state.carriers.push({ r: rowOf(j.path[0]), c: colOf(j.path[0]), kind: 'lift', id: live });

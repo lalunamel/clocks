@@ -230,4 +230,55 @@ assert.ok(timeCells('9:05').size < timeCells('09:05').size);
   h.settle();
   console.log(`share, sweep and interrupt tests: repairs ${JSON.stringify(used())}`);
 }
+// 5) slug mode: routes are walks between neighbouring magnets, every newly lit cell is claimed by exactly one slug, coil
+// currents stay in range and slew-limited, and at rest exactly the target is lit. (The fluid itself is tested on the GPU.)
+{
+  const clock = createClock({ mode: 'slug' }), prev = new Float32Array(NMAG), o = clock.options;
+  const next4 = (a, b) => Math.abs(((a / COLS) | 0) - ((b / COLS) | 0)) + Math.abs(a % COLS - b % COLS) === 1;
+  const tick = v => {
+    const I = clock.update(DT, v);
+    for (let i = 0; i < NMAG; i++) {
+      assert.ok(I[i] >= 0 && I[i] <= 1.3 + 1e-6, `current out of range ${I[i]}`);
+      assert.ok(Math.abs(I[i] - prev[i]) <= o.slew * DT + 1e-4, 'slew');
+      prev[i] = I[i];
+    }
+  };
+  const lit = new Set();
+  let longest = 0, maxPlan = 0;
+  const change = (str, limit) => {
+    const t0 = performance.now();
+    clock.setTime(str);
+    maxPlan = Math.max(maxPlan, performance.now() - t0);
+    const target = new Set(clock.targetCells()), claimed = [];
+    for (const j of clock.jobs()) {
+      for (let k = 1; k < j.path.length; k++) assert.ok(next4(j.path[k - 1], j.path[k]), `${str}: route jumps`);
+      for (const c of j.claim) { assert.ok(j.path.includes(c) && target.has(c), `${str}: bad claim`); claimed.push(c); }
+    }
+    for (const c of target) if (!lit.has(c)) assert.ok(claimed.includes(c), `${str}: cell ${c} gets no fluid`);
+    let t = 0;
+    while (clock.state.moving) { tick(null); assert.ok((t += DT) < limit, `${str}: never finishes`); }
+    for (let k = 0; k < 15; k++) tick(null);
+    for (let i = 0; i < NMAG; i++) assert.equal(clock.currents[i] > 0, target.has(i), `${str}: coil ${i} at rest is ${clock.currents[i]}`);
+    lit.clear(); for (const c of target) lit.add(c);
+    longest = Math.max(longest, t);
+  };
+  change('12:34', 9);
+  const first = longest;
+  longest = 0;
+  for (let m = 0; m <= 1440; m++) change(fmt((755 + m) % 1440), 12);
+  for (const [a, b] of [['12:59', ' 1:00'], ['09:59', '10:00'], ['12:34', '20:00']]) { change(a, 14); change(b, 14); }
+  console.log(`slug mode: first picture ${first.toFixed(1)} s, changes at most ${longest.toFixed(1)} s, planning at most ${maxPlan.toFixed(0)} ms`);
+  // interrupted at random, then settled
+  for (let n = 0; n < 200; n++) { clock.setTime(fmt(rnd(1440))); for (let k = rnd(90); k > 0; k--) tick(null); }
+  lit.clear();
+  clock.setTime('23:59');
+  for (let t = 0; clock.state.moving; t += DT) { tick(null); assert.ok(t < 20, 'interrupted: never finishes'); }
+  for (const c of clock.targetCells()) assert.ok(clock.currents[c] > 0.5);
+  // a dead fluid never livelocks
+  const dead = createClock({ mode: 'slug' }), zero = new Float32Array(NMAG);
+  dead.setTime('88:88');
+  for (let t = 0; t < 120 / DT; t++) dead.update(DT, zero);
+  assert.ok(!dead.state.moving, 'gives up on a dead fluid');
+  assert.ok(dead.stats.topUps <= 3 * dead.targetCells().length, 'retries must stop');
+}
 console.log('all clock tests passed');
