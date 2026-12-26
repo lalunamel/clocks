@@ -83,10 +83,13 @@ export function createSlugClock(opts = {}) {
     fallFrom: 0.75, fallBy: 1.15,  // tail release, as fractions of a hop
     level: 0.45, levelLow: 0.62, levelHigh: 1.2,   // coil trim that evens out the fluid along a stroke
     settleTime: 1.0, trimFor: 6, dropVolume: 3 * SCALE * SCALE, tapCurrent: 0.07, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
+    // fluid standing just above the pool (rows from POOLSIDE down): taken down after lowAge s, again after lowAgain s
+    remnantVolume: 12 * SCALE * SCALE, lowAge: 1.5, lowAgain: 2.5, lowTries: 5,
     ...opts,
   };
   const currents = new Float32Array(NMAG), want = new Float32Array(NMAG), trim = new Float32Array(NMAG);
   const tries = new Uint8Array(NMAG);
+  const lowSince = new Float64Array(NMAG).fill(-1), lowTried = new Uint8Array(NMAG), lowNext = new Float64Array(NMAG);
   let target = new Set(), held = new Set(), jobs = [], T = 0, hop = o.hopTime, now = 0, quietSince = 0, seen = null, taps = [];
   const drawn = new Set();      // pool columns drawn from, still to be tidied
   let boxes = [], rounds = 0;
@@ -287,14 +290,14 @@ export function createSlugClock(opts = {}) {
       held.add(j.path[at]);
       for (let k = 0; k < at; k++) if (j.claim.has(j.path[k])) held.add(j.path[k]);
     }
-    jobs = []; taps = [];
+    jobs = []; taps = []; lowSince.fill(-1);
     state.carriers.length = 0;
   }
 
   function retarget(next, instant, clockFace) {
     target = next;
     boxes = groupsOf(next, clockFace);
-    tries.fill(0);
+    tries.fill(0); lowTried.fill(0);
     state.repairing = false;
     rounds = 0;
     abort();
@@ -350,6 +353,36 @@ export function createSlugClock(opts = {}) {
     start(interleave(lists));
   }
 
+  // is a slug at, or about to reach, this cell or the one under it?
+  const busy = c => jobs.some(j => {
+    const n = j.path.length - 1, i = Math.floor(T / hop - j.s0);
+    if (i < -2 || i >= n) return false;
+    for (let k = Math.max(0, i - o.span); k <= Math.min(n, i + 2); k++) if (cheb(j.path[k], c) <= 1 || cheb(j.path[k], c + COLS) <= 1) return true;
+    return false;
+  });
+
+  // Fluid left standing above the pool, where no coil is wanted: the far field of the lit digits can hold any amount of it
+  // there, against what little gravity it has in its carrier. The coil under it (and each one below that, in turn) pulls
+  // it down into the pool and lets go. Unlike the other repairs this does not wait for the slugs: it keeps away from them.
+  function sweepLow(v) {
+    const V = o.volumePerBlob;
+    for (let c = POOLSIDE * COLS; c < BOTTOM * COLS; c++) {
+      // (right under a stroke the cell volumes cannot tell a remnant from the stroke's own overhang; further from the pool
+      // than the row next to it, a trace is left to the stray rule)
+      const min = NB4[c].some(n => target.has(n)) ? 0.6 * V : rowOf(c) < BOTTOM - 1 && DEPTH <= 14 ? o.strayFraction * V : o.dropVolume;
+      if (v[c] < min || target.has(c) || held.has(c) || busy(c)) { lowSince[c] = -1; continue; }
+      if (lowSince[c] < 0) lowSince[c] = now;
+      if (now - lowSince[c] < o.lowAge || now < lowNext[c] || lowTried[c] >= o.lowTries) continue;
+      // (a trace of fluid gets a gentle tap: a real pull there would draw the pool up to meet it. Not in a deep tank,
+      // where even a little stands out as a needle.)
+      const real = v[c] >= o.remnantVolume || DEPTH > 14;
+      const I = Math.min(1, (real ? o.fetchCurrent : o.tapCurrent) * (1 + 0.2 * lowTried[c]));
+      for (let n = c + COLS, k = 0; n < NMAG; n += COLS, k++) taps.push({ c: n, delay: 0.4 * k, t: real ? 0.8 : 0.5, I });
+      lowTried[c]++; lowNext[c] = now + o.lowAgain; lowSince[c] = -1;
+      stats.repairs.total++; stats.repairs.tap++;
+    }
+  }
+
   // nothing moving: fetch what a stroke is short of, and clear away what lies where it should not
   function closedLoop(v) {
     if (now - quietSince < o.settleTime) return;
@@ -384,7 +417,9 @@ export function createSlugClock(opts = {}) {
     }
     const stray = [];
     for (let i = 0; i < POOLSIDE * COLS; i++) {
-      if (target.has(i) || v[i] < o.strayFraction * V || tries[i] >= o.maxTries) continue;
+      // (next to a stroke the cell volumes cannot tell a drop from the stroke's own overhang)
+      const near = NB4[i].some(n => target.has(n) || NB4[n].some(m => target.has(m)));
+      if (target.has(i) || v[i] < (near ? o.strayFraction * V : o.remnantVolume) || tries[i] >= o.maxTries) continue;
       // (fluid overhanging from a lit neighbour belongs to it)
       if (NB4[i].some(n => target.has(n)) && v[i] < 0.6 * V) continue;
       stray.push(i); tries[i]++; stats.repairs.total++; stats.repairs.sweep++;
@@ -393,22 +428,6 @@ export function createSlugClock(opts = {}) {
     // tap on each column drawn from takes it back
     for (const c of drawn) taps.push({ c: BOTTOM * COLS + c, t: 0.5, I: o.tapCurrent });
     drawn.clear();
-    // a drop left hanging just above the pool (held up as a needle by the far field of the digits) is taken back by a
-    // tap of the coil under it. In a deep tank a draw can leave far more than one magnet's share hanging there, up to the
-    // front glass, where the far field of the digits goes on holding it: that takes a real pull, like the rows above.
-    for (let c = (BOTTOM - 1) * COLS; c < BOTTOM * COLS; c++) {
-      const deep = DEPTH > 14;
-      if (v[c] < o.dropVolume || (v[c] > V && !deep) || tries[c] >= o.maxTries) continue;
-      taps.push({ c: c + COLS, t: deep ? 0.8 : 0.5, I: (deep ? o.fetchCurrent : o.tapCurrent) * (1 + 0.3 * tries[c]++) });
-      stats.repairs.total++; stats.repairs.tap++;
-    }
-    // fluid left hanging further above the pool is fetched down by the coil under it, which lets it go again
-    for (let c = POOLSIDE * COLS; c < (BOTTOM - 1) * COLS; c++) {
-      // (in a deep tank even a small remnant stands out as a needle, so less is left there)
-      if (v[c] < (DEPTH > 14 ? 0.1 : o.strayFraction) * V || target.has(c) || tries[c] >= o.maxTries) continue;
-      taps.push({ c: c + COLS, t: 0.6, I: o.fetchCurrent }); tries[c]++;
-      stats.repairs.total++; stats.repairs.tap++;
-    }
     if (taps.length) quietSince = now;
     // (a stray with nothing lit below goes the way a drain does; others are walked out of the way first)
     const clear = c => { for (let n = c + COLS; rowOf(n) < POOLSIDE; n += COLS) if (target.has(n)) return false; return true; };
@@ -506,7 +525,8 @@ export function createSlugClock(opts = {}) {
       state.carriers.push({ r: rowOf(near), c: colOf(near), from: at, to: next, u, kind: j.lift ? 'lift' : 'move', id: live });
     }
     jobs.length = live;
-    for (const p of taps) { put(p.c, p.I); p.t -= dt; }
+    if (volumes) sweepLow(volumes);
+    for (const p of taps) { if (p.delay > 0) p.delay -= dt; else { put(p.c, p.I); p.t -= dt; } }
     taps = taps.filter(p => p.t > 0);
     const step = o.slew * dt;
     for (let i = 0; i < NMAG; i++) {
