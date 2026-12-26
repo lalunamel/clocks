@@ -4,7 +4,8 @@ export const STYLES = {
   ferrolic: {
     name: 'Ferrolic',
     params: { Ms: 9.5e3, sigma: 0.019, induced: 1.2, poleR: 7, poleRet: 0, poolHeight: 8.5 },
-    clock: { mode: 'slug', volumePerBlob: 230, hopTime: 0.48 },
+    // span, maxClaim, fallFrom, launchGap, slew: how the slugs move (slug.js), adjustable in the settings
+    clock: { mode: 'slug', volumePerBlob: 230, hopTime: 0.48, span: 2, maxClaim: 5, fallFrom: 0.75, launchGap: 0, slew: 40 },
   },
   spiky: {
     name: 'Spiky',

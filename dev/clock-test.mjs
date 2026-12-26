@@ -291,7 +291,30 @@ if (!GRID_ARG) {
   assert.ok(dead.stats.topUps <= 3 * dead.targetCells().length, 'retries must stop');
 }
 if (!GRID_ARG) {
-// 6) magnet shapes (src/magnets.js)
+// 6) movement settings at their extremes: currents stay finite and in range, every plan ends, and with the defaults back
+// the controller lights exactly the target again
+{
+  const clock = createClock({ mode: 'slug' }), dflt = { ...clock.options };
+  const tick = () => { for (const v of clock.update(DT, null)) assert.ok(v >= 0 && v <= 1.3 + 1e-6, `current ${v}`); };
+  const finish = limit => { for (let t = 0; clock.state.moving; t += DT) { tick(); assert.ok(t < limit, 'never finishes'); } for (let k = 0; k < 15; k++) tick(); };
+  for (const o of [{ span: 1 }, { span: 6 }, { maxClaim: 1 }, { maxClaim: 12 }, { fallFrom: 0, fallBy: 0.4 }, { fallFrom: 2, fallBy: 2.4 }, { launchGap: 4 },
+    { slew: 260 }, { slew: 2.15 }, { hopTime: 0.2 }, { hopTime: 2.5 }, { span: 6, hopTime: 0.2, slew: 2.15, maxClaim: 12, launchGap: 0.1, fallFrom: 0, fallBy: 0.4 }]) {
+    Object.assign(clock.options, dflt, o);
+    clock.setTime('12:34'); finish(400);
+    clock.setTime('20:08');
+    if (o.launchGap) {
+      const lifts = clock.jobs().filter(j => j.lift).map(j => j.s0).sort((a, b) => a - b);
+      for (let k = 1; k < lifts.length; k++) assert.ok((lifts[k] - lifts[k - 1]) * clock.options.hopTime >= o.launchGap - 1e-6, 'launch gap');
+    }
+    for (let k = 0; k < 40; k++) tick();
+    Object.assign(clock.options, dflt);          // put back in the middle of a plan
+    clock.setTime('09:41'); finish(30);
+    const target = new Set(clock.targetCells());
+    for (let i = 0; i < NMAG; i++) assert.equal(clock.currents[i] > 0, target.has(i), `${JSON.stringify(o)}: coil ${i} at ${clock.currents[i]}`);
+  }
+  console.log('movement settings tests passed');
+}
+// 7) magnet shapes (src/magnets.js)
 {
   const { SHAPES, geometry, radialTable, rectTable, rectField, RADIAL, RECT } = await import('../src/magnets.js');
   // the closed form of a bar pole against a direct sum over its surface charge

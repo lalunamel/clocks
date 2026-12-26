@@ -32,10 +32,17 @@ let xray = clamp(num('xray', 0), 0, 1), power = 1;
 let hours12 = q.has('h') ? q.get('h') === '12' : localStorage.getItem('hours') === '12';
 let timeMode = q.has('time') ? 'manual' : 'live', manualTime = null, shown = null;
 const CLOCK_OV = JSON.parse(new URLSearchParams(location.search).get("c") || "{}"); // dev override of controller options
-// The settings are those of the 14 mm magnet: fluid per magnet goes with its size, travel time with the pitch (same mm/s).
+// The settings are those of the 14 mm magnet: fluid per magnet goes with its size, travel time with the pitch (same mm/s),
+// a slug's fluid with the length of stroke it fills (in cells).
 const PER_GRID = { volumePerBlob: BLOB_SCALE, hopTime: SCALE };
-const newClock = () => createClock({ mode: STYLES[settings.style].clock.mode, volumePerBlob: VOLUME * PER_GRID.volumePerBlob,
-  hopTime: HOP * PER_GRID.hopTime, ...CLOCK_OV });
+/** a setting as the controller's option(s) */
+function clockOption(key, v) {
+  if (key === 'maxClaim') return { maxClaim: Math.round(v / SCALE) };
+  if (key === 'fallFrom') return { fallFrom: v, fallBy: +(v + 0.4).toFixed(2) };     // the release takes 0.4 of a step
+  return { [key]: v * (PER_GRID[key] ?? 1) };
+}
+const newClock = () => createClock({ mode: STYLES[settings.style].clock.mode,
+  ...Object.assign({}, ...Object.entries(settings.clockOptions).map(([k, v]) => clockOption(k, v))), ...CLOCK_OV });
 let clock;
 let view = 'clock';          // 'clock' | 'freeform'
 let resume = null;           // {t, coils}: all coils off, a fresh clock in t seconds (coils: what freeform had lit)
@@ -420,9 +427,9 @@ function wake() {
 for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) addEventListener(type, wake, { passive: true });
 
 function setClockOption(key, v) {
-  if (key === 'volumePerBlob') VOLUME = v; else HOP = v;
+  if (key === 'volumePerBlob') VOLUME = v; else if (key === 'hopTime') HOP = v;
   // the running controller reads its options as it goes; a plan already under way keeps its hop time
-  if (clock) clock.options[key] = v * PER_GRID[key];
+  if (clock) Object.assign(clock.options, clockOption(key, v));
 }
 function setXray(v) { xray = clamp(+v || 0, 0, 1); $('xray').value = xray; }
 function setPower(v) {

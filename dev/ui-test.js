@@ -381,6 +381,25 @@ for (const bad of ['{"user":{"ferrolic":{"magShape":"__proto__","polarity":7}}}'
 }
 await run('localStorage.clear(); sessionStorage.clear()');
 
+// ---------------------------------------------------------------- movement settings
+await open('?instant&time=12:34');
+r = await run(`(async () => { const s = app.settings, o = () => app.clock.options;
+  const a = [o().span, o().maxClaim, o().fallFrom, o().fallBy, o().launchGap, o().slew, s.get('slew')];
+  for (const [k, v] of [['span', 3], ['maxClaim', 2], ['fallFrom', 1.2], ['launchGap', 1], ['slew', 150], ['hopTime', 0.3]]) s.set(k, v);
+  const b = [o().span, o().maxClaim, o().fallFrom, o().fallBy, o().launchGap, +o().slew.toFixed(3)];
+  app.setTime('20:08'); await T.sleep(5000);
+  const nan = (await app.solver.stats()).nan;
+  s.reset(); const c = [o().span, o().maxClaim, o().fallFrom, o().fallBy, o().launchGap, o().slew, o().hopTime];
+  app.setTime('09:41');
+  return { a, b, c, nan }; })()`);
+check('movement sliders reach the controller and reset to the defaults exactly', `${r.a}` === '2,5,0.75,1.15,0,40,32.5' && `${r.b}` === '3,2,1.2,1.6,1,8.667' && `${r.c}` === '2,5,0.75,1.15,0,40,0.48' && !r.nan, JSON.stringify(r));
+r = await run(FORMED);
+check('the clock recovers after the movement settings are put back', r.formed >= r.of - 2 && !r.stats.nan, `${r.formed}/${r.of}`);
+r = await run(`(async () => { app.settings.setStyle('spiky'); const off = document.getElementById('set-span').disabled, has = 'span' in app.clock.options; app.settings.setStyle('ferrolic');
+  return { off, has, on: !document.getElementById('set-span').disabled, span: app.clock.options.span }; })()`);
+check('slug movement rows are off in Spiky', r.off && !r.has && r.on && r.span === 2, JSON.stringify(r));
+await run('localStorage.clear(); sessionStorage.clear()');
+
 // ---------------------------------------------------------------- phone
 await size(375, 812, true);
 await open('?instant&time=12:34');

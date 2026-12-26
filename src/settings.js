@@ -35,7 +35,12 @@ const GROUPS = [
   ]],
   ['Clock', [
     ['volumePerBlob', 'Fluid per magnet', 'mm³', 130, 300, 5, 1, 'Fluid the clock aims to keep on each magnet. Applies from the next time change.'],
-    ['hopTime', 'Travel time per magnet', 's', 0.4, 1.2, 0.01, 1, 'Longer is slower. Applies from the next time change.'],
+    ['hopTime', 'Travel time per magnet', 's', 0.2, 2.5, 0.01, 1, 'Longer is slower. Very short and the fluid cannot keep up. Applies from the next time change.'],
+    ['span', 'Slug length', 'magnets', 1, 6, 1, 1, 'Magnets holding a travelling slug. 1 hands it over with no overlap, more stretches it out.'],
+    ['maxClaim', 'Fluid per slug', 'cells', 1, 12, 1, 1, 'How many cells\u2019 worth of fluid one slug takes along. Applies from the next time change.'],
+    ['fallFrom', 'Crossfade overlap', '\u00d7', 0, 2, 0.05, 1, 'How far through a step the magnet behind starts to let go, in steps. 0 lets go at once, over 1 it never quite does.'],
+    ['launchGap', 'Delay between slugs', 's', 0, 4, 0.1, 1, 'Least time between two slugs leaving the pool. Applies from the next time change.'],
+    ['slew', 'Current ramp time', 'ms', 5, 605, 2.5, 1, 'Time a coil takes to go from off to full: short is a sharp switch, long is soft.'],
   ]],
   ['Tank', [
     ['poolHeight', 'Pool level', 'mm', 6, 14, 0.5, 1, 'Height of the resting pool. Takes effect when you refill the tank.'],
@@ -43,9 +48,12 @@ const GROUPS = [
 ];
 export const SPECS = Object.fromEntries(GROUPS.flatMap(([group, rows]) => rows.map(([key, name, unit, min, max, step, scale, tip]) =>
   [key, typeof unit === 'object' ? { key, group, name, options: unit } : { key, group, name, unit, min, max, step, scale, tip }])));
-const CLOCK_KEYS = ['volumePerBlob', 'hopTime'];
+const MOVE_KEYS = ['span', 'maxClaim', 'fallFrom', 'launchGap', 'slew'];      // slug transport only
+const CLOCK_KEYS = ['volumePerBlob', 'hopTime', ...MOVE_KEYS];
+// the ramp time is shown in ms, the controller wants a slew rate (current units per second)
+SPECS.slew.to = SPECS.slew.from = v => 1300 / v;
 // shown as they are on this grid: [factor, decimals] (stored as for the 14 mm magnet)
-const ON_GRID = { volumePerBlob: [BLOB_SCALE, 0], hopTime: [SCALE, 2] };
+const ON_GRID = { volumePerBlob: [BLOB_SCALE, 0], hopTime: [SCALE, 2], maxClaim: [1 / SCALE, 0] };
 
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 const readJSON = key => { try { const d = JSON.parse(localStorage.getItem(key)); return d && typeof d === 'object' ? d : null; } catch { return null; } };
@@ -82,16 +90,20 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   let user = stored.user[style];
   const opts = {};
   const rows = {}, styleButtons = {};
+  let freeform = false;
 
   const si = key => CLOCK_KEYS.includes(key) ? opts[key] : PARAMS[key];
-  const get = key => SPECS[key].options ? si(key) : +(si(key) / SPECS[key].scale).toPrecision(10);
-  const toSI = (key, shown) => SPECS[key].options ? shown : shown * SPECS[key].scale;
-  const defaultOf = key => CLOCK_KEYS.includes(key) ? STYLES[style].clock[key]
+  const fromSI = (key, v) => SPECS[key].options ? v : SPECS[key].from ? SPECS[key].from(v) : v / SPECS[key].scale;
+  const get = key => SPECS[key].options ? si(key) : +fromSI(key, si(key)).toPrecision(10);
+  const toSI = (key, shown) => SPECS[key].options ? shown : SPECS[key].to ? SPECS[key].to(shown) : shown * SPECS[key].scale;
+  // whether this style's transport uses the option
+  const applies = key => !MOVE_KEYS.includes(key) || STYLES[style].clock.mode === 'slug';
+  const defaultOf = key => CLOCK_KEYS.includes(key) ? STYLES[style].clock[key] ?? STYLES[DEFAULT_STYLE].clock[key]
     : key === 'poolHeight' ? Math.round((STYLES[style].params.poolHeight + POOL_SHIFT) * 2) / 2 : STYLES[style].params[key] ?? DEFAULTS[key];
   const overridden = key => CLOCK_KEYS.includes(key) ? key in overrides : key in OV;
 
   function write(key, value) {             // value in SI
-    if (CLOCK_KEYS.includes(key)) { opts[key] = value; onClock(key, value); } else PARAMS[key] = value;
+    if (CLOCK_KEYS.includes(key)) { opts[key] = value; if (applies(key)) onClock(key, value); } else PARAMS[key] = value;
   }
   function save() {
     try {
@@ -123,6 +135,7 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
       const [f, places] = ON_GRID[key] ?? [1, digits];
       r.output.textContent = `${(v * f).toFixed(places)}${s.unit ? ' ' + s.unit : ''}`;
       r.row.classList.toggle('changed', Math.abs(si(key) - defaultOf(key)) > Math.abs(defaultOf(key)) * 1e-9);
+      if (CLOCK_KEYS.includes(key)) r.input.disabled = freeform || !applies(key);
     }
     for (const name in styleButtons) styleButtons[name].setAttribute('aria-pressed', String(name === style));
     const dg = (PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g;
@@ -240,6 +253,8 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     get style() { return style; },
     get open() { return !root.hidden; },
     get options() { return opts; },
-    setFreeform(on) { for (const k of CLOCK_KEYS) { rows[k].input.disabled = on; rows[k].row.closest('fieldset').classList.toggle('off', on); } },
+    setFreeform(on) { freeform = on; for (const k of CLOCK_KEYS) rows[k].row.closest('fieldset').classList.toggle('off', on); refresh(); },
+    /** the options the running style's transport takes, for a new controller */
+    get clockOptions() { return Object.fromEntries(Object.entries(opts).filter(([k]) => applies(k))); },
   };
 }

@@ -77,6 +77,8 @@ export function createSlugClock(opts = {}) {
   const o = {
     volumePerBlob: 230 * BLOB_SCALE, hopTime: 0.48 * SCALE, holdCurrent: 0.95, carryCurrent: 1.3, slew: 40,
     maxClaim: cells(5),           // cells' worth of fluid in one slug (the same length of stroke on every grid)
+    span: 2,                      // coils holding a travelling slug: the one ahead and span - 1 behind
+    launchGap: 0,                 // s, least time between two slugs leaving the pool
     drawTime: 0.5, drawGain: DRAW_GAIN, drawYield: DRAW_PRIOR, fetchCurrent: 0.65, maxExcess: 0.12, drainRounds: 2, drainTakes: 2, drainHeads: [1, 0.65, 0.08], reuse: 0.7, minReuse: 0.55,
     fallFrom: 0.75, fallBy: 1.15,  // tail release, as fractions of a hop
     level: 0.45, levelLow: 0.62, levelHigh: 1.2,   // coil trim that evens out the fluid along a stroke
@@ -236,10 +238,12 @@ export function createSlugClock(opts = {}) {
       const i = k - j.s0;
       if (i < -1 || i >= j.path.length - 1) return [];
       if (i < 0) return j.lift ? [j.path[0]] : [];
-      return [j.path[i], j.path[i + 1]];
+      return j.path.slice(Math.max(0, i - Math.max(0, o.span - 2)), i + 2);
     };
+    const gap = Math.ceil(o.launchGap / hop - 1e-6);
+    let nextLift = 0;
     for (const j of list) {
-      const first = j.lift ? 1 : 0;
+      const first = j.lift ? Math.max(1, nextLift) : 0;
       for (j.s0 = first; j.s0 < first + cells(40); j.s0++) {
         let clear = true;
         for (let k = j.s0 - 1; clear && k < j.s0 + j.path.length - 1; k++) {
@@ -251,6 +255,7 @@ export function createSlugClock(opts = {}) {
         if (clear) break;
       }
       for (let k = Math.max(0, j.s0 - 1); k < j.s0 + j.path.length - 1; k++) (occ[k] ??= []).push(...cellsAt(j, k));
+      if (j.lift && gap > 0) nextLift = j.s0 + gap;
     }
   }
 
@@ -484,12 +489,19 @@ export function createSlugClock(opts = {}) {
       const at = j.path[i], next = j.path[i + 1];
       // what is still to be picked up stays held; what has been poured stays held
       for (let k = i + 2; k <= n; k++) if (j.dark.has(j.path[k])) put(j.path[k], o.holdCurrent);
+      // a longer slug: coils further back stay on, and the release happens at the last of them
+      const back = o.span - 2, tailAt = back > 0 ? i - back : i;
+      for (let k = Math.max(0, tailAt + 1); k < i; k++) if (rowOf(j.path[k]) < POOLSIDE) put(j.path[k], o.carryCurrent);
       for (let k = 0; k < i; k++) if (j.claim.has(j.path[k])) put(j.path[k], trimmed(j.path[k]));
       put(next, j.drain && rowOf(next) >= POOLSIDE ? o.drainHeads[Math.max(0, 2 - BOTTOM + rowOf(next))] : j.lift && i === 0 ? j.first ?? o.carryCurrent : o.carryCurrent);
-      const off = ease((u - o.fallFrom) / (o.fallBy - o.fallFrom));
+      // (on a single coil, the one behind is let go as soon as the step begins)
+      const off = back < 0 ? ease(u / 0.15) : ease((u - o.fallFrom) / (o.fallBy - o.fallFrom));
       const tail = j.lift && i < 2 ? (i ? j.first : j.draw) ?? o.carryCurrent : o.carryCurrent;
       const stays = j.claim.has(at) ? trimmed(at) : 0;
-      put(at, Math.max(stays, tail * (1 - off)));
+      if (back > 0) {
+        put(at, Math.max(stays, rowOf(at) < POOLSIDE ? o.carryCurrent : tail * (1 - off)));
+        if (tailAt >= 0 && rowOf(j.path[tailAt]) < POOLSIDE) put(j.path[tailAt], o.carryCurrent * (1 - off));
+      } else put(at, Math.max(stays, tail * (1 - off)));
       const near = u < 0.5 ? at : next;
       state.carriers.push({ r: rowOf(near), c: colOf(near), from: at, to: next, u, kind: j.lift ? 'lift' : 'move', id: live });
     }
