@@ -30,6 +30,7 @@ export async function createSolver(device, opts = {}) {
   const cB = buf(W.CNX * W.CNY * 3 * 16, GPUBufferUsage.STORAGE);
   const volB = buf(NMAG * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
   const statB = buf(NY * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  const wasB = buf(NX * NY * 4, GPUBufferUsage.STORAGE), movedB = buf(NY * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
   const NT = W.TX * W.TY;
   const flagB = buf(NT * 4, GPUBufferUsage.STORAGE), prevB = buf(NT * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
   const listB = buf(NT * 4, GPUBufferUsage.STORAGE), deadB = buf(NT * 4, GPUBufferUsage.STORAGE);
@@ -56,7 +57,7 @@ export async function createSolver(device, opts = {}) {
   const mk = async (code, label) => device.createComputePipelineAsync({ label, layout: 'auto', compute: { module: device.createShaderModule({ code: walls(code), label }), entryPoint: 'main' } });
   const code = { fieldCoarse: W.fieldCoarse, fieldCoarseOther: W.fieldCoarseOther, fieldCoarseRect: W.fieldCoarseRect, fieldCoefSigned: W.fieldCoefSigned, fieldCoef: W.fieldCoef, fieldFull: W.fieldFull, classify: W.classify, argsReset: W.argsReset,
     compact: W.compact, retire: W.retire, fpass: W.fpass, down: W.down, selfField: W.selfField, midField: W.midField, bandField: W.bandField, compactCoarse: W.compactCoarse, pressure: W.pressure, accel: W.accel,
-    blurX: W.blur('x'), blurY: W.blur('y'), velocity: W.velocity, flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: W.energy };
+    blurX: W.blur('x'), blurY: W.blur('y'), velocity: W.velocity, flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: W.energy, moved: W.moved };
   [1, 2, 3, 4, 5, 6].forEach(l => code['collapse' + l] = W.collapse(W.FARW[l - 1], l < 6));
   [1, 2, 3, 4, 5].forEach(l => code['band' + l] = W.collapse(W.BAND.w[l - 1], l < 5));
   // for the demos page: the smoother with the floor it used to have (moving fluid came out dotted with it)
@@ -89,6 +90,7 @@ export async function createSolver(device, opts = {}) {
     volumes: two(i => bg('volumes', [U, S[i], volB])),
     stats: two(i => bg('stats', [U, S[i], statB])),
     energy: two(i => bg('energy', [U, S[i], Lf, Pc, prevB, enB])),
+    moved: two(i => bg('moved', [S[i], wasB, movedB])),
   };
   if (opts.demo) {
     G.blurYfloor = bg('blurYfloor', [A[1], A[2], A[0], listB]);
@@ -97,10 +99,37 @@ export async function createSolver(device, opts = {}) {
   const err = await device.popErrorScope(); if (err) throw new Error(err.message);
 
   // experiments (demos page); the defaults are the simulation as it is. smoother: 'normal' | 'floor' | 'off' (with opts.demo)
-  const options = { sleep: true, smoother: 'normal' };
+  // rest: once nothing has moved for a while, step() records no work at all until something changes. The state is left as
+  // it is, velocities included (as if time stood still for it), so volume is exact and waking cannot jump. restMove: the
+  // most any cell's height may change in one window (mm) for the window to count as quiet; restWindows: how many in a row.
+  const options = { sleep: true, smoother: 'normal', rest: opts.rest ?? false, restMove: opts.restMove ?? 0.02, restWindows: 4 };
   const currents = new Float32Array(NMAG);
   let cur = 0, fieldDirty = true, uniformField = null, hand = { x: 0, y: 0, strength: 0 }, lastKey = '';
   const uArr = new Float32Array(W.UNIFORMS.length);
+  // what would disturb resting fluid: any change of the coils, the hand, the fluid or tank parameters, or the state itself
+  const still = { resting: false, quiet: 0, since: 0, checks: 0, epoch: 0, pending: false, primed: false, move: 0, why: '', cache: {} };
+  const atWake = new Float32Array(NMAG), uWas = new Float32Array(W.UNIFORMS.length);
+  const timeless = new Set(['dt', 'fluxDt', 'umax'].map(n => W.UNIFORMS.indexOf(n)));      // (these follow the frame rate)
+  function wake(why) {
+    Object.assign(still, { resting: false, quiet: 0, since: 0, primed: false, why, cache: {} });
+    still.epoch++;
+    atWake.set(currents);
+  }
+  function watch(dt) {
+    if ((still.since += dt) < (still.checks % 2 ? 0.37 : 0.5) || still.pending) return;      // (two lengths: no aliasing with a slosh)
+    still.since = 0; still.checks++; still.pending = true;
+    const epoch = still.epoch, primed = still.primed;
+    still.primed = true;
+    readback((enc, dst) => {
+      const pass = enc.beginComputePass(); run(pass, 'moved', G.moved[cur], NY, 1); pass.end(); enc.copyBufferToBuffer(movedB, 0, dst, 0, NY * 4);
+    }, NY * 4).then(d => {
+      still.pending = false;
+      if (epoch !== still.epoch || !primed) return;
+      still.move = d.reduce((a, b) => Math.max(a, b), 0) * 1000;
+      still.quiet = still.move <= options.restMove ? still.quiet + 1 : 0;
+      if (still.quiet >= options.restWindows) still.resting = true;
+    }).catch(() => { still.pending = false; });
+  }
 
   function writeUniforms(dt, linear = 0) {
     const p = PARAMS, fluxDt = dt / p.fluxSteps;
@@ -170,22 +199,34 @@ export async function createSolver(device, opts = {}) {
     const data = new Float32Array(r.b.getMappedRange().slice(0)); r.b.unmap(); r.busy = false;
     return data;
   }
-  const reduce = (name, src, size, n) => readback((enc, dst) => {
+  const compute = (name, src, size, n) => readback((enc, dst) => {
     const pass = enc.beginComputePass(); run(pass, name, G[name][cur], n, 1); pass.end(); enc.copyBufferToBuffer(src, 0, dst, 0, size);
   }, size);
+  // (resting fluid has the same sums every time they are asked for: asked once)
+  const reduce = (name, src, size, n) => !still.resting ? compute(name, src, size, n)
+    : (still.cache[name] ??= compute(name, src, size, n)).then(d => d.slice());
 
   const api = {
     stateTexture: out,
     options,
+    /** true while step() is doing nothing because nothing moves */
+    get resting() { return still.resting; },
+    restState: () => ({ resting: still.resting, quiet: still.quiet, move: still.move, woke: still.why }),
     // the applied field itself, for the field view: per node of a COARSE-cell grid (row 0 at the top), one vec4 (Hx, Hy, Hz,
     // |H|) in A/m per sample height ZS, y up. Rewritten only when the coils or the hand magnet change.
     field: { buffer: hB, nx: W.CNX, ny: W.CNY, cell: W.COARSE * DX, z: W.ZS, version: 0 },
     simTime: 0,
     setCurrents(c) {
       let same = true; for (let i = 0; i < NMAG; i++) { const v = c[i] || 0; if (v !== currents[i]) { same = false; currents[i] = v; } }
-      if (!same) { fieldDirty = true; device.queue.writeBuffer(curB, 0, currents); }
+      if (!same) {
+        fieldDirty = true; device.queue.writeBuffer(curB, 0, currents);
+        if (still.resting || currents.some((v, i) => Math.abs(v - atWake[i]) > 1e-3)) wake('coils');
+      }
     },
-    setHand(h) { hand = { ...h }; fieldDirty = true; },
+    setHand(h) {
+      if (h.strength !== hand.strength || h.strength && (h.x !== hand.x || h.y !== hand.y)) wake('hand');
+      hand = { ...h }; fieldDirty = true;
+    },
     step(encoder, dtSeconds, passDesc) {
       const p = PARAMS;
       const want = Math.min(Math.max(dtSeconds, 0), 1 / 30) * p.timeScale;
@@ -193,8 +234,15 @@ export async function createSolver(device, opts = {}) {
       // longer and the pool edge bulged)
       const n = want > 0 ? Math.max(1, Math.ceil(want / p.dtSub - 0.05)) : 0;
       const dt = n ? want / n : p.dtSub;
-      if (poles()) fieldDirty = true;      // (before the uniforms: they depend on the shape)
+      if (poles()) { fieldDirty = true; wake('magnets'); }      // (before the uniforms: they depend on the shape)
       writeUniforms(dt);
+      if (n) {
+        if (uArr.some((v, i) => !timeless.has(i) && v !== uWas[i])) wake('parameters');
+        uWas.set(uArr);
+      }
+      if (!options.rest && still.resting) wake('option');
+      if (still.resting) { api.simTime += n * dt; return 0; }
+      if (options.rest) watch(n * dt);      // (looks at the state as the frames already submitted leave it)
       const key = [p.Ms, p.muR, p.H0].join();
       if (key !== lastKey) { fieldDirty = true; lastKey = key; }
       const pass = encoder.beginComputePass(passDesc);
@@ -223,7 +271,7 @@ export async function createSolver(device, opts = {}) {
         }
       }
       for (const s of S) device.queue.writeTexture({ texture: s }, d, { bytesPerRow: NX * 16 }, [NX, NY]);
-      cur = 0; fieldDirty = true; api.simTime = 0; clearT();
+      cur = 0; fieldDirty = true; api.simTime = 0; clearT(); wake('reset');
       writeUniforms(PARAMS.dtSub);
     },
     async readVolumes() { return reduce('volumes', volB, NMAG * 4, NMAG); },
@@ -242,11 +290,11 @@ export async function createSolver(device, opts = {}) {
     writeHeight(hmm) {
       const d = new Float32Array(NX * NY * 4); for (let k = 0; k < NX * NY; k++) d[4 * k] = PARAMS.hFilm + Math.max(hmm[k], 0) * 1e-3;
       for (const s of S) device.queue.writeTexture({ texture: s }, d, { bytesPerRow: NX * 16 }, [NX, NY]);
-      cur = 0; clearT();
+      cur = 0; clearT(); wake('height');
     },
     // artificially uniform applied field: magnetisation M (A/m), restoring gradient G (Pa/m). null restores the magnets.
     setUniformField(f) {
-      uniformField = f; fieldDirty = true;
+      uniformField = f; fieldDirty = true; wake('field');
       if (!f) return;
       for (const [t, v] of [[Pc, [0, -f.G * 1e-3, 0, 0]], [Mc, [f.M, 0, 0, 0]]]) {
         const d = new Float32Array(NX * NY * 4); for (let k = 0; k < NX * NY; k++) d.set(v, 4 * k);

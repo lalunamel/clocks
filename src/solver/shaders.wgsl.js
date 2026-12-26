@@ -588,3 +588,17 @@ export const stats = `${U}
   }
   r[g.x] = vec4f(s, mh, mv, bad);
 }`;
+
+// resting (solver.js, option rest): how far the height has moved anywhere since this was last run, per row (m)
+export const moved = `
+@group(0) @binding(0) var S: texture_2d<f32>;
+@group(0) @binding(1) var<storage,read_write> was: array<f32>;
+@group(0) @binding(2) var<storage,read_write> r: array<f32>;
+@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g: vec3u) {
+  var m = 0.0; let w = textureDimensions(S).x;
+  for (var i = 0u; i < w; i++) {
+    let h = textureLoad(S, vec2u(i, g.x), 0).x; let k = g.x*w + i;
+    m = max(m, abs(h - was[k])); was[k] = h;
+  }
+  r[g.x] = m;
+}`;

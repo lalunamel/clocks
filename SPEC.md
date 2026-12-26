@@ -207,3 +207,12 @@ Five scenes on one solver, always in the 19x9, 10 mm tank: film and sleeping til
 glass stiffness, acceleration smoothing. Only the chosen scene is simulated. `createSolver(device, {demo: true})` adds
 `options.sleep` and `options.smoother` ('normal' | 'floor' | 'off'); the defaults are the simulation as it is.
 `dev/identity.html` checks that the default simulation is unchanged bit for bit.
+
+## Resting (`?rest=1`; off by default)
+Still fluid is left alone: once the most any cell's height has changed in a window (about 0.4 s of fluid time) stays under
+`restMove` (20 um) for four windows running, `solver.step` records no work and main.js stops redrawing while camera, coils
+and view are unchanged too (only the dither would differ). The state is kept as it is, velocities included, so volume is
+exact and nothing jumps. It wakes on any change of the coils (over 0.001), the hand magnet, a parameter, or the state.
+Whole tank only, not tile by tile: closing faces around moving fluid would change how it moves.
+What it can freeze: motion slower than about 40 um/s. Seen: a last pool hump still levelling (under 0.2 mm), a 1 mm^3
+droplet that would have drained into the film, a dry patch in the pool that would have closed a minute later.

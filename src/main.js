@@ -221,7 +221,8 @@ async function init() {
   context.configure({ device, format, alphaMode: 'opaque' });
 
   const [{ createSolver }, { createRenderer }] = await Promise.all([import('./solver.js'), import('./renderer.js')]);
-  solver = await createSolver(device);
+  // ?rest=1: still fluid is left alone (no solver work, and no redraw while the picture would be the same)
+  solver = await createSolver(device, { rest: q.get('rest') === '1' });
   renderer = await createRenderer(device, canvas, format);
   resize();
 
@@ -518,6 +519,19 @@ function stepFor(real) {
   return dt;
 }
 
+// With the fluid at rest, the picture is that of the last frame if nothing that goes into it has changed (all but the
+// dither, a last-bit noise that then stands still). The canvas keeps showing what it was last given.
+let drawn = '';
+function samePicture() {
+  if (!solver.resting) { drawn = ''; return false; }
+  const n = v => v.toFixed(5);
+  const key = [n(camera.yaw), n(camera.pitch), n(camera.dist), ...camera.target.map(n), xray, level, canvas.width, canvas.height,
+    solver.field.version, scaled.join(), JSON.stringify(fieldOptions())].join('|');
+  const same = key === drawn;
+  drawn = key;
+  return same;
+}
+
 function frame(now) {
   raf = requestAnimationFrame(frame);
   if (inFlight >= 2) return;                       // never let the GPU queue build up
@@ -552,7 +566,7 @@ function frame(now) {
   solver.setCurrents(scaled);
   const encoder = device.createCommandEncoder();
   solver.step(encoder, dt);
-  renderer.render(encoder, context.getCurrentTexture().createView(), {
+  if (!samePicture()) renderer.render(encoder, context.getCurrentTexture().createView(), {
     stateTexture: solver.stateTexture, fieldBuffer: solver.field.buffer, fieldVersion: solver.field.version, currents: scaled, camera, xray, time: simTime, quality: LEVELS[level][1],
     field: fieldOptions(),
   });

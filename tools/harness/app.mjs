@@ -3,7 +3,7 @@ import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath }
 
 const PAGE_JS = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'page.js'), 'utf8');
 export const DEFAULT_STYLE = 'ferrolic';
-const QUERY_KEYS = ['depth', 'grid', 'style', 'mode', 'p', 'c', 'vol', 'hop', 'time', 'h', 'yaw', 'pitch', 'zoom', 'xray', 'field'];
+const QUERY_KEYS = ['depth', 'grid', 'style', 'mode', 'p', 'c', 'vol', 'hop', 'time', 'h', 'yaw', 'pitch', 'zoom', 'xray', 'field', 'rest'];
 
 /** 'depth=20&grid=31x15&magShape=pot' -> object */
 export const parseSet = s => Object.fromEntries(new URLSearchParams(s ?? ''));
