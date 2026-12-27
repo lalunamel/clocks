@@ -312,6 +312,20 @@ for (const bad of ['not json{', 'null', '[1,2]', '{"sigma":1e9,"drag":"x","__pro
   r = await run(`(async () => { await T.pass(0.3); return { ready: app.ready, v: ['sigma', 'drag', 'g', 'H0'].map(k => app.settings.get(k)) }; })()`);
   check(`bad stored data ignored: ${bad.slice(0, 20)}`, r.ready && `${r.v}` === '19,15,9.81,100', JSON.stringify(r));
 }
+// 12 / 24 hour button: the display changes, and the choice is kept
+await run('localStorage.clear()');
+const HOURS = `({ time: app.clock.state.time, button: document.getElementById('hours').textContent, stored: localStorage.getItem('hours') })`;
+await open('?instant&time=15:08');
+const h24 = await run(HOURS);
+await run(`document.getElementById('hours').click()`);
+const h12 = await run(HOURS);
+await open('?instant&time=15:08');
+const kept = await run(HOURS);
+await run(`document.getElementById('hours').click()`);
+const back = await run(HOURS);
+check('12/24 hour button changes the display and is saved', h24.time === '15:08' && h24.button === '24h' && h12.time === '3:08' && h12.button === '12h' && h12.stored === '12'
+  && kept.time === '3:08' && kept.button === '12h' && back.time === '15:08' && back.stored === '24', JSON.stringify({ h24, h12, kept, back }));
+await run('localStorage.clear()');
 }
 
 async function styles(E) {
