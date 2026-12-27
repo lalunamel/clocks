@@ -173,12 +173,12 @@ An earlier second look ("Spiky", one blob per magnet with its own transport) was
   with 3 % more current and a digit needs 0.75 (not 0.7) of its share to be given nothing from the pool; drains start at a quarter too much (not an eighth), so that the coils come to rest
   about as often as before (`slug.js`).
   `?wetting=old` is the contact line and the controller as they were, bit for bit.
+  A lone colon dot over 1.8 magnets' fluid is still let down whatever the total (`fatDot`): at 31x15 it stood at 370 mm^3 for 130.
 * The induced-magnetisation term is gated to where the applied M/Ms at the glass exceeds 0.6..0.85 (a holding coil). Ungated, it
   froze columns into needles in weak far fields and stopped blobs following the next coil.
 * Known limits: 2 mm^3 droplets thin away into a sub-threshold film; some drops stay levitated as needles by the far field of
   lit coils.
 * Measuring: `dev/bench.sh drop|hop|draw|seq|col|probe|group|lift|start|change|run` (deterministic, no renderer).
-  A lone colon dot over 1.8 magnets' fluid is still let down whatever the total (`fatDot`): at 31x15 it stood at 370 mm^3 for 130.
 
 ## Tank depth (`config.DEPTH`, Settings > Tank; `?depth=`)
 * 4..20 mm between the glasses, default 10. Read once at module load (URL, then `localStorage['ferrofluid.tank']`); the
