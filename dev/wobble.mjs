@@ -1,6 +1,6 @@
 // The sway after a change. node dev/wobble.mjs [set] [seconds] : forms 11:11 (four "1"s), then follows the sideways position
 // of the four bases, the kinetic energy and the coil currents from the moment the slugs are done, first with the controller
-// running and then again with the currents frozen (opts: live=0|frozen=0 to leave one out; time=12:34).
+// running and then again with the currents frozen (set keys: only=live or only=frozen; time=12:34).
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 import { connect } from '../tools/harness/daemon-client.mjs';
 import { serve } from '../tools/harness/server.mjs';
