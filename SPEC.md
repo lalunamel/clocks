@@ -170,7 +170,8 @@ An earlier second look ("Spiky", one blob per magnet with its own transport) was
   80 to 400 um. There the pool's edge is free: a hole closes within a second, a heap spreads across the floor in 12..20 s,
   and the pool stays one level body through the draws instead of several lumps with bare floor. The band depends only on
   the cell's height, so the pressure is still the gradient of an energy. It holds the pool a little, so draws are asked
-  with 3 % more current and a digit needs 0.75 (not 0.7) of its share to be given nothing from the pool (`slug.js`).
+  with 3 % more current and a digit needs 0.75 (not 0.7) of its share to be given nothing from the pool; drains start at a quarter too much (not an eighth), so that the coils come to rest
+  about as often as before (`slug.js`).
   `?wetting=old` is the contact line and the controller as they were, bit for bit.
 * The induced-magnetisation term is gated to where the applied M/Ms at the glass exceeds 0.6..0.85 (a holding coil). Ungated, it
   froze columns into needles in weak far fields and stopped blobs following the next coil.

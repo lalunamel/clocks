@@ -80,8 +80,9 @@ export function createSlugClock(opts = {}) {
     span: 2,                      // coils holding a travelling slug: the one ahead and span - 1 behind
     launchGap: 0,                 // s, least time between two slugs leaving the pool
     // (the wetted floor holds the pool a little: a draw brings up less, so it is asked for with more current, and a digit
-    // needs a fuller share before it is given nothing from the pool; ?wetting=old: as before)
-    drawTime: 0.5, drawGain: DRAW_GAIN * (OLD_WETTING ? 1 : 1.03), drawYield: DRAW_PRIOR, fetchCurrent: 0.65, maxExcess: 0.12, drainRounds: 2, drainTakes: 2, drainHeads: [1, 0.65, 0.08],
+    // needs a fuller share before it is given nothing from the pool; and a quarter too much on the display is let be, since
+    // each drain sets the coils going again; ?wetting=old: as before)
+    drawTime: 0.5, drawGain: DRAW_GAIN * (OLD_WETTING ? 1 : 1.03), drawYield: DRAW_PRIOR, fetchCurrent: 0.65, maxExcess: OLD_WETTING ? 0.12 : 0.25, drainRounds: 2, drainTakes: 2, drainHeads: [1, 0.65, 0.08],
     reuse: OLD_WETTING ? 0.7 : 0.75, minReuse: OLD_WETTING ? 0.55 : 0.6,
     fallFrom: 0.75, fallBy: 1.15,  // tail release, as fractions of a hop
     level: 0.45, levelLow: 0.62, levelHigh: 1.2,   // coil trim that evens out the fluid along a stroke

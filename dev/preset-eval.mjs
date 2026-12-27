@@ -40,7 +40,7 @@ try {
         }
         const e = await app.solver.energy();
         const I = __ff.currents, dI = Math.max(...I.map((v, i) => Math.abs(v - last[i]))); last = Float32Array.from(I);
-        s.push({ x, kin: e.kin, dI, moving: app.clock.state.moving });
+        s.push({ x, kin: e.kin, dI, moving: app.clock.state.moving, rep: { ...app.clock.stats.repairs } });
         await __ff.run(6);
       }
       const v = await __ff.orig.readVolumes(), m = await __ff.measure(), roughness = m.roughness;
@@ -55,7 +55,10 @@ try {
     let calm = null;
     for (let k = 70; k >= 0 && quiet(k); k -= 1) calm = k / 10;
     const m = r.m;
-    const row = { time, calm, sway: [0, 1, 2, 3, 5, 7].map(t => +sway(t * 10).toFixed(2)), kin: [0, 1, 2, 3, 5].map(t => +s[t * 10].kin.toFixed(2)),
+    // what kept it from being calm: the last second a coil changed, the last the fluid swayed, the repairs after the slugs
+    const lastDI = (s.reduce((a, q, k) => q.dI >= 0.02 ? k : a, -1)) / 10, lastSway = (s.reduce((a, q, k) => k <= 70 && sway(k) >= 0.1 ? k : a, -1)) / 10;
+    const repairs = Object.fromEntries(Object.entries(s.at(-1).rep).map(([k, v]) => [k, v - s[0].rep[k]]).filter(([, v]) => v));
+    const row = { time, calm, lastDI, lastSway, repairs, sway: [0, 1, 2, 3, 5, 7].map(t => +sway(t * 10).toFixed(2)), kin: [0, 1, 2, 3, 5].map(t => +s[t * 10].kin.toFixed(2)),
       miss: m.missing.length, thin: m.thin.length, rem: Math.round(r.rem), strays: m.strays, grain: Math.round(grain), min: Math.round(m.blobMin), med: Math.round(m.blobMed), max: Math.round(m.blobMax),
       colon: r.colon.map(Math.round), rough: +m.roughness.toFixed(1), maxH: +m.maxH.toFixed(1), dur: +r.dur.toFixed(1), nan: m.nan };
     rows.push(row);
