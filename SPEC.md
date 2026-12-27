@@ -278,10 +278,10 @@ exactly as it comes (the values are not recomputed).
 | Magnetism | particle concentration, and with it Ms, muR, density, film viscosity (`src/fluid.js`) | -100..100: from the look's to 0.85 or 2 vol % (standard: a tenth up) |
 | Surface tension | sigma (not the wetting angle: raised with it, the colon's dots got no fluid) | 80..130 % |
 | Thickness | drag in proportion, viscosity with its square root, at most 27 mm2/s | 70..150 % |
-| Speed | time speed and travel time per magnet (half each), current ramp, delay between slugs when slow | 50..130 % |
+| Speed | time speed and travel time per magnet (half each), current ramp, delay between slugs when slow | 50..120 % |
 | Slug length | span and fluid per slug, longer only | 0..2 steps |
 | Blob size | fluid per magnet (one value) | 200..265 mm3 |
-| Total fluid | pool level (one value) | 8.5..16 mm |
+| Total fluid | pool level (one value) | 8.5..13 mm |
 
 The ranges are what `dev/settings-ends.mjs preset 'label:magnetism=100&tension=130'` passes (full tank unless `TANK=digit`):
 no NaN, broken surface or unfed cell, at most ten thin cells. `dev/settings-overlap.mjs` measures which values do nearly

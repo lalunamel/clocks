@@ -21,13 +21,13 @@ const GROUPS = [
     ['thickness', 'Thickness', '%', 70, 150, 5, 1, 'Thin splashes and wobbles. Thick oozes and settles without a ripple.'],
   ]],
   ['Movement', [
-    ['speed', 'Speed', '%', 50, 130, 5, 1, 'The pace of everything: how fast drops travel to their places and how fast the fluid flows and settles.'],
+    ['speed', 'Speed', '%', 50, 120, 5, 1, 'The pace of everything: how fast drops travel to their places and how fast the fluid flows and settles.'],
     ['slug', 'Slug length', 'magnets', 0, 2, 1, 1, 'How long the travelling streams are: single drops, or long pours. Applies from the next time change.'],
     ['volumePerBlob', 'Blob size', 'mm\u00b3', 200, 265, 5, 1, 'How fat each dot and stroke is. Applies from the next time change.'],
   ]],
   ['Tank', [
     ['magShape', 'Pole shape', SHAPES],
-    ['poolHeight', 'Total fluid', 'mm', 8.5, 16, 0.5, 1, 'How much ferrofluid is in the tank, and the level it rests at. Takes effect when you refill the tank.'],
+    ['poolHeight', 'Total fluid', 'mm', 8.5, 13, 0.5, 1, 'How much ferrofluid is in the tank, and the level it rests at. Takes effect when you refill the tank.'],
   ]],
 ];
 // The physics and controller values under the panel's sliders (config.js PARAMS and the clock's options). No controls;
