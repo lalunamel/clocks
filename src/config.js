@@ -15,8 +15,9 @@ export const GLASS_ZONE = Math.min(2, DEPTH * 20 / 100);             // mm below
 export const POOL_SHIFT = DEPTH < 10 ? (10 - DEPTH) * 0.7 : (10 - DEPTH) * 0.15;                    // mm
 export const DRAW_PRIOR = POOL_FILL / (10 - 1.8) * (1 + 0.015 * Math.max(0, DEPTH - 10));
 export const DRAW_GAIN = 1 - 0.025 * Math.max(0, DEPTH - 12);      // and in a very deep one the draws are made gentler
-// ?feedback=far: an experiment in the self-field for steep surfaces (SPEC.md, "Steep surfaces"). Off by default.
-export const FEEDBACK = QUERY.get('feedback') === 'far';
+// The self-field's correction for steep surfaces (SPEC.md, "Steep surfaces") follows PARAMS.farField, which the style sets.
+// ?feedback=far forces it on and ?feedback=off forces it off, whatever the style.
+export const FEEDBACK = ['far', 'off'].find(v => v === QUERY.get('feedback')) ?? null;
 // Magnet grids over the same panel. A finer grid has geometrically similar magnets: every length of a magnet (pole radius,
 // standoff, return pole, cup ring) is in proportion to the pitch, at the same pole strength (the same iron in saturation).
 // So the field pattern is the same, smaller: it pulls harder close by and reaches less far.
@@ -76,6 +77,7 @@ export const PARAMS = {
   wetRef: 2e-4,        // m, mobile thickness above which a face is fully wet
   glassA: 200,          // Pa per mm^2, front-glass penalty
   selfScale: 1,        // diagnostic multiplier on the self field
+  farField: 0,         // 1: the saturated self-field kernel at long range too (on in the Ferrolic style)
   mbFrac: 0.88,        // magnetisation (fraction of Ms) that converts surface charge back into charge height in the near field
   induced: 3.0,         // strength of the induced-magnetisation term (1 = second-order theory for a linear fluid at lambdaC)
   indSat: 6,           // saturation of (|k|h)^2 in that term

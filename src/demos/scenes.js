@@ -89,6 +89,7 @@ const shape = {
   },
   setup(ctx) {
     const st = shape.state;
+    PARAMS.farField = 0;      // this comparison was set up without the clock's steep-surface correction
     PARAMS.magShape = st[st.side]; PARAMS.polarity = st.checker ? 'alternate' : 'alike';
     shape.field = st.field;
     ctx.solver.reset(LIT.map(([r, c]) => blobAt(r, c, 230)));
@@ -183,6 +184,7 @@ const glass = {
     const base = { ...PARAMS };
     Object.assign(PARAMS, atConcentration(base, GLASS.conc, CONCENTRATION.ferrolic));
     PARAMS.glassA = glass.state.stiffness;
+    PARAMS.farField = 0;      // (a 6 % fluid, set up without the clock's steep-surface correction)
     ctx.solver.reset([blobAt(GLASS.row, GLASS.col, GLASS.volume)]);
     glass.profile = null; glass.peak = 0;
   },

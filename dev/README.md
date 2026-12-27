@@ -18,6 +18,7 @@ or a new test failure. Results: `dev/out/check/summary.txt`, `sheet.png` (one pi
 `--set` takes `depth`, `grid`, `style`, `p={...}`, `c={...}` and every row of the settings panel by its key
 (`magShape`, `polarity`, `conc`, `surfactant`, `span`, `slew`, `hopTime`, `poolHeight`, ...), in the panel's units.
 With `--set`, readings are compared with a baseline made with the same `--set`, if there is one.
+`feedback=off` or `far` forces the steep-surface correction off or on (by default Ferrolic has it, Spiky not).
 
 `full` also runs `rosensweig`: the solver against a published experiment on a flat layer (critical field, spike height,
 volume). The whole study is `node dev/rosensweig.mjs 'job=threshold' 'job=curve&induced=1' ...`; set-up, field

@@ -326,6 +326,13 @@ const back = await run(HOURS);
 check('12/24 hour button changes the display and is saved', h24.time === '15:08' && h24.button === '24h' && h12.time === '3:08' && h12.button === '12h' && h12.stored === '12'
   && kept.time === '3:08' && kept.button === '12h' && back.time === '15:08' && back.stored === '24', JSON.stringify({ h24, h12, kept, back }));
 await run('localStorage.clear()');
+// the steep-surface correction: on in the app, off with ?feedback=off (what the solver last ran)
+const FAR = `(async () => { await T.warp(0.3); return app.solver.farField; })()`;
+await open(`?instant&time=00:08&${ONE}`);
+const farOn = await run(FAR);
+await open(`?instant&time=00:08&feedback=off&${ONE}`);
+const farOff = await run(FAR);
+check('steep-surface correction on by default, off with ?feedback=off', farOn === true && farOff === false, JSON.stringify({ farOn, farOff }));
 }
 
 async function styles(E) {
