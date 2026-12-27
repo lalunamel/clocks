@@ -5,7 +5,7 @@ export const COARSE = 4, CNX = NX / COARSE, CNY = NY / COARSE;
 export const ZS = [0, 2, 4, 7]; // mm: heights at which the applied field is sampled, then fitted by a cubic in h
 
 export const UNIFORMS = ['nx','ny','dx','dt', 'rho','sigma','drhog','selfK', 'hstar','contactC','glassH','glassA',
-  'drag0','filmNu','nu','umax', 'satK','mref','Ms','lang', 'w1','w2','w3','w4', 'w5','wlap','H0','handS', 'handX','handY','linear','fluxDt', 'deepH','invMb2','kap','s0', 'mb','contactM','indLo','indHi', 'glassZ','hsDrag', 'backK','alt','allAwake'];
+  'drag0','filmNu','nu','umax', 'satK','mref','Ms','lang', 'w1','w2','w3','w4', 'w5','wlap','H0','handS', 'handX','handY','linear','fluxDt', 'deepH','invMb2','kap','s0', 'mb','contactM','indLo','indHi', 'glassZ','hsDrag', 'backK','alt','allAwake', 'restN','restEps','restBig','restLearn','stir','peek'];
 
 const U = `struct U { ${UNIFORMS.map(n => n + ':f32').join(', ')} };
 @group(0) @binding(0) var<uniform> u: U;
@@ -150,24 +150,85 @@ const SPARSE_MAIN = `@compute @workgroup_size(8,8) fn main(@builtin(workgroup_id
 
 // flags: 1 = wet; 2,4,8,16 = wet within MARGIN cells of the left, right, top, bottom edge (only then is that neighbour woken)
 const MARGIN = 4;
+// ---- resting tiles (SPEC.md, "Resting") ----
+// Per tile, calm = self-field intervals gone by since it last moved. Height alone tells: resting fluid keeps currents
+// along its contact lines that move nothing. Contact lines also breathe (tens of um, a second or two), so for the first
+// restLearn intervals after it moved a tile's cells each take note of the range of heights they pass through; from then
+// on it moves when a cell goes restEps beyond that range (creep, levelling, anything arriving). A range wider than
+// restBig is no breathing: the tile has not stopped.
+// A body of fluid rests only as a whole: tiles are linked where fluid touches their shared edge, and a group of linked
+// tiles is simulated while any of them, or a tile next to one, has been calm for fewer than restN. So no face between a
+// resting tile and a simulated one has fluid on either side: it would carry nothing anyway.
 export const classify = `${U}
+const LINK = 4.0e-5;
 @group(0) @binding(1) var S: texture_2d<f32>;
 @group(0) @binding(2) var<storage,read_write> flags: array<u32>;
+@group(0) @binding(3) var<storage,read_write> calm: array<u32>;
+@group(0) @binding(4) var<storage,read_write> range_: array<vec2f>;  // per cell: the lowest and highest it was while the tile learnt
 var<workgroup> wet: atomic<u32>;
+var<workgroup> off: atomic<u32>;
+var<workgroup> was: u32;       // the tile's calm as it was
+var<workgroup> anew: u32;
 @compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) g: vec3u, @builtin(workgroup_id) w: vec3u, @builtin(local_invocation_index) li: u32, @builtin(local_invocation_id) l: vec3u) {
-  if (textureLoad(S, vec2i(g.xy), 0).x - u.hstar > 1.0e-5) {   // under 10 um the film is held by drag and wetting; it keeps its volume and wakes when fluid comes near
+  let t = w.y*${TX}u + w.x;
+  if (li == 0u) { was = calm[t]; }
+  let c0 = workgroupUniformLoad(&was);
+  let h = textureLoad(S, vec2i(g.xy), 0).x; let k = g.y*u32(u.nx) + g.x;
+  if (h - u.hstar > 1.0e-5) {   // under 10 um the film is held by drag and wetting; it keeps its volume and wakes when fluid comes near
     var b = 1u;
     if (l.x < ${MARGIN}u) { b |= 2u; } if (l.x >= ${8 - MARGIN}u) { b |= 4u; }
     if (l.y < ${MARGIN}u) { b |= 8u; } if (l.y >= ${8 - MARGIN}u) { b |= 16u; }
+    if (h - u.hstar > LINK) {      // deep enough to carry anything across an edge: left, right, top, bottom
+      if (l.x == 0u) { b |= 32u; } if (l.x == 7u) { b |= 64u; }
+      if (l.y == 0u) { b |= 128u; } if (l.y == 7u) { b |= 256u; }
+    }
     atomicOr(&wet, b);
   }
+  var m = range_[k];
+  if (u.restN < 0.5 || c0 < u32(u.restLearn)) {
+    // (diagnostics look without counting: peek)
+    if (u.peek < 0.5) { m = vec2f(min(m.x, h), max(m.y, h)); }
+    if (m.y - m.x > u.restBig) { atomicOr(&off, 1u); }
+  } else if (h > m.y + u.restEps || h < m.x - u.restEps) { atomicOr(&off, 1u); }
   workgroupBarrier();
-  if (li == 0u) { flags[w.y*${TX}u + w.x] = atomicLoad(&wet); }
+  if (li == 0u) {
+    flags[t] = atomicLoad(&wet);
+    var c = c0;
+    if (u.stir > 0.5 || atomicLoad(&off) != 0u) { c = 0u; } else if (u.peek < 0.5) { c = min(c + 1u, 1000000u); }
+    calm[t] = c; anew = select(0u, 1u, c == 0u);
+  }
+  if (workgroupUniformLoad(&anew) == 1u) { m = vec2f(h); }
+  range_[k] = m;
+}`;
+
+// Coils: a changed current stirs every tile its field reaches (beyond the fade of the coarse field there is none; the
+// margin covers the tile's size and the spline that spreads the coarse grid). latch then keeps the current it was.
+const COILS = `
+@group(0) @binding(1) var<storage,read> cur: array<f32>;
+@group(0) @binding(2) var<storage,read_write> was: array<f32>;`;
+const changed = i => `abs(cur[${i}] - was[${i}]) > 1.0e-3`;
+export const stir = `${U}${COILS}
+@group(0) @binding(3) var<storage,read_write> calm: array<u32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  let t = g.x; if (t >= ${TX * TY}u) { return; }
+  let dxm = u.dx*1000.0;
+  let pos = vec2f((f32(t % ${TX}u)*8.0 + 4.0 - u.nx*0.5)*dxm, (u.ny*0.5 - (f32(t / ${TX}u)*8.0 + 4.0))*dxm);
+  for (var i = 0u; i < ${COLS * ROWS}u; i++) {
+    if (${changed('i')}) {
+      let m = vec2f((f32(i % ${COLS}u) - ${f((COLS - 1) / 2)})*${f(PITCH)}, (${f((ROWS - 1) / 2)} - f32(i / ${COLS}u))*${f(PITCH)});
+      if (distance(pos, m) < ${f(42 * SCALE + 6)}) { calm[t] = 0u; return; }
+    }
+  }
+}`;
+export const latch = `${COILS}
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  let i = g.x; if (i >= ${COLS * ROWS}u) { return; }
+  if (${changed('i')}) { was[i] = cur[i]; }
 }`;
 
 export const argsReset = `
 @group(0) @binding(0) var<storage,read_write> args: array<u32>;
-@compute @workgroup_size(1) fn main() { for (var i = 0u; i < 9u; i++) { args[i] = select(1u, 0u, i % 3u == 0u); } }`;
+@compute @workgroup_size(1) fn main() { for (var i = 0u; i < 9u; i++) { args[i] = select(1u, 0u, i % 3u == 0u); } args[9] = 0u; }`;
 
 export const compact = `${U}
 @group(0) @binding(1) var<storage,read> flags: array<u32>;
@@ -175,6 +236,23 @@ export const compact = `${U}
 @group(0) @binding(3) var<storage,read_write> list: array<u32>;
 @group(0) @binding(4) var<storage,read_write> dead: array<u32>;
 @group(0) @binding(5) var<storage,read_write> args: array<atomic<u32>>;
+@group(0) @binding(6) var<storage,read> calm: array<u32>;
+@group(0) @binding(7) var<storage,read> group_: array<u32>;       // of the interval before
+@group(0) @binding(8) var<storage,read_write> next: array<u32>;
+// The calm of the group a tile is in: the least of its own surroundings' and of what its linked neighbours had an interval
+// ago, plus that interval. It travels a tile per interval (0.4 m/s), far faster than any fluid.
+fn calmOf(c: vec2i) -> u32 {
+  var g = 1000000u;
+  for (var y = max(c.y - 1, 0); y <= min(c.y + 1, ${TY - 1}); y++) {
+    for (var x = max(c.x - 1, 0); x <= min(c.x + 1, ${TX - 1}); x++) { g = min(g, calm[y*${TX} + x]); }
+  }
+  let t = c.y*${TX} + c.x; let f = flags[t];
+  if (c.x > 0 && ((f & 32u) | (flags[t - 1] & 64u)) != 0u) { g = min(g, group_[t - 1] + 1u); }
+  if (c.x < ${TX - 1} && ((f & 64u) | (flags[t + 1] & 32u)) != 0u) { g = min(g, group_[t + 1] + 1u); }
+  if (c.y > 0 && ((f & 128u) | (flags[t - ${TX}] & 256u)) != 0u) { g = min(g, group_[t - ${TX}] + 1u); }
+  if (c.y < ${TY - 1} && ((f & 256u) | (flags[t + ${TX}] & 128u)) != 0u) { g = min(g, group_[t + ${TX}] + 1u); }
+  return g;
+}
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
   let t = g.x; if (t >= ${TX * TY}u) { return; }
   let c = vec2i(i32(t % ${TX}u), i32(t / ${TX}u));
@@ -187,10 +265,21 @@ export const compact = `${U}
       if ((flags[q.y*${TX} + q.x] & need) == need) { a = 1u; }
     }
   }
+  var group = 1000000u;
+  if (a != 0u) {
+    group = calmOf(c);
+    if (u.restN > 0.5 && u.linear < 0.5 && u.allAwake < 0.5 && group >= u32(u.restN)) { a = 0u; atomicAdd(&args[9], 1u); }
+  }
+  next[t] = group;
   if (a != 0u) { list[atomicAdd(&args[0], 1u)] = t; }
   else if (prev[t] != 0u) { dead[atomicAdd(&args[3], 1u)] = t; }
   prev[t] = a;
 }`;
+
+export const keepGroups = `
+@group(0) @binding(0) var<storage,read> next: array<u32>;
+@group(0) @binding(1) var<storage,read_write> group_: array<u32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) { if (g.x < ${TX * TY}u) { group_[g.x] = next[g.x]; } }`;
 
 // half-grid tiles (2x2 fine tiles) for the mid-range field
 export const compactCoarse = `
@@ -663,17 +752,3 @@ export const energyWet = o => put(put(put(energy,
   'fn h_(p: vec2i)', floorFn(o) + 'fn h_(p: vec2i)'),
   'let x = max(m, 0.0)/u.contactM;', 'let fl = floorAt(p.y); let x = max(m, 0.0)/fl.y;'),
   'u.contactC*u.contactM*2.7182818*', 'u.contactC*u.contactM*fl.x*2.7182818*');
-
-// resting (solver.js, option rest): how far the height has moved anywhere since this was last run, per row (m)
-export const moved = `
-@group(0) @binding(0) var S: texture_2d<f32>;
-@group(0) @binding(1) var<storage,read_write> was: array<f32>;
-@group(0) @binding(2) var<storage,read_write> r: array<f32>;
-@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) g: vec3u) {
-  var m = 0.0; let w = textureDimensions(S).x;
-  for (var i = 0u; i < w; i++) {
-    let h = textureLoad(S, vec2u(i, g.x), 0).x; let k = g.x*w + i;
-    m = max(m, abs(h - was[k])); was[k] = h;
-  }
-  r[g.x] = m;
-}`;

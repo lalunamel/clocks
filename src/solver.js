@@ -35,12 +35,15 @@ export async function createSolver(device, opts = {}) {
   const cB = buf(W.CNX * W.CNY * 3 * 16, GPUBufferUsage.STORAGE);
   const volB = buf(NMAG * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
   const statB = buf(NY * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
-  const wasB = buf(NX * NY * 4, GPUBufferUsage.STORAGE), movedB = buf(NY * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+  // resting tiles (shaders.wgsl.js): intervals each tile has been calm, the heights it is compared with, the coils as last looked at
+  const calmB = buf(W.TX * W.TY * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC), refB = buf(NX * NY * 8, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  const coilB = buf(NMAG * 4, GPUBufferUsage.STORAGE);
+  const groupB = buf(W.TX * W.TY * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST), nextB = buf(W.TX * W.TY * 4, GPUBufferUsage.STORAGE);
   const NT = W.TX * W.TY;
   const flagB = buf(NT * 4, GPUBufferUsage.STORAGE), prevB = buf(NT * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
   const listB = buf(NT * 4, GPUBufferUsage.STORAGE), deadB = buf(NT * 4, GPUBufferUsage.STORAGE);
   const clistB = buf(NT, GPUBufferUsage.STORAGE);
-  const argB = buf(36, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
+  const argB = buf(40, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC);
   const enB = buf(NY * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
   // the pole tables: round poles in discB (the hand magnet keeps the style's disc there when the grid's poles are square)
   let poleKey = '', rectangular = false, backK = 1;
@@ -62,8 +65,8 @@ export async function createSolver(device, opts = {}) {
   const walls = c => opts.mirror ? c.replace(/if \(all\(q >= vec2i\(0\)\) && all\(q < n\)\) (\{[^}]*?textureLoad\(\w+, )q,/g, '$1min(max(q, -1 - q), 2*n - 1 - q),') : c;
   const mk = async (code, label) => device.createComputePipelineAsync({ label, layout: 'auto', compute: { module: device.createShaderModule({ code: walls(code), label }), entryPoint: 'main' } });
   const code = { fieldCoarse: W.fieldCoarse, fieldCoarseOther: W.fieldCoarseOther, fieldCoarseRect: W.fieldCoarseRect, fieldCoefSigned: W.fieldCoefSigned, fieldCoef: W.fieldCoef, fieldFull: W.fieldFull, classify: W.classify, argsReset: W.argsReset,
-    compact: W.compact, retire: W.retire, fpass: W.fpass, down: W.down, selfField: W.selfField, midField: W.midField, bandField: W.bandField, compactCoarse: W.compactCoarse, pressure: floor ? W.pressureWet(floor) : W.pressure, accel: W.accel,
-    blurX: W.blur('x'), blurY: W.blur('y'), velocity: W.velocity, flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: floor ? W.energyWet(floor) : W.energy, moved: W.moved };
+    compact: W.compact, retire: W.retire, stir: W.stir, latch: W.latch, keepGroups: W.keepGroups, fpass: W.fpass, down: W.down, selfField: W.selfField, midField: W.midField, bandField: W.bandField, compactCoarse: W.compactCoarse, pressure: floor ? W.pressureWet(floor) : W.pressure, accel: W.accel,
+    blurX: W.blur('x'), blurY: W.blur('y'), velocity: W.velocity, flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: floor ? W.energyWet(floor) : W.energy };
   [1, 2, 3, 4, 5, 6].forEach(l => code['collapse' + l] = W.collapse(W.FARW[l - 1], l < 6));
   [1, 2, 3, 4, 5].forEach(l => code['band' + l] = W.collapse(W.BAND.w[l - 1], l < 5));
   // for the demos page: the smoother with the floor it used to have (moving fluid came out dotted with it)
@@ -81,8 +84,9 @@ export async function createSolver(device, opts = {}) {
   const dropsB = free?.buffers;
   const G = {
     fieldCoarse: bg('fieldCoarse', [U, discB, curB, hB]), fieldCoarseRect: bg('fieldCoarseRect', [U, discB, curB, hB, rectB]), fieldCoef: bg('fieldCoef', [U, hB, cB]), fieldCoarseOther: bg('fieldCoarseOther', [U, discB, curB, hB]), fieldCoefSigned: bg('fieldCoefSigned', [U, hB, cB]), fieldFull: bg('fieldFull', [null, cB, Pc, Mc]),
-    classify: two(i => bg('classify', [U, S[i], flagB])), argsReset: bg('argsReset', [argB]),
-    compact: bg('compact', [U, flagB, prevB, listB, deadB, argB]), retire: two(i => bg('retire', [S[i], S[1 - i], deadB])),
+    classify: two(i => bg('classify', [U, S[i], flagB, calmB, refB])),
+    stir: bg('stir', [U, curB, coilB, calmB]), latch: bg('latch', [null, curB, coilB]), argsReset: bg('argsReset', [argB]),
+    compact: bg('compact', [U, flagB, prevB, listB, deadB, argB, calmB, groupB, nextB]), keepGroups: bg('keepGroups', [nextB, groupB]), retire: two(i => bg('retire', [S[i], S[1 - i], deadB])),
     fpass: two(i => bg('fpass', [U, S[i], Mc, F])),
     down: D.map((d, k) => bg('down', [k ? D[k - 1] : F, d])),
     collapse: [1, 2, 3, 4, 5, 6].map(l => bg('collapse' + l, [D[l - 1], V[l - 1], l < 6 ? V[l] : null])),
@@ -103,7 +107,6 @@ export async function createSolver(device, opts = {}) {
     volumes: two(i => bg('volumes', [U, S[i], volB])),
     stats: two(i => bg('stats', [U, S[i], statB])),
     energy: two(i => bg('energy', [U, S[i], Lf, Pc, prevB, enB])),
-    moved: two(i => bg('moved', [S[i], wasB, movedB])),
   };
   if (opts.demo) {
     G.blurYfloor = bg('blurYfloor', [A[1], A[2], A[0], listB]);
@@ -112,35 +115,40 @@ export async function createSolver(device, opts = {}) {
   const err = await device.popErrorScope(); if (err) throw new Error(err.message);
 
   // experiments (demos page); the defaults are the simulation as it is. smoother: 'normal' | 'floor' | 'off' (with opts.demo)
-  // rest: once nothing has moved for a while, step() records no work at all until something changes. The state is left as
-  // it is, velocities included (as if time stood still for it), so volume is exact and waking cannot jump. restMove: the
-  // most any cell's height may change in one window (mm) for the window to count as quiet; restWindows: how many in a row.
-  const options = { sleep: true, smoother: 'normal', rest: opts.rest ?? false, restMove: opts.restMove ?? 0.02, restWindows: 4 };
+  // rest: fluid that has stopped is left alone, body by body (SPEC.md, "Resting"), and once none is left, step() records
+  // no work at all until something changes. A resting tile keeps its state, velocities included (as if time stood still
+  // for it), and no fluid touches the edges it shares with simulated ones, so volume is exact and waking cannot jump.
+  // restTime: for how long (s of fluid time) a whole body and what is next to it must have been calm to rest. In the
+  // first restLearn of it each cell's range of heights is noted (contact lines breathe; a range of 20 restMove is too
+  // much); after that a tile is calm while no cell goes more than restMove (mm) beyond its range.
+  const options = { sleep: true, smoother: 'normal', rest: opts.rest ?? false, restMove: opts.restMove ?? 0.01, restTime: opts.restTime ?? 4, restLearn: opts.restLearn ?? 2 };
   const currents = new Float32Array(NMAG);
   let cur = 0, fieldDirty = true, uniformField = null, hand = { x: 0, y: 0, strength: 0 }, lastKey = '';
   const uArr = new Float32Array(W.UNIFORMS.length);
-  // what would disturb resting fluid: any change of the coils, the hand, the fluid or tank parameters, or the state itself
-  const still = { resting: false, quiet: 0, since: 0, checks: 0, epoch: 0, pending: false, primed: false, move: 0, why: '', cache: {} };
+  // the whole tank: idle counts the looks in a row that found no tile to simulate. stirAll: every tile is to be woken.
+  const still = { resting: false, idle: 0, since: 0, epoch: 0, pending: false, active: -1, tiles: 0, why: '', cache: {} };
+  let stirAll = false, coilsDirty = true, restWas = options.rest, peek = 0;
   const atWake = new Float32Array(NMAG), uWas = new Float32Array(W.UNIFORMS.length);
-  const timeless = new Set(['dt', 'fluxDt', 'umax'].map(n => W.UNIFORMS.indexOf(n)));      // (these follow the frame rate)
-  function wake(why) {
-    Object.assign(still, { resting: false, quiet: 0, since: 0, primed: false, why, cache: {} });
+  let stepped = false;
+  const timeless = new Set(['dt', 'fluxDt', 'umax', 'stir', 'restN'].map(n => W.UNIFORMS.indexOf(n)));   // (these follow the frame rate, or are this file's own)
+  // all: whatever changed is not something the GPU can see in the heights or the coils, so every tile is woken
+  function wake(why, all = true) {
+    Object.assign(still, { resting: false, idle: 0, since: 0, why, cache: {} });
     still.epoch++;
     atWake.set(currents);
+    if (all) stirAll = true;
   }
   function watch(dt) {
-    if ((still.since += dt) < (still.checks % 2 ? 0.37 : 0.5) || still.pending) return;      // (two lengths: no aliasing with a slosh)
-    still.since = 0; still.checks++; still.pending = true;
-    const epoch = still.epoch, primed = still.primed;
-    still.primed = true;
-    readback((enc, dst) => {
-      const pass = enc.beginComputePass(); run(pass, 'moved', G.moved[cur], NY, 1); pass.end(); enc.copyBufferToBuffer(movedB, 0, dst, 0, NY * 4);
-    }, NY * 4).then(d => {
+    if ((still.since += dt) < 0.25 || still.pending) return;
+    still.since = 0; still.pending = true;
+    const epoch = still.epoch;
+    readback((enc, dst) => enc.copyBufferToBuffer(argB, 0, dst, 0, 40), 40).then(d => {
       still.pending = false;
-      if (epoch !== still.epoch || !primed) return;
-      still.move = d.reduce((a, b) => Math.max(a, b), 0) * 1000;
-      still.quiet = still.move <= options.restMove ? still.quiet + 1 : 0;
-      if (still.quiet >= options.restWindows) still.resting = true;
+      const n = new Uint32Array(d.buffer);
+      still.active = n[0]; still.tiles = n[9];
+      if (epoch !== still.epoch) return;
+      still.idle = n[0] === 0 ? still.idle + 1 : 0;
+      if (still.idle >= 2) still.resting = true;
     }).catch(() => { still.pending = false; });
   }
 
@@ -156,6 +164,9 @@ export async function createSolver(device, opts = {}) {
       umax: 0.23 * DX * 1e-3 / fluxDt, invMb2: 1 / (p.mbFrac * p.Ms * cell * 1e-3) ** 2, mb: p.mbFrac * p.Ms, s0: p.indSat,
       kap: MU0 * (p.mbFrac * p.Ms) ** 2 * p.muR * (p.muR - 1) / (2 * (p.muR + 1) ** 2) * p.induced / (2 * 2 * Math.PI / p.lambdaC) * (p.selfScale ?? 1), mref: p.wetRef, Ms: p.Ms, lang: 3 * (p.muR - 1) / p.Ms,
       backK, alt: p.polarity === 'alternate' ? 1 : 0, allAwake: options.sleep ? 0 : 1, 
+      restN: options.rest ? Math.round(options.restTime / (p.dtSub * p.selfEvery)) : 0, restEps: options.restMove * 1e-3, restBig: options.restMove * 20e-3,
+      restLearn: Math.round(options.restLearn / (p.dtSub * p.selfEvery)),
+      stir: stirAll || hand.strength ? 1 : 0, peek,
       H0: p.H0, handS: hand.strength, handX: hand.x, handY: hand.y, linear, fluxDt, deepH: p.deepH,
     };
     W.UNIFORMS.forEach((n, i) => uArr[i] = v[n] || 0);
@@ -173,9 +184,14 @@ export async function createSolver(device, opts = {}) {
     const coef = alt || PARAMS.magShape !== 'style' ? 'fieldCoefSigned' : 'fieldCoef';
     run(pass, coarse, G[coarse], x, y); run(pass, coef, G[coef], x, y); run(pass, 'fieldFull', G.fieldFull);
   }
+  function recordStir(pass) {
+    if (!coilsDirty) return;
+    coilsDirty = false;
+    run(pass, 'stir', G.stir, Math.ceil(W.TX * W.TY / 64), 1); run(pass, 'latch', G.latch, Math.ceil(NMAG / 64), 1);
+  }
   function recordTiles(pass) {
     run(pass, 'classify', G.classify[cur], W.TX, W.TY); run(pass, 'argsReset', G.argsReset, 1, 1);
-    run(pass, 'compact', G.compact, Math.ceil(W.TX * W.TY / 64), 1); run(pass, 'compactCoarse', G.compactCoarse, Math.ceil(W.TX * W.TY / 256), 1);
+    run(pass, 'compact', G.compact, Math.ceil(W.TX * W.TY / 64), 1); run(pass, 'keepGroups', G.keepGroups, Math.ceil(W.TX * W.TY / 64), 1); run(pass, 'compactCoarse', G.compactCoarse, Math.ceil(W.TX * W.TY / 256), 1);
     sparse(pass, 'retire', G.retire[cur], 12);
   }
   // collapse the pyramid above D[0] (D2..D6) into Wb: the far part of the half-grid |k|
@@ -230,7 +246,8 @@ export async function createSolver(device, opts = {}) {
     get resting() { return still.resting; },
     /** true if the last self-field evaluation included the steep-surface correction */
     get farField() { return farUsed; },
-    restState: () => ({ resting: still.resting, quiet: still.quiet, move: still.move, woke: still.why }),
+    /** for tools: active and resting tiles as of the last look (a quarter of a second old), and what last woke the tank */
+    restState: () => ({ resting: still.resting, active: still.active, tiles: still.tiles, woke: still.why }),
     // the applied field itself, for the field view: per node of a COARSE-cell grid (row 0 at the top), one vec4 (Hx, Hy, Hz,
     // |H|) in A/m per sample height ZS, y up. Rewritten only when the coils or the hand magnet change.
     field: { buffer: hB, nx: W.CNX, ny: W.CNY, cell: W.COARSE * DX, z: W.ZS, version: 0 },
@@ -238,9 +255,9 @@ export async function createSolver(device, opts = {}) {
     setCurrents(c) {
       let same = true; for (let i = 0; i < NMAG; i++) { const v = c[i] || 0; if (v !== currents[i]) { same = false; currents[i] = v; } }
       if (!same) {
-        fieldDirty = true; device.queue.writeBuffer(curB, 0, currents);
+        fieldDirty = coilsDirty = true; device.queue.writeBuffer(curB, 0, currents);
         free?.setCurrents(currents);
-        if (still.resting || currents.some((v, i) => Math.abs(v - atWake[i]) > 1e-3)) wake('coils');
+        if (currents.some((v, i) => Math.abs(v - atWake[i]) > 1e-3)) wake('coils', false);
       }
     },
     setHand(h) {
@@ -257,21 +274,24 @@ export async function createSolver(device, opts = {}) {
       if (poles()) { fieldDirty = true; wake('magnets'); }      // (before the uniforms: they depend on the shape)
       writeUniforms(dt);
       if (n) {
-        if (uArr.some((v, i) => !timeless.has(i) && v !== uWas[i])) wake('parameters');
-        uWas.set(uArr);
+        if (stepped && uArr.some((v, i) => !timeless.has(i) && v !== uWas[i])) { wake('parameters'); writeUniforms(dt); }
+        uWas.set(uArr); stepped = true;
       }
-      if (!options.rest && still.resting) wake('option');
+      if (restWas !== options.rest) { restWas = options.rest; wake('option'); }
       if (free) {
-        if (free.count) wake('drops');
+        // (a drop on its way disturbs nothing until it lands, and then the heights show it)
+        if (free.count) wake('drops', false);
         free.update(cur, n * dt);
       }
       if (still.resting) { api.simTime += n * dt; return 0; }
-      if (options.rest) watch(n * dt);      // (looks at the state as the frames already submitted leave it)
+      if (options.rest) watch(n * dt);      // (looks at the tiles as the frames already submitted leave them)
       const key = [p.Ms, p.muR, p.H0].join();
       if (key !== lastKey) { fieldDirty = true; lastKey = key; }
       const pass = encoder.beginComputePass(passDesc);
       if (fieldDirty) { recordField(pass); fieldDirty = false; api.field.version++; }
+      if (n) recordStir(pass);
       for (let i = 0; i < n; i++) { if (i % p.selfEvery === 0) recordSelf(pass); substep(pass); }
+      if (n) stirAll = false;
       run(pass, 'output', G.output[cur]);
       pass.end();
       api.simTime += n * dt;
@@ -319,6 +339,8 @@ export async function createSolver(device, opts = {}) {
       const h = new Float32Array(NX * NY); for (let k = 0; k < h.length; k++) h[k] = (d[4 * k] - PARAMS.hFilm) * 1000;
       return free ? free.addHeight(h) : h;
     },
+    // the whole state: per cell h (m, with h*), u, v (m/s, v downward), unused
+    readState: () => readback((enc, dst) => enc.copyTextureToBuffer({ texture: S[cur] }, { buffer: dst, bytesPerRow: NX * 16 }, [NX, NY]), NX * NY * 16),
     writeHeight(hmm) {
       const d = new Float32Array(NX * NY * 4); for (let k = 0; k < NX * NY; k++) d[4 * k] = PARAMS.hFilm + Math.max(hmm[k], 0) * 1e-3;
       for (const s of S) device.queue.writeTexture({ texture: s }, d, { bytesPerRow: NX * 16 }, [NX, NY]);
@@ -335,7 +357,7 @@ export async function createSolver(device, opts = {}) {
     },
     // the self-field's share of the pressure for the present height (it is subtracted), Pa per cell
     async selfPressure() {
-      writeUniforms(PARAMS.dtSub);
+      peek = 1; writeUniforms(PARAMS.dtSub); peek = 0;
       const d = await readback((enc, dst) => {
         const pass = enc.beginComputePass(); recordSelf(pass); pass.end();
         enc.copyTextureToBuffer({ texture: Lf }, { buffer: dst, bytesPerRow: NX * 8 }, [NX, NY]);
@@ -346,7 +368,7 @@ export async function createSolver(device, opts = {}) {
     async applyOperator(f) {
       const d = new Float32Array(NX * NY * 2); for (let k = 0; k < NX * NY; k++) { d[2 * k] = f[k]; d[2 * k + 1] = 1; }
       device.queue.writeTexture({ texture: F }, d, { bytesPerRow: NX * 8 }, [NX, NY]);
-      writeUniforms(PARAMS.dtSub, 1);
+      peek = 1; writeUniforms(PARAMS.dtSub, 1); peek = 0;
       const r = await readback((enc, dst) => {
         const pass = enc.beginComputePass(); recordTiles(pass); recordSelfTail(pass); pass.end();
         enc.copyTextureToBuffer({ texture: Lf }, { buffer: dst, bytesPerRow: NX * 8 }, [NX, NY]);
@@ -355,7 +377,7 @@ export async function createSolver(device, opts = {}) {
     },
     // free energy in microjoules, whose gradient drives the flow: {pot (surface, gravity, applied, contact, glass), self, kin, total}
     async energy() {
-      writeUniforms(PARAMS.dtSub);
+      peek = 1; writeUniforms(PARAMS.dtSub); peek = 0;
       const d = await readback((enc, dst) => {
         const pass = enc.beginComputePass(); recordSelf(pass, true); run(pass, 'energy', G.energy[cur], NY, 1); pass.end();
         enc.copyBufferToBuffer(enB, 0, dst, 0, NY * 16);
@@ -367,6 +389,11 @@ export async function createSolver(device, opts = {}) {
     /** one flag per 8 x 8 tile (row 0 at the top): 1 where the last step simulated it */
     async tileFlags() {
       const d = await readback((enc, dst) => enc.copyBufferToBuffer(prevB, 0, dst, 0, NT * 4), NT * 4);
+      return new Uint32Array(d.buffer);
+    },
+    /** one count per tile: self-field intervals since it last moved (SPEC.md, "Resting") */
+    async tileCalm() {
+      const d = await readback((enc, dst) => enc.copyBufferToBuffer(calmB, 0, dst, 0, NT * 4), NT * 4);
       return new Uint32Array(d.buffer);
     },
     async activeTiles() {

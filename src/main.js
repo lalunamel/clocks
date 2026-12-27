@@ -226,8 +226,9 @@ async function init() {
   context.configure({ device, format, alphaMode: 'opaque' });
 
   const [{ createSolver }, { createRenderer }] = await Promise.all([import('./solver.js'), import('./renderer.js')]);
-  // ?rest=1: still fluid is left alone (no solver work, and no redraw while the picture would be the same)
-  solver = await createSolver(device, { rest: q.get('rest') === '1', drops: FREE_DROPS });
+  // still fluid is left alone, tile by tile (no redraw either once none is left and the picture would be the same);
+  // ?rest=0 simulates all of it, as before
+  solver = await createSolver(device, { rest: q.get('rest') !== '0', drops: FREE_DROPS });
   renderer = await createRenderer(device, canvas, format);
   resize();
 
@@ -646,7 +647,7 @@ function frame(now) {
   solver.step(encoder, dt);
   const still = stillness(dt), now_ = rung();
   // once refined, the picture only needs looking after: every fourth frame (the canvas keeps what it shows)
-  const same = samePicture();       // (only while the whole tank rests, ?rest=1)
+  const same = samePicture();       // (only while the whole tank rests)
   if (!still || rest.frames < 32 || (rest.frames % 4 === 0 && !same)) {
     resolution = { still };
     renderer.render(encoder, context.getCurrentTexture().createView(), {
