@@ -22,7 +22,7 @@ const GROUPS = [
   ]],
   ['Movement', [
     ['speed', 'Speed', '%', 50, 120, 5, 1, 'The pace of everything: how fast drops travel to their places and how fast the fluid flows and settles.'],
-    ['slug', 'Slug length', 'magnets', 0, 2, 1, 1, 'How long the travelling streams are: single drops, or long pours. Applies from the next time change.'],
+    ['slug', 'Slug length', 'magnets', 0, 2, 1, 1, 'How long the travelling streams are: single drops, or long pours. Applies from the next time change. Long ones with strong magnetism can leave gaps: add total fluid.'],
     ['volumePerBlob', 'Blob size', 'mm\u00b3', 200, 265, 5, 1, 'How fat each dot and stroke is. Applies from the next time change.'],
   ]],
   ['Tank', [
