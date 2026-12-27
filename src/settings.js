@@ -16,19 +16,18 @@ const GAP = 30;           // kg/m^3, the carrier liquid stays this much lighter 
 // The panel. key, name, unit, min, max, step, scale (display -> SI), tooltip; a choice is key, name, {value: {name, tip}}
 const GROUPS = [
   ['Fluid', [
-    ['magnetism', 'Magnetism', '%', 60, 180, 5, 1, 'How strongly the magnets grip. More: taller, pointier drops that stand apart. Less: low, soft, merging ones.'],
-    ['tension', 'Surface tension', '%', 70, 150, 5, 1, 'More: rounder, tighter drops that pull into beads. Less: looser fluid that spreads and clings to the glass.'],
-    ['thickness', 'Thickness', '%', 40, 170, 5, 1, 'Thin splashes and wobbles. Thick oozes and settles without a ripple.'],
+    ['magnetism', 'Magnetism', '', -100, 100, 10, 1, 'How strongly the magnets grip. More: taller, pointier drops that stand apart. Less: low, soft, merging ones.'],
+    ['tension', 'Surface tension', '%', 80, 130, 5, 1, 'More: rounder, tighter drops that pull into beads. Less: looser fluid that spreads and clings to the glass.'],
+    ['thickness', 'Thickness', '%', 60, 150, 5, 1, 'Thin splashes and wobbles. Thick oozes and settles without a ripple.'],
   ]],
   ['Movement', [
-    ['speed', 'Speed', '%', 60, 150, 5, 1, 'How fast drops travel to their places: slow and gentle, or quick and snappy. Applies from the next time change.'],
-    ['slug', 'Slug length', 'magnets', -1, 3, 1, 1, 'How long the travelling streams are: single drops, or long pours. Applies from the next time change.'],
-    ['volumePerBlob', 'Blob size', 'mm\u00b3', 170, 290, 5, 1, 'How fat each dot and stroke is. Applies from the next time change.'],
+    ['speed', 'Speed', '%', 50, 130, 5, 1, 'The pace of everything: how fast drops travel to their places and how fast the fluid flows and settles.'],
+    ['slug', 'Slug length', 'magnets', -1, 2, 1, 1, 'How long the travelling streams are: single drops, or long pours. Applies from the next time change.'],
+    ['volumePerBlob', 'Blob size', 'mm\u00b3', 200, 265, 5, 1, 'How fat each dot and stroke is. Applies from the next time change.'],
   ]],
   ['Tank', [
     ['magShape', 'Pole shape', SHAPES],
-    ['polarity', 'Polarity', POLARITIES],
-    ['poolHeight', 'Total fluid', 'mm', 4, 24, 0.5, 1, 'How much ferrofluid is in the tank, and the level it rests at. Takes effect when you refill the tank.'],
+    ['poolHeight', 'Total fluid', 'mm', 8.5, 16, 0.5, 1, 'How much ferrofluid is in the tank, and the level it rests at. Takes effect when you refill the tank.'],
   ]],
 ];
 // The physics and controller values under the panel's sliders (config.js PARAMS and the clock's options). No controls;
@@ -37,13 +36,15 @@ const RAW = [
   ['conc', 0.5, 8], ['surfactant', 0, 5], ['Ms', 2, 40, 1e3], ['sigma', 5, 35, 1e-3], ['muR', 1.1, 7], ['rho', 1090, 1500],
   ['contactAngle', 30, 110], ['drag', 5, 60], ['nu', 2, 35, 1e-6], ['g', 2, 15], ['rhoCarrier', 950, 1350], ['H0', 50, 140, 1e3],
   ['timeScale', 0.25, 1.15], ['induced', 0, 4], ['hopTime', 0.2, 2.5], ['span', 1, 6], ['maxClaim', 1, 12], ['fallFrom', 0, 2],
-  ['launchGap', 0, 4], ['slew', 5, 605],
+  ['launchGap', 0, 4], ['slew', 5, 605], ['polarity', POLARITIES],
 ];
 export const SPECS = Object.fromEntries([
   ...GROUPS.flatMap(([group, rows]) => rows.map(([key, name, unit, min, max, step, scale, tip]) =>
     [key, typeof unit === 'object' ? { key, group, name, options: unit } : { key, group, name, unit, min, max, step, scale, tip }])),
-  ...RAW.map(([key, min, max, scale = 1]) => [key, { key, min, max, scale, hidden: true }]),
+  ...RAW.map(([key, min, max, scale = 1]) => [key, typeof min === 'object' ? { key, options: min, hidden: true } : { key, min, max, scale, hidden: true }]),
 ]);
+// what set() accepts where that is more than the slider offers (the harness's little and much fluid)
+Object.assign(SPECS.poolHeight, { slider: [SPECS.poolHeight.min, SPECS.poolHeight.max], min: 4, max: 24 });
 const CLOCK_KEYS = ['volumePerBlob', 'hopTime', 'span', 'maxClaim', 'fallFrom', 'launchGap', 'slew'];      // the controller's
 // the ramp time is given in ms, the controller wants a slew rate (current units per second)
 SPECS.slew.to = SPECS.slew.from = v => 1300 / v;
@@ -51,21 +52,31 @@ SPECS.slew.to = SPECS.slew.from = v => 1300 / v;
 const DERIVED = { conc: ['Ms', 'muR', 'rho', 'nu'], surfactant: ['sigma', 'contactAngle'] };
 // The combined sliders: each scales the values under it relative to the chosen look's, so that in the middle
 // (`neutral`) the look is exactly as it comes. base: the look's value; x: the slider (a share, or steps for the slug).
+const CONC_LOW = 0.85, CONC_HIGH = 2.2;      // vol %
+const NU_MAX = 27;            // mm2/s
 const within = (v, key) => Math.min(SPECS[key].max, Math.max(SPECS[key].min, v));
 const KNOBS = {
-  magnetism: { neutral: 100, of: { conc: (base, x) => base * x / 100 } },
-  // (the wetting angle goes with it as it does with surfactant, src/fluid.js)
-  tension: { neutral: 100, of: { sigma: (base, x) => base * x / 100, contactAngle: (base, x) => base + 37.5 * (x / 100 - 1) } },
-  thickness: { neutral: 100, of: { nu: (base, x) => base * x / 100, drag: (base, x) => base * x / 100 } },
-  // hopTime s per magnet, slew current per s, launchGap s: slower also spaces the slugs out
-  speed: { neutral: 100, of: { hopTime: (base, x) => base * 100 / x, slew: (base, x) => base * x / 100,
+  // from the look's concentration (in the middle) to the same two ends under every look: much over 2.4 vol % the fluid
+  // turns spiky and leaves the digits thin, and at the front glass (the standard look, the strongest, goes a tenth up)
+  magnetism: { neutral: 0, of: { conc: (base, x) => base + (x > 0 ? Math.max(CONC_HIGH, 1.1 * base) - base : base - CONC_LOW) * x / 100 } },
+  // (the wetting angle stays: raised with the tension it left the colon's dots and whole digits without fluid)
+  tension: { neutral: 100, of: { sigma: (base, x) => within(base * x / 100, 'sigma') } },
+  // (the in-plane viscosity goes less far: above about 27 mm2/s the solver's surface breaks up)
+  thickness: { neutral: 100, of: { nu: (base, x) => Math.min(NU_MAX, base * Math.sqrt(x / 100)), drag: (base, x) => within(base * x / 100, 'drag') } },
+  // half of it is time itself (which the fluid cannot fail to keep up with), half the controller's pace: hopTime s per
+  // magnet, slew current per s. Slower also spaces the slugs out (launchGap s).
+  speed: { neutral: 100, of: { timeScale: (base, x) => within(base * Math.sqrt(x / 100), 'timeScale'),
+    hopTime: (base, x) => base / Math.sqrt(x / 100), slew: (base, x) => base * Math.sqrt(x / 100),
     launchGap: (base, x) => base + Math.max(0, 100 / x - 1) } },
-  slug: { neutral: 0, of: { span: (base, x) => within(base + x, 'span'), maxClaim: (base, x) => within(Math.round(base * (1 + 0.35 * x)), 'maxClaim') } },
+  // (never down to a span of one magnet: handed over with no overlap, slugs leave digits thin)
+  slug: { neutral: 0, of: { span: (base, x) => within(Math.max(Math.min(base, 2), base + x), 'span'), maxClaim: (base, x) => within(Math.round(base * (1 + (x < 0 ? 0.2 : 0.35) * x)), 'maxClaim') } },
 };
 for (const k in KNOBS) SPECS[k].knob = KNOBS[k];
 const governs = key => KNOBS[key] ? Object.keys(KNOBS[key].of).flatMap(k => [k, ...DERIVED[k] ?? []]) : DERIVED[key] ?? [];
 const knobOf = key => Object.keys(KNOBS).find(k => key in KNOBS[k].of);
-const CLOCK_ROWS = ['speed', 'slug', 'volumePerBlob'];
+// the pole shapes under which the clock's digits stay whole (dev/settings-ends.mjs)
+const HOLDS_DIGITS = ['style', 'wide'];
+const CLOCK_ROWS = ['slug', 'volumePerBlob'];      // no effect by hand (speed also sets the pace of time)
 // shown as they are on this grid: [factor, decimals] (stored as for the 14 mm magnet)
 const ON_GRID = { volumePerBlob: [BLOB_SCALE, 0] };
 
@@ -184,7 +195,8 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
       if (s.options) {
         const v = si(key), shown = Object.hasOwn(s.options, v) ? v : defaultOf(key);
         r.input.value = shown;
-        r.note.textContent = r.row.title = s.options[shown].tip;
+        r.note.textContent = r.row.title = s.options[shown].tip
+          + (key === 'magShape' && !HOLDS_DIGITS.includes(shown) ? ' Digits fall apart with this one: use Freeform.' : '');
         r.row.classList.toggle('changed', changed(key));
         continue;
       }
@@ -192,6 +204,7 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
       r.input.value = v;
       const [f, places] = ON_GRID[key] ?? [1, digits];
       r.output.textContent = key === 'slug' ? `${opts.span} magnet${opts.span === 1 ? '' : 's'}`
+        : key === 'magnetism' ? (v ? `${v > 0 ? '+' : '\u2212'}${Math.abs(v)}` : '0')
         : `${(v * f).toFixed(places)}${s.unit ? ' ' + s.unit : ''}`;
       r.row.classList.toggle('changed', changed(key));
       if (CLOCK_ROWS.includes(key)) r.input.disabled = freeform;
@@ -278,7 +291,7 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
         rows[key] = { row, input, note };
         continue;
       }
-      const input = el('input', { type: 'range', id, min: s.min, max: s.max, step: s.step });
+      const input = el('input', { type: 'range', id, min: (s.slider ?? [s.min])[0], max: s.slider?.[1] ?? s.max, step: s.step });
       const output = el('output', { htmlFor: id, title: 'Double-click to reset' });
       const row = el('div', { className: 'row', title: s.tip }, el('label', { htmlFor: id, textContent: s.name }), output, input);
       input.oninput = () => set(key, input.value);
