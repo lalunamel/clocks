@@ -194,14 +194,19 @@ An earlier second look ("Spiky", one blob per magnet with its own transport) was
 ## Free drops (`src/drops.js`; `?drops=old` leaves them out)
 * The grid's contact line is narrower than a cell, so a small body off the pool could stay where it was, in any shape.
   Ten times a second of fluid time the bodies are labelled on a half grid (a GPU pass and a 0.2 MB readback). One that
-  is off the pool, 0.25..40 mm^3, seen twice, not over the face of a driven coil and not by a coil whose current has just
-  changed, is taken off the grid (its volume summed there, exactly) and carried on the CPU as a round drop.
-* A drop's shape starts as the body's ellipse and relaxes as a damped spring; it falls at g (rho - rho_c)/(rho_eff drag),
-  60 mm/s for every size, is pulled by the gradient of the applied field, joins other drops, and returns its volume to
-  the grid when it reaches fluid. The output pass lays it over the height the renderer reads; the solver's volumes,
-  stats and height readbacks include it.
+  is off the pool, 0.25..40 mm^3, drawn (0.45 mm high somewhere), nearly in the same place as at the last look, not over
+  the face of a driven coil and not by a coil whose current has just changed, is taken off the grid (its volume summed
+  there) and carried on the CPU as a drop.
+* No pop: the heights it had are kept (a 96 x 96 patch each) and drawn in the frame it is taken; they give way over
+  0.075 s to a cap of the same width and elongation, which over 0.25 s rounds into the drop, the volume kept throughout.
+* It sets off with the body's own velocity and gathers speed gently (0.15 s) to what drag allows the pull of gravity
+  and the applied field, at most 62 mm/s (about the grid's own fluid). When it reaches fluid it flows into it over
+  0.6 s, bringing a little of its momentum.
+* The output pass lays drops over the height the renderer reads; the solver's volumes, stats and height readbacks
+  include them.
 * Only the app asks for them (`createSolver(device, {drops: true})`); tools that test the grid do not.
-* Test: `dev/drops-test.html` (in `tools/check.mjs full`).
+* Test: `dev/drops-test.html` (in `tools/check.mjs full`), which includes the no-pop check. To film them:
+  `node dev/film.mjs <look> <times>`.
 
 ## Tank depth (`config.DEPTH`, Settings > Tank; `?depth=`)
 * 4..20 mm between the glasses, default 10. Read once at module load (URL, then `localStorage['ferrofluid.tank']`); the

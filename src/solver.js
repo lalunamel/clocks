@@ -99,7 +99,7 @@ export async function createSolver(device, opts = {}) {
     blurX: bg('blurX', [A[0], A[1], null, listB]), blurY: bg('blurY', [A[1], A[2], A[0], listB]),
     velocity: two(i => bg('velocity', [U, S[i], A[2], S[1 - i], listB])),
     flux: two(i => bg('flux', [U, S[i], S[1 - i], listB, prevB])),
-    output: two(i => bg('output', [U, S[i], Mc, cB, out, ...(opts.drops ? [dropsB.dropB, dropsB.nearB] : [])])),
+    output: two(i => bg('output', [U, S[i], Mc, cB, out, ...(opts.drops ? [dropsB.dropB, dropsB.nearB, dropsB.patchB] : [])])),
     volumes: two(i => bg('volumes', [U, S[i], volB])),
     stats: two(i => bg('stats', [U, S[i], statB])),
     energy: two(i => bg('energy', [U, S[i], Lf, Pc, prevB, enB])),
