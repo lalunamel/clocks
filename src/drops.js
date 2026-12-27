@@ -15,7 +15,7 @@ const O = {
   follow: 10,         // mm: a body seen again within this of where it was at the last look is the same one
   // bodies left to the grid: over the face of a driven coil (strokes, dots), or by one whose current has just changed
   // (a slug, a draw, a tap: the fluid taking part in it)
-  current: 0.15, over: 0.4, busy: 1.2, busyFor: 0.4,      // over, busy: in magnet pitches
+  current: 0.15, over: 0.75, busy: 1.2, busyFor: 0.4,      // over, busy: in magnet pitches
   drag: 15,           // 1/s, on top of the film's own: drho g / (rho drag) is the sliding speed, 60 mm/s
   omega: 30, zeta: 0.55,   // the rounding: a short jiggle that dies out
   vmax: 220,          // mm/s

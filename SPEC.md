@@ -191,6 +191,18 @@ An earlier second look ("Spiky", one blob per magnet with its own transport) was
   lit coils.
 * Measuring: `dev/bench.sh drop|hop|draw|seq|col|probe|group|lift|start|change|run` (deterministic, no renderer).
 
+## Free drops (`src/drops.js`; `?drops=old` leaves them out)
+* The grid's contact line is narrower than a cell, so a small body off the pool could stay where it was, in any shape.
+  Ten times a second of fluid time the bodies are labelled on a half grid (a GPU pass and a 0.2 MB readback). One that
+  is off the pool, 0.25..40 mm^3, seen twice, not over the face of a driven coil and not by a coil whose current has just
+  changed, is taken off the grid (its volume summed there, exactly) and carried on the CPU as a round drop.
+* A drop's shape starts as the body's ellipse and relaxes as a damped spring; it falls at g (rho - rho_c)/(rho_eff drag),
+  60 mm/s for every size, is pulled by the gradient of the applied field, joins other drops, and returns its volume to
+  the grid when it reaches fluid. The output pass lays it over the height the renderer reads; the solver's volumes,
+  stats and height readbacks include it.
+* Only the app asks for them (`createSolver(device, {drops: true})`); tools that test the grid do not.
+* Test: `dev/drops-test.html` (in `tools/check.mjs full`).
+
 ## Tank depth (`config.DEPTH`, Settings > Tank; `?depth=`)
 * 4..20 mm between the glasses, default 10. Read once at module load (URL, then `localStorage['ferrofluid.tank']`); the
   settings panel stores it and reloads the page, carrying mode, time, view and panel over in `sessionStorage`.
