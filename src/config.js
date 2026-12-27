@@ -1,4 +1,17 @@
 const QUERY = new URLSearchParams(globalThis.location?.search ?? '');
+// Saved choices (settings, tank, quality, ...) last only as long as this: bump it with every change that reaches the
+// user, so that nothing saved by an earlier version can act on a later one. A missing or different stored version
+// discards everything saved, before anything reads it (this module is loaded first).
+export const VERSION = '2026-12-27.fewer-settings';
+export const VERSION_KEY = 'ferrofluid.version';
+if (globalThis.location) try {
+  if (localStorage.getItem(VERSION_KEY) !== VERSION) {
+    // ('hours' is the 12 / 24 hour button; the old stores are all 'ferrofluid.*')
+    for (const k of Object.keys(localStorage)) if (k.startsWith('ferrofluid.') || k === 'hours') localStorage.removeItem(k);
+    sessionStorage.removeItem('ferrofluid.resume');
+    localStorage.setItem(VERSION_KEY, VERSION);
+  }
+} catch { /* storage may be unavailable */ }
 // The tank build is read once, when this module loads (URL, then storage); changing it reloads the page. Anything bad
 // falls back to the default. (Node has no location: the tests get the defaults.)
 export const TANK_KEY = 'ferrofluid.tank';

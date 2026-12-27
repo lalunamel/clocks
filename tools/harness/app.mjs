@@ -1,5 +1,6 @@
 // One run of the app under the harness: a fresh page with the given tank and settings.
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
+import { VERSION } from '../../src/config.js';
 
 const PAGE_JS = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'page.js'), 'utf8');
 const QUERY_KEYS = ['drops', 'wetting', 'depth', 'grid', 'tank', 'mode', 'p', 'c', 'vol', 'hop', 'time', 'h', 'yaw', 'pitch', 'zoom', 'xray', 'field', 'rest', 'feedback', 'preset'];
@@ -20,12 +21,8 @@ export function split(set = {}) {
 export async function openApp(cdp, server, { set = {}, time = '12:34', width = 960, height = 540, realtime = false, latency, jitterSeed, schedule } = {}) {
   const { query, user } = split(set);
   const q = new URLSearchParams({ ui: '0', time, ...query });
-  const storage = {};
-  if (Object.keys(user).length) {
-    // (with a preset in the address, the rows are changes of that preset)
-    const entry = query.preset && query.preset !== 'standard' ? query.preset : 'ferrolic';
-    storage['ferrofluid.settings.v2'] = JSON.stringify({ user: { [entry]: user } });
-  }
+  // the store is written directly: under the current version, or the app would discard it
+  const storage = Object.keys(user).length ? { 'ferrofluid.version': VERSION, 'ferrofluid.dev': JSON.stringify(user) } : {};
   const page = await cdp.newPage({ width, height, init: [`window.__ffCfg=${JSON.stringify({ realtime, latency, jitterSeed, schedule, storage })};`, PAGE_JS] });
   try {
     await page.goto(server.url + '?' + q);

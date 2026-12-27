@@ -7,81 +7,84 @@ import { SHAPES, POLARITIES } from './magnets.js';
 import { CONCENTRATION, atConcentration, withSurfactant } from './fluid.js';
 import { PRESETS, DEFAULT_PRESET, presetName } from './presets.js';
 
-// (v2 is {user: {ferrolic: {...}}}. Its other entries, and the v1 store, held settings of a second style that is gone)
-const STORE = 'ferrofluid.settings.v2', OLD_STORE = 'ferrofluid.settings';
-const MU0 = 4e-7 * Math.PI;
+// What the user set, {preset, user: {preset name: {row: value}}} (config.js discards it all when VERSION changes).
+const STORE = 'ferrofluid.store';
+// Values for any row, also those without a control: written by the test tools only (tools/harness), never by the app.
+const DEV = 'ferrofluid.dev';
 const GAP = 30;           // kg/m^3, the carrier liquid stays this much lighter than the fluid
 
-// key, name, unit, min, max, step, scale (display -> SI), tooltip; a choice is key, name, {value: {name, tip}}
+// The panel. key, name, unit, min, max, step, scale (display -> SI), tooltip; a choice is key, name, {value: {name, tip}}
 const GROUPS = [
   ['Fluid', [
-    // the two recipe rows move the ones below them; any of those can then be changed by hand
-    ['conc', 'Particle concentration', 'vol %', 0.5, 8, 0.1, 1, 'Share of magnetic particles. Moves magnetic strength, density, permeability and viscosity together. Above about 4.5 % the spikes push past the front glass (the model\u2019s wall is soft).'],
-    ['surfactant', 'Surfactant', '×', 0, 5, 0.25, 1, 'Lowers surface tension, down to a floor, and lets the fluid wet the glass a little more. In a real ferrofluid it also stops the particles clumping, which is not modelled.'],
-    ['Ms', 'Magnetic strength', 'kA/m', 2, 40, 0.5, 1e3, 'Saturation magnetisation of the fluid. Stronger means sharper spikes.'],
-    ['sigma', 'Surface tension', 'mN/m', 5, 35, 0.5, 1e-3, 'Holds the surface smooth. Higher means fewer, wider spikes.'],
-    ['muR', 'Permeability', '', 1.1, 7, 0.1, 1, 'Relative permeability of the fluid.'],
-    ['rho', 'Fluid density', 'kg/m³', 1090, 1500, 10, 1, 'The carrier liquid is kept lighter than this.'],
-    ['contactAngle', 'Wetting angle', '°', 30, 110, 1, 1, 'Contact angle on the glass. Higher means the fluid wets it less.'],
-    ['drag', 'Viscous drag', '1/s', 5, 60, 1, 1, 'Braking by the surrounding liquid.'],
-    ['nu', 'Viscosity', 'mm²/s', 2, 35, 1, 1e-6, 'Internal viscosity of the fluid.'],
+    ['magnetism', 'Magnetism', '%', 60, 180, 5, 1, 'How strongly the magnets grip. More: taller, pointier drops that stand apart. Less: low, soft, merging ones.'],
+    ['tension', 'Surface tension', '%', 70, 150, 5, 1, 'More: rounder, tighter drops that pull into beads. Less: looser fluid that spreads and clings to the glass.'],
+    ['thickness', 'Thickness', '%', 40, 170, 5, 1, 'Thin splashes and wobbles. Thick oozes and settles without a ripple.'],
   ]],
-  ['Environment', [
-    ['g', 'Gravity', 'm/s²', 2, 15, 0.01, 1, 'Acts on the density difference only: the fluid is buoyed up by the carrier.'],
-    ['rhoCarrier', 'Carrier liquid density', 'kg/m³', 950, 1350, 10, 1, 'The clear liquid around the fluid. Always below the fluid density.'],
-    ['H0', 'Magnet strength', 'kA/m', 50, 140, 1, 1e3, 'Pole strength of every electromagnet at full current.'],
-  ]],
-  ['Simulation', [
-    ['timeScale', 'Time speed', '×', 0.25, 1.15, 0.05, 1, 'Simulated seconds per second. Faster costs more graphics time.'],
-    ['induced', 'Induced magnetisation boost', '×', 0, 4, 0.1, 1, 'Fluid memory of magnetism: 1 = theory, the default 1.2 is a little boosted.'],
-  ]],
-  ['Magnets', [
-    ['magShape', 'Pole shape', SHAPES],
-    ['polarity', 'Polarity', POLARITIES],
-  ]],
-  ['Clock', [
-    ['volumePerBlob', 'Fluid per magnet', 'mm³', 130, 300, 5, 1, 'Fluid the clock aims to keep on each magnet. Applies from the next time change.'],
-    ['hopTime', 'Travel time per magnet', 's', 0.2, 2.5, 0.01, 1, 'Longer is slower. Very short and the fluid cannot keep up. Applies from the next time change.'],
-    ['span', 'Slug length', 'magnets', 1, 6, 1, 1, 'Magnets holding a travelling slug. 1 hands it over with no overlap, more stretches it out.'],
-    ['maxClaim', 'Fluid per slug', 'cells', 1, 12, 1, 1, 'How many cells\u2019 worth of fluid one slug takes along. Applies from the next time change.'],
-    ['fallFrom', 'Crossfade overlap', '\u00d7', 0, 2, 0.05, 1, 'How far through a step the magnet behind starts to let go, in steps. 0 lets go at once, over 1 it never quite does.'],
-    ['launchGap', 'Delay between slugs', 's', 0, 4, 0.1, 1, 'Least time between two slugs leaving the pool. Applies from the next time change.'],
-    ['slew', 'Current ramp time', 'ms', 5, 605, 2.5, 1, 'Time a coil takes to go from off to full: short is a sharp switch, long is soft.'],
+  ['Movement', [
+    ['speed', 'Speed', '%', 60, 150, 5, 1, 'How fast drops travel to their places: slow and gentle, or quick and snappy. Applies from the next time change.'],
+    ['slug', 'Slug length', 'magnets', -1, 3, 1, 1, 'How long the travelling streams are: single drops, or long pours. Applies from the next time change.'],
+    ['volumePerBlob', 'Blob size', 'mm\u00b3', 170, 290, 5, 1, 'How fat each dot and stroke is. Applies from the next time change.'],
   ]],
   ['Tank', [
+    ['magShape', 'Pole shape', SHAPES],
+    ['polarity', 'Polarity', POLARITIES],
     ['poolHeight', 'Total fluid', 'mm', 4, 24, 0.5, 1, 'How much ferrofluid is in the tank, and the level it rests at. Takes effect when you refill the tank.'],
   ]],
 ];
-export const SPECS = Object.fromEntries(GROUPS.flatMap(([group, rows]) => rows.map(([key, name, unit, min, max, step, scale, tip]) =>
-  [key, typeof unit === 'object' ? { key, group, name, options: unit } : { key, group, name, unit, min, max, step, scale, tip }])));
+// The physics and controller values under the panel's sliders (config.js PARAMS and the clock's options). No controls;
+// set() takes them, for the test tools and the console. key, min, max, scale
+const RAW = [
+  ['conc', 0.5, 8], ['surfactant', 0, 5], ['Ms', 2, 40, 1e3], ['sigma', 5, 35, 1e-3], ['muR', 1.1, 7], ['rho', 1090, 1500],
+  ['contactAngle', 30, 110], ['drag', 5, 60], ['nu', 2, 35, 1e-6], ['g', 2, 15], ['rhoCarrier', 950, 1350], ['H0', 50, 140, 1e3],
+  ['timeScale', 0.25, 1.15], ['induced', 0, 4], ['hopTime', 0.2, 2.5], ['span', 1, 6], ['maxClaim', 1, 12], ['fallFrom', 0, 2],
+  ['launchGap', 0, 4], ['slew', 5, 605],
+];
+export const SPECS = Object.fromEntries([
+  ...GROUPS.flatMap(([group, rows]) => rows.map(([key, name, unit, min, max, step, scale, tip]) =>
+    [key, typeof unit === 'object' ? { key, group, name, options: unit } : { key, group, name, unit, min, max, step, scale, tip }])),
+  ...RAW.map(([key, min, max, scale = 1]) => [key, { key, min, max, scale, hidden: true }]),
+]);
 const CLOCK_KEYS = ['volumePerBlob', 'hopTime', 'span', 'maxClaim', 'fallFrom', 'launchGap', 'slew'];      // the controller's
-// the ramp time is shown in ms, the controller wants a slew rate (current units per second)
+// the ramp time is given in ms, the controller wants a slew rate (current units per second)
 SPECS.slew.to = SPECS.slew.from = v => 1300 / v;
-// what the recipe rows set; the lubrication drag (no row) goes with the concentration too
+// what the recipe values set; the lubrication drag (no row) goes with the concentration too
 const DERIVED = { conc: ['Ms', 'muR', 'rho', 'nu'], surfactant: ['sigma', 'contactAngle'] };
+// The combined sliders: each scales the values under it relative to the chosen look's, so that in the middle
+// (`neutral`) the look is exactly as it comes. base: the look's value; x: the slider (a share, or steps for the slug).
+const within = (v, key) => Math.min(SPECS[key].max, Math.max(SPECS[key].min, v));
+const KNOBS = {
+  magnetism: { neutral: 100, of: { conc: (base, x) => base * x / 100 } },
+  // (the wetting angle goes with it as it does with surfactant, src/fluid.js)
+  tension: { neutral: 100, of: { sigma: (base, x) => base * x / 100, contactAngle: (base, x) => base + 37.5 * (x / 100 - 1) } },
+  thickness: { neutral: 100, of: { nu: (base, x) => base * x / 100, drag: (base, x) => base * x / 100 } },
+  // hopTime s per magnet, slew current per s, launchGap s: slower also spaces the slugs out
+  speed: { neutral: 100, of: { hopTime: (base, x) => base * 100 / x, slew: (base, x) => base * x / 100,
+    launchGap: (base, x) => base + Math.max(0, 100 / x - 1) } },
+  slug: { neutral: 0, of: { span: (base, x) => within(base + x, 'span'), maxClaim: (base, x) => within(Math.round(base * (1 + 0.35 * x)), 'maxClaim') } },
+};
+for (const k in KNOBS) SPECS[k].knob = KNOBS[k];
+const governs = key => KNOBS[key] ? Object.keys(KNOBS[key].of).flatMap(k => [k, ...DERIVED[k] ?? []]) : DERIVED[key] ?? [];
+const knobOf = key => Object.keys(KNOBS).find(k => key in KNOBS[k].of);
+const CLOCK_ROWS = ['speed', 'slug', 'volumePerBlob'];
 // shown as they are on this grid: [factor, decimals] (stored as for the 14 mm magnet)
-const ON_GRID = { volumePerBlob: [BLOB_SCALE, 0], hopTime: [SCALE, 2], maxClaim: [1 / SCALE, 0] };
+const ON_GRID = { volumePerBlob: [BLOB_SCALE, 0] };
 
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 const readJSON = key => { try { const d = JSON.parse(localStorage.getItem(key)); return d && typeof d === 'object' ? d : null; } catch { return null; } };
-const sane = data => {
+const sane = (data, take = () => true) => {
   const out = {};
   for (const [k, v] of Object.entries(data && typeof data === 'object' ? data : {})) {
     const s = Object.hasOwn(SPECS, k) && SPECS[k];
-    if (s && (s.options ? typeof v === 'string' && Object.hasOwn(s.options, v) : typeof v === 'number' && v >= s.min && v <= s.max)) out[k] = v;
+    if (s && take(s) && (s.options ? typeof v === 'string' && Object.hasOwn(s.options, v) : typeof v === 'number' && v >= s.min && v <= s.max)) out[k] = v;
   }
   return out;
 };
-/** The critical magnetisation of the instability with gravity alone as the restoring force, A/m. */
-export const criticalM = () => Math.sqrt(2 / MU0 * (1 + 1 / PARAMS.muR) * Math.sqrt((PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g * PARAMS.sigma));
-// Only what the user set is stored: the preset chosen, and under each preset's name what was changed while it was chosen
-// (the standard one keeps the name its settings had before there were presets). Total fluid is the tank's, not a look's:
-// it is kept with the standard settings whichever is chosen.
-const entry = name => name === DEFAULT_PRESET ? 'ferrolic' : name;
+// Only what the user set is stored: the preset chosen, and under each preset's name what was changed while it was chosen.
+// Total fluid is the tank's, not a look's: it is kept with the standard settings whichever is chosen.
 function readStore() {
   const d = readJSON(STORE);
   return { preset: presetName(d?.preset) ?? DEFAULT_PRESET,
-    changes: Object.fromEntries(Object.keys(PRESETS).map(n => [n, sane(d?.user?.[entry(n)])])) };
+    changes: Object.fromEntries(Object.keys(PRESETS).map(n => [n, sane(d?.user?.[n], s => !s.hidden)])) };
 }
 
 /**
@@ -89,7 +92,7 @@ function readStore() {
  * onClock(key, value) applies a controller option; onRefill() refills the tank;
  * onTank({depth} or {grid}) rebuilds the tank (the page reloads).
  */
-export function createSettings({ root, button, overrides = {}, preset: asked, onClock, onRefill, onTank, onToggle, intensity, onIntensity, quality, onQuality }) {
+export function createSettings({ root, button, overrides = {}, preset: asked, onClock, onRefill, onTank, onToggle, quality, onQuality }) {
   const store = readStore();
   let preset, user;             // the look chosen, and what the user has changed of it
   const shared = store.changes[DEFAULT_PRESET];
@@ -101,13 +104,17 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
     if ('poolHeight' in shared) user.poolHeight = shared.poolHeight;
   }
   pick(presetName(asked) ?? store.preset);
+  // the test tools' values: rows of the panel count as the user's, the others are held here and never stored
+  const dev = {};
+  for (const [k, v] of Object.entries(sane(readJSON(DEV)))) (SPECS[k].hidden ? dev : user)[k] = v;
   const opts = {};
   const rows = {};
   let freeform = false;
 
   const si = key => CLOCK_KEYS.includes(key) ? opts[key] : PARAMS[key];
   const fromSI = (key, v) => SPECS[key].options ? v : SPECS[key].from ? SPECS[key].from(v) : v / SPECS[key].scale;
-  const get = key => SPECS[key].options ? si(key) : +fromSI(key, si(key)).toPrecision(10);
+  const get = key => SPECS[key].knob ? user[key] ?? SPECS[key].knob.neutral
+    : SPECS[key].options ? si(key) : +fromSI(key, si(key)).toPrecision(10);
   const toSI = (key, shown) => SPECS[key].options ? shown : SPECS[key].to ? SPECS[key].to(shown) : shown * SPECS[key].scale;
   const chosen = () => PRESETS[preset].values;
   const styleDefault = key => CLOCK_KEYS.includes(key) ? STYLE.clock[key]
@@ -115,29 +122,41 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
   const defaultOf = key => key in chosen() ? toSI(key, chosen()[key]) : styleDefault(key);
   const overridden = key => CLOCK_KEYS.includes(key) ? key in overrides : key in OV;
   const styleValue = key => STYLE.params[key] ?? DEFAULTS[key];
-  /** the properties a recipe gives, in SI (by default the one now in force) */
-  function recipe(conc = PARAMS.conc, surfactant = PARAMS.surfactant) {
+  /** the properties the recipe gives the fluid now in force, SI */
+  function recipe() {
     const base = Object.fromEntries(['Ms', 'muR', 'rho', 'nu', 'filmNu', 'sigma', 'contactAngle'].map(k => [k, styleValue(k)]));
-    return { ...atConcentration(base, conc, CONCENTRATION), ...withSurfactant(base, surfactant) };
+    return { ...atConcentration(base, PARAMS.conc, CONCENTRATION), ...withSurfactant(base, PARAMS.surfactant) };
   }
-  const recipeRow = key => Object.keys(DERIVED).find(k => DERIVED[k].includes(key));
-  // the value of a row nobody has set: the preset's (unless the user has moved the recipe row above it since), the
-  // recipe's, or the clock's default
-  function unset(key) {
-    const row = recipeRow(key);
-    return row && !(key in chosen() && !(row in user)) ? recipe()[key] : defaultOf(key);
+  // what the look gives a value: the preset's (unless the recipe value above it has been set by hand), the recipe's, or
+  // the clock's own
+  function ofLook(key) {
+    const row = Object.keys(DERIVED).find(k => DERIVED[k].includes(key));
+    return row && !(key in chosen() && !(row in dev)) ? recipe()[key] : defaultOf(key);
   }
-  // what a row shows with the preset as it comes: the mark of a changed row is against this
-  const asChosen = key => !recipeRow(key) || key in chosen() ? defaultOf(key) : recipe(defaultOf('conc'), defaultOf('surfactant'))[key];
-  const changed = key => SPECS[key].options ? si(key) !== asChosen(key) : Math.abs(si(key) - asChosen(key)) > Math.abs(asChosen(key)) * 1e-9;
-  // after the recipe or a reset: rows without a value of their own follow it
-  function follow() {
-    for (const k of [...DERIVED.conc, ...DERIVED.surfactant, 'rhoCarrier']) if (!overridden(k)) write(k, k in user ? toSI(k, user[k]) : unset(k));
-    if (!('filmNu' in OV)) PARAMS.filmNu = recipe().filmNu;
+  /** the value in force, SI: as set, or the look's, moved by the combined slider over it */
+  function valueOf(key) {
+    const s = SPECS[key], own = s.hidden ? dev : user;
+    if (key in own) return toSI(key, own[key]);
+    const base = ofLook(key), knob = knobOf(key);
+    if (!knob || !(knob in user) || user[knob] === KNOBS[knob].neutral) return base;     // exactly the look
+    // (in the panel's units, where the limits are)
+    return toSI(key, KNOBS[knob].of[key](fromSI(key, base), user[knob]));
   }
-
   function write(key, value) {             // value in SI
     if (CLOCK_KEYS.includes(key)) { opts[key] = value; onClock(key, value); } else PARAMS[key] = value;
+  }
+  // every value, worked out afresh. The recipe's two inputs first: the rest of the fluid follows from them.
+  function resolve() {
+    const keys = Object.keys(SPECS).filter(k => !SPECS[k].knob && !overridden(k));
+    for (const k of keys) if (DERIVED[k]) write(k, valueOf(k));
+    for (const k of keys) if (!DERIVED[k]) write(k, valueOf(k));
+    if (!('filmNu' in OV)) PARAMS.filmNu = recipe().filmNu;
+    // the carrier stays lighter than the fluid, whichever of the two was moved
+    const max = PARAMS.rho - GAP;
+    if (PARAMS.rhoCarrier > max) {
+      PARAMS.rhoCarrier = max;
+      if ('rhoCarrier' in dev) dev.rhoCarrier = Math.max(SPECS.rhoCarrier.min, max);
+    }
   }
   function save() {
     if (preset !== DEFAULT_PRESET) {
@@ -146,22 +165,18 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
     const kept = {};
     for (const [name, c] of Object.entries(store.changes)) {
       const own = name === DEFAULT_PRESET ? c : Object.fromEntries(Object.entries(c).filter(([k]) => k !== 'poolHeight'));
-      if (Object.keys(own).length) kept[entry(name)] = own;
+      if (Object.keys(own).length) kept[name] = own;
     }
     const data = { ...preset !== DEFAULT_PRESET && { preset }, user: kept };
     try {
-      localStorage.removeItem(OLD_STORE);
       if (data.preset || Object.keys(kept).length) localStorage.setItem(STORE, JSON.stringify(data));
       else localStorage.removeItem(STORE);
     } catch { /* storage may be unavailable */ }
   }
-  // the carrier stays lighter than the fluid, whichever of the two was moved
-  function buoyancy() {
-    const max = PARAMS.rho - GAP;
-    if (PARAMS.rhoCarrier <= max) return;
-    PARAMS.rhoCarrier = max;
-    if ('rhoCarrier' in user) user.rhoCarrier = Math.max(SPECS.rhoCarrier.min, max);
-  }
+
+  // (a combined slider's mark is its own position; the values under it have no row to mark)
+  const changed = key => SPECS[key].knob ? get(key) !== SPECS[key].knob.neutral
+    : SPECS[key].options ? si(key) !== defaultOf(key) : Math.abs(si(key) - defaultOf(key)) > Math.abs(defaultOf(key)) * 1e-9;
 
   function refresh() {
     for (const key in rows) {
@@ -176,16 +191,14 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
       const v = get(key), digits = (String(s.step).split('.')[1] || '').length;
       r.input.value = v;
       const [f, places] = ON_GRID[key] ?? [1, digits];
-      r.output.textContent = `${(v * f).toFixed(places)}${s.unit ? ' ' + s.unit : ''}`;
+      r.output.textContent = key === 'slug' ? `${opts.span} magnet${opts.span === 1 ? '' : 's'}`
+        : `${(v * f).toFixed(places)}${s.unit ? ' ' + s.unit : ''}`;
       r.row.classList.toggle('changed', changed(key));
-      if (CLOCK_KEYS.includes(key)) r.input.disabled = freeform;
+      if (CLOCK_ROWS.includes(key)) r.input.disabled = freeform;
     }
-    const dg = (PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g;
     // the pool's volume: level x width x the depth it fills
     rows.poolHeight.output.textContent = `${(PARAMS.poolHeight * W * POOL_FILL / 1000).toFixed(1)} mL (${PARAMS.poolHeight.toFixed(1)} mm)`;
-    lambda.textContent = `${(2e3 * Math.PI * Math.sqrt(PARAMS.sigma / dg)).toFixed(1)} mm`;
-    mc.textContent = `${(criticalM() / 1e3).toFixed(2)} kA/m`;
-    const moved = Object.keys(SPECS).some(k => k !== 'poolHeight' && !overridden(k) && changed(k));
+    const moved = Object.keys(rows).some(k => k !== 'poolHeight' && !overridden(k) && changed(k));
     for (const name in looks) {
       looks[name].setAttribute('aria-pressed', String(name === preset));
       looks[name].classList.toggle('changed', name === preset && moved);
@@ -197,19 +210,16 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
     if (!s || (s.options ? !Object.hasOwn(s.options, shown) : !Number.isFinite(+shown))) return;
     let v = s.options ? shown : Math.min(s.max, Math.max(s.min, +shown));
     if (key === 'rhoCarrier') v = Math.min(v, PARAMS.rho / s.scale - GAP);
-    user[key] = v;
-    write(key, toSI(key, v));
-    // moving a recipe slider takes the rows it governs with it
-    if (DERIVED[key]) { for (const k of DERIVED[key]) delete user[k]; follow(); }
-    buoyancy(); save(); refresh();
+    (s.hidden ? dev : user)[key] = v;
+    // a slider takes the values it governs with it
+    for (const k of governs(key)) delete dev[k];
+    resolve(); save(); refresh();
   }
-  // the clock's own values (also those without a slider), then what the user has changed; the URL wins over both
+  // the clock's own values (also those without a row), then everything with a row; the URL wins over both
   function apply() {
     for (const [k, v] of Object.entries(STYLE.params)) if (!(k in OV) && !(k === 'poleR' && 'POLE_R' in OV) && !(k === 'poleRet' && 'POLE_RET' in OV)) PARAMS[k] = v;
-    for (const k in SPECS) if (!overridden(k)) write(k, k in user ? toSI(k, user[k]) : defaultOf(k));
-    for (const k of CLOCK_KEYS) if (overridden(k)) opts[k] = overrides[k];
-    follow();
-    buoyancy();
+    for (const k of CLOCK_KEYS) if (overridden(k)) write(k, overrides[k]);
+    resolve();
   }
   /** another look: its values, and whatever the user had changed of it before */
   function choose(name) {
@@ -220,10 +230,8 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
   }
   // back to the chosen preset as it comes
   function reset(key) {
-    for (const k of key ? [key] : Object.keys(SPECS)) { delete user[k]; write(k, defaultOf(k)); if (DERIVED[k]) for (const d of DERIVED[k]) delete user[d]; }
-    if (key && !DERIVED[key]) write(key, unset(key));       // one row goes back to what the recipe says
-    follow();
-    buoyancy(); save(); refresh();
+    for (const k of key ? [key, ...governs(key)] : Object.keys(SPECS)) { delete user[k]; delete dev[k]; }
+    resolve(); save(); refresh();
     if (!key && (DEPTH !== DEPTH_SPEC.def || GRID !== DEFAULT_GRID)) onTank({ depth: DEPTH_SPEC.def, grid: DEFAULT_GRID });
   }
 
@@ -282,10 +290,6 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
     if (group === 'Tank') section.append(el('button', { type: 'button', id: 'refill', textContent: 'Refill tank', title: 'Empty the panel back into a pool of the chosen level', onclick: () => onRefill() }));
     body.append(section);
   }
-  // how strongly the field view is drawn (not a physical parameter)
-  const viewIn = el('input', { type: 'range', id: 'set-field', min: 0.2, max: 1.2, step: 0.05, value: intensity });
-  const viewOut = el('output', { htmlFor: 'set-field', textContent: `${Math.round(intensity * 100)}%` });
-  viewIn.oninput = () => { viewOut.textContent = `${Math.round(viewIn.value * 100)}%`; onIntensity(+viewIn.value); };
   const qualityButtons = {}, resolution = el('p', { id: 'resolution' });
   const qualitySet = el('div', { className: 'choice' }, el('span', { textContent: 'Render quality' }));
   for (const [name, label, tip] of [
@@ -299,15 +303,9 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
     qualityButtons[name].setAttribute('aria-pressed', String(name === quality));
   }
   qualitySet.append(resolution);
-  body.append(el('fieldset', { className: 'view' }, el('legend', { textContent: 'View' }),
-    el('div', { className: 'row', title: 'Strength of the magnetic field view (G)' }, el('label', { htmlFor: 'set-field', textContent: 'Field view intensity' }), viewOut, viewIn),
-    qualitySet));
-  const lambda = el('output', { id: 'lambdaC' }), mc = el('output', { id: 'critM' });
-  const derived = el('dl', { title: 'Rosensweig instability threshold of a deep layer, with buoyancy-reduced gravity' },
-    el('dt', {}, 'Critical spike spacing ', el('span', { textContent: 'λc' })), el('dd', {}, lambda),
-    el('dt', {}, 'Critical magnetisation ', el('span', { textContent: 'Mc' })), el('dd', {}, mc));
+  body.append(el('fieldset', { className: 'view' }, el('legend', { textContent: 'View' }), qualitySet));
   const defaults = el('button', { type: 'button', id: 'defaults', textContent: 'Reset to defaults', onclick: () => reset() });
-  root.append(el('header', {}, el('h2', { textContent: 'Settings' }), close), body, el('footer', {}, derived, defaults, el('a', { href: 'demos.html', id: 'demosLink', textContent: 'How it works (live demos)' })));
+  root.append(el('header', {}, el('h2', { textContent: 'Settings' }), close), body, el('footer', {}, defaults, el('a', { href: 'demos.html', id: 'demosLink', textContent: 'How it works (live demos)' })));
 
   function toggle(open = root.hidden) {
     root.hidden = !open;
@@ -327,7 +325,7 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
     setResolution(text) { resolution.textContent = `Rendering at ${text}`; },
     get open() { return !root.hidden; },
     get options() { return opts; },
-    setFreeform(on) { freeform = on; for (const k of CLOCK_KEYS) rows[k].row.closest('fieldset').classList.toggle('off', on); refresh(); },
+    setFreeform(on) { freeform = on; for (const k of CLOCK_ROWS) rows[k].row.closest('fieldset').classList.toggle('off', on); refresh(); },
     /** a copy of the controller's options, for a new controller */
     get clockOptions() { return { ...opts }; },
   };

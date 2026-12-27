@@ -117,11 +117,6 @@ button:disabled { opacity: .35; cursor: default; }
 #settings .looks button.changed strong::after { content: " \00b7 changed"; font-weight: 400; color: var(--dim); }
 #settings .looks span { display: block; margin-top: 2px; font-size: 10px; line-height: 1.35; letter-spacing: 0; text-transform: none; color: var(--dim); }
 #settings footer { padding: 8px 12px; border-top: 1px solid var(--rule); }
-#settings dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin: 0 0 8px; color: var(--dim); font-size: 10px; }
-#settings dt { letter-spacing: .08em; text-transform: uppercase; }
-#settings dd { margin: 0; text-align: right; }
-#settings dt span { text-transform: none; }
-#settings dl output { color: var(--ink); text-transform: none; }
 #settings output { text-transform: none; }
 #defaults { width: 100%; border: 1px solid var(--rule); }
 #demosLink { display: block; padding: 8px 0 0; color: var(--ink); text-align: center; letter-spacing: .08em; text-transform: uppercase; }

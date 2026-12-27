@@ -255,18 +255,18 @@ function crash(err) {
 }
 
 // ---------------------------------------------------------------- field view
-const FIELD_KEY = 'ferrofluid.field';
+const FIELD_KEY = 'ferrofluid.field', FIELD_INTENSITY = 0.8;
 const fieldView = (() => {
   let s = null;
   try { s = JSON.parse(localStorage.getItem(FIELD_KEY)); } catch { /* bad or unavailable */ }
   const on = q.has('field') ? q.get('field') !== '0' : s?.on === true;
-  return { on, intensity: typeof s?.intensity === 'number' && s.intensity >= 0.2 && s.intensity <= 1.2 ? s.intensity : 0.8 };
+  return { on, intensity: FIELD_INTENSITY };
 })();
 function setField(change) {
   Object.assign(fieldView, change);
   $('field').setAttribute('aria-pressed', String(fieldView.on));
   $('legend').hidden = !fieldView.on;
-  try { localStorage.setItem(FIELD_KEY, JSON.stringify(fieldView)); } catch { /* not kept */ }
+  try { localStorage.setItem(FIELD_KEY, JSON.stringify({ on: fieldView.on })); } catch { /* not kept */ }
 }
 /** what the renderer draws, from the parameters of this frame */
 const fieldOptions = () => fieldView.on ? { intensity: fieldView.intensity, muR: PARAMS.muR, Ms: PARAMS.Ms, sigma: PARAMS.sigma,
@@ -686,7 +686,7 @@ window.app = {
 
 const settings = createSettings({
   root: $('settings'), button: $('settingsBtn'), overrides: URL_CLOCK, preset: q.get('preset'),
-  onClock: setClockOption, onRefill: refill, onTank: rebuild, onToggle: wake, intensity: fieldView.intensity, onIntensity: v => setField({ intensity: v }),
+  onClock: setClockOption, onRefill: refill, onTank: rebuild, onToggle: wake,
   quality: qualityMode, onQuality: setQuality,
 });
 ({ volumePerBlob: VOLUME, hopTime: HOP } = settings.options);
