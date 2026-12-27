@@ -18,11 +18,11 @@ const GROUPS = [
   ['Fluid', [
     ['magnetism', 'Magnetism', '', -100, 100, 10, 1, 'How strongly the magnets grip. More: taller, pointier drops that stand apart. Less: low, soft, merging ones.'],
     ['tension', 'Surface tension', '%', 80, 130, 5, 1, 'More: rounder, tighter drops that pull into beads. Less: looser fluid that spreads and clings to the glass.'],
-    ['thickness', 'Thickness', '%', 60, 150, 5, 1, 'Thin splashes and wobbles. Thick oozes and settles without a ripple.'],
+    ['thickness', 'Thickness', '%', 70, 150, 5, 1, 'Thin splashes and wobbles. Thick oozes and settles without a ripple.'],
   ]],
   ['Movement', [
     ['speed', 'Speed', '%', 50, 130, 5, 1, 'The pace of everything: how fast drops travel to their places and how fast the fluid flows and settles.'],
-    ['slug', 'Slug length', 'magnets', -1, 2, 1, 1, 'How long the travelling streams are: single drops, or long pours. Applies from the next time change.'],
+    ['slug', 'Slug length', 'magnets', 0, 2, 1, 1, 'How long the travelling streams are: single drops, or long pours. Applies from the next time change.'],
     ['volumePerBlob', 'Blob size', 'mm\u00b3', 200, 265, 5, 1, 'How fat each dot and stroke is. Applies from the next time change.'],
   ]],
   ['Tank', [
@@ -52,11 +52,11 @@ SPECS.slew.to = SPECS.slew.from = v => 1300 / v;
 const DERIVED = { conc: ['Ms', 'muR', 'rho', 'nu'], surfactant: ['sigma', 'contactAngle'] };
 // The combined sliders: each scales the values under it relative to the chosen look's, so that in the middle
 // (`neutral`) the look is exactly as it comes. base: the look's value; x: the slider (a share, or steps for the slug).
-const CONC_LOW = 0.85, CONC_HIGH = 2.2;      // vol %
+const CONC_LOW = 0.85, CONC_HIGH = 2.0;      // vol %
 const NU_MAX = 27;            // mm2/s
 const within = (v, key) => Math.min(SPECS[key].max, Math.max(SPECS[key].min, v));
 const KNOBS = {
-  // from the look's concentration (in the middle) to the same two ends under every look: much over 2.4 vol % the fluid
+  // from the look's concentration (in the middle) to the same two ends under every look: much over 2 vol % the fluid
   // turns spiky and leaves the digits thin, and at the front glass (the standard look, the strongest, goes a tenth up)
   magnetism: { neutral: 0, of: { conc: (base, x) => base + (x > 0 ? Math.max(CONC_HIGH, 1.1 * base) - base : base - CONC_LOW) * x / 100 } },
   // (the wetting angle stays: raised with the tension it left the colon's dots and whole digits without fluid)
@@ -64,12 +64,12 @@ const KNOBS = {
   // (the in-plane viscosity goes less far: above about 27 mm2/s the solver's surface breaks up)
   thickness: { neutral: 100, of: { nu: (base, x) => Math.min(NU_MAX, base * Math.sqrt(x / 100)), drag: (base, x) => within(base * x / 100, 'drag') } },
   // half of it is time itself (which the fluid cannot fail to keep up with), half the controller's pace: hopTime s per
-  // magnet, slew current per s. Slower also spaces the slugs out (launchGap s).
+  // magnet, current ramp time. Slower also spaces the slugs out (launchGap s).
   speed: { neutral: 100, of: { timeScale: (base, x) => within(base * Math.sqrt(x / 100), 'timeScale'),
-    hopTime: (base, x) => base / Math.sqrt(x / 100), slew: (base, x) => base * Math.sqrt(x / 100),
+    hopTime: (base, x) => base / Math.sqrt(x / 100), slew: (base, x) => base / Math.sqrt(x / 100),     // (given as the ramp's time, ms)
     launchGap: (base, x) => base + Math.max(0, 100 / x - 1) } },
-  // (never down to a span of one magnet: handed over with no overlap, slugs leave digits thin)
-  slug: { neutral: 0, of: { span: (base, x) => within(Math.max(Math.min(base, 2), base + x), 'span'), maxClaim: (base, x) => within(Math.round(base * (1 + (x < 0 ? 0.2 : 0.35) * x)), 'maxClaim') } },
+  // (longer only: shorter slugs than the looks' own carry too little and leave digits thin)
+  slug: { neutral: 0, of: { span: (base, x) => within(base + x, 'span'), maxClaim: (base, x) => within(Math.round(base * (1 + 0.35 * x)), 'maxClaim') } },
 };
 for (const k in KNOBS) SPECS[k].knob = KNOBS[k];
 const governs = key => KNOBS[key] ? Object.keys(KNOBS[key].of).flatMap(k => [k, ...DERIVED[k] ?? []]) : DERIVED[key] ?? [];
@@ -239,12 +239,16 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
     if (!presetName(name)) return;
     if (preset !== DEFAULT_PRESET && 'poolHeight' in user) shared.poolHeight = user.poolHeight;
     pick(name);
+    for (const k in dev) delete dev[k];         // (values without a control must not stay on under another look)
     apply(); save(); refresh();
   }
   // back to the chosen preset as it comes
   function reset(key) {
     for (const k of key ? [key, ...governs(key)] : Object.keys(SPECS)) { delete user[k]; delete dev[k]; }
-    resolve(); save(); refresh();
+    resolve();
+    // (a value the URL fixes shows the look's again after a reset, as ever)
+    for (const k of key ? [key] : Object.keys(SPECS)) if (!SPECS[k].knob && overridden(k)) write(k, ofLook(k));
+    save(); refresh();
     if (!key && (DEPTH !== DEPTH_SPEC.def || GRID !== DEFAULT_GRID)) onTank({ depth: DEPTH_SPEC.def, grid: DEFAULT_GRID });
   }
 

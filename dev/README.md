@@ -15,8 +15,11 @@
 Exit status is nonzero on a regression against `tools/baseline.json`, a NaN, volume drift over 0.5 %, a console error
 or a new test failure. Results: `dev/out/check/summary.txt`, `sheet.png` (one picture per reading), `results.json`.
 
-`--set` takes `depth`, `grid`, `p={...}`, `c={...}` and every row of the settings panel by its key
-(`magShape`, `polarity`, `conc`, `surfactant`, `span`, `slew`, `hopTime`, `poolHeight`, ...), in the panel's units.
+`--set` takes `depth`, `grid`, `p={...}`, `c={...}`, every slider of the settings panel by its key (`magnetism`,
+`tension`, `thickness`, `speed`, `slug`, `volumePerBlob`, `poolHeight`, `magShape`) and every value under them (`conc`,
+`surfactant`, `span`, `slew`, `hopTime`, `polarity`, ...; `RAW` in `src/settings.js`, with their units).
+A page that writes the app's storage itself must also write `ferrofluid.version` (`config.VERSION`), or it is discarded.
+**Bump `VERSION` with every change that reaches the user** (SPEC.md, "Settings").
 With `--set`, readings are compared with a baseline made with the same `--set`, if there is one.
 `feedback=off` turns the steep-surface correction off (the app has it on).
 
@@ -81,6 +84,8 @@ that depends on real frames going by (something happening, or not, during a real
     node dev/liquid.mjs name 'preset=smooth'        # pool pieces and bare floor, loose drops, slivers, thin cells
     node dev/wetting.mjs 'jobs=slide,level'        # is the contact line free? drops under gravity, a pool with a hole
     node dev/par.mjs jobs.txt 6                    # such jobs side by side, a browser each
+    node dev/settings-ends.mjs smooth 'fast:speed=130' 'weak:magnetism=-100&tension=130'   # are the slider ends decent?
+    node dev/settings-overlap.mjs run smooth 0 6   # (then `report smooth`) which values do nearly the same
     node dev/preset-eval.mjs name 'preset=smooth'   # settling, thin cells, colon and grain over many changes, with pictures
     node dev/remnants.mjs name 'conc=1' 8     # fluid left standing where no coil is lit, over many changes
     node dev/wobble.mjs 'only=frozen' 14      # how motion dies out after a change (live and/or frozen currents)

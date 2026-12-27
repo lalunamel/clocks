@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect } from '../tools/harness/daemon-client.mjs';
 import { serve } from '../tools/harness/server.mjs';
+import { VERSION } from '../src/config.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const GROUPS = ['freeform', 'mouse', 'settings', 'tank', 'field', 'quality', 'demos'];
@@ -53,6 +54,9 @@ window.T = (() => {
 })();`;
 // (only for checks that need no particular tank: a tank of one digit, 3.4 times as fast)
 const ONE = 'tank=digit';
+// writing into storage by hand: under the current version, or the app discards it at the next load
+const PUT = entries => Object.entries({ 'ferrofluid.version': VERSION, ...entries }).map(([k, v]) => `localStorage.setItem('${k}', ${JSON.stringify(v)})`).join('; ');
+const STORED = `localStorage.getItem('ferrofluid.store')`;
 /** a page with its own storage, and what the checks use on it */
 async function newEnv(label, every = 1) {
   const page = await cdp.newPage();
@@ -283,35 +287,70 @@ await size(1280, 720);
 await open('?instant&time=12:34');
 r = await run(`(async () => {
   const s = app.settings;
-  const input = document.getElementById('set-sigma'); input.value = 17; input.dispatchEvent(new Event('input'));
-  s.set('hopTime', 0.7); s.set('rho', 1100); s.set('rhoCarrier', 1350);
-  const carrier = s.get('rhoCarrier');
-  const changed = document.querySelectorAll('#settings .row.changed').length;
-  const lambda = document.getElementById('lambdaC').textContent;
-  return { carrier, changed, lambda, hop: app.clock.options.hopTime, stored: localStorage.getItem('ferrofluid.settings.v2') };
+  const input = document.getElementById('set-tension'); input.value = 120; input.dispatchEvent(new Event('input'));
+  s.set('speed', 70); s.set('rho', 1100); s.set('rhoCarrier', 1350);
+  return { carrier: s.get('rhoCarrier'), sigma: s.get('sigma'), changed: document.querySelectorAll('#settings .row.changed').length,
+    hop: app.clock.options.hopTime, stored: ${STORED} };
 })()`);
-check('live change, carrier held below the fluid, rows marked', r.carrier === 1070 && r.changed === 4 && r.hop === 0.7, JSON.stringify(r));
+check('live change, carrier held below the fluid, rows marked', r.carrier === 1070 && r.sigma === 22.8 && r.changed === 2 && Math.abs(r.hop - 0.48 / Math.sqrt(0.7)) < 1e-9, JSON.stringify(r));
 await open('?instant&time=12:34');
-r = await run(`({ sigma: app.settings.get('sigma'), hop: app.clock.options.hopTime, rho: app.settings.get('rho') })`);
-check('settings persist across a reload', r.sigma === 17 && r.hop === 0.7 && r.rho === 1100, JSON.stringify(r));
+r = await run(`({ t: app.settings.get('tension'), sigma: app.settings.get('sigma'), v: app.settings.get('speed'), rho: app.settings.get('rho'), stored: ${STORED} })`);
+check('settings persist across a reload; values without a control are not stored', r.t === 120 && r.sigma === 22.8 && r.v === 70 && r.rho === 1210 && !/rho|sigma/.test(r.stored), JSON.stringify(r));
 await open('?instant&time=12:34&p=%7B%22sigma%22%3A0.012%7D&hop=0.6');
-r = await run(`(() => { const a = app.settings.get('sigma'), h = app.clock.options.hopTime; app.settings.set('drag', 20);
-  return { a, h, stored: JSON.parse(localStorage.getItem('ferrofluid.settings.v2')).user.ferrolic }; })()`);
-check('URL overrides win and are not stored', r.a === 12 && r.h === 0.6 && r.stored.sigma === 17 && r.stored.hopTime === 0.7 && r.stored.drag === 20, JSON.stringify(r));
+r = await run(`(() => { const a = app.settings.get('sigma'), h = app.clock.options.hopTime; app.settings.set('thickness', 120);
+  return { a, h, stored: JSON.parse(${STORED}).user.standard }; })()`);
+check('URL overrides win and are not stored', r.a === 12 && r.h === 0.6 && JSON.stringify(r.stored) === '{"tension":120,"speed":70,"thickness":120}', JSON.stringify(r));
 r = await run(`(async () => {
   document.getElementById('settingsBtn').click();
-  document.querySelector('output[for="set-drag"]').dispatchEvent(new MouseEvent('dblclick'));
-  const one = app.settings.get('drag');
+  document.querySelector('output[for="set-thickness"]').dispatchEvent(new MouseEvent('dblclick'));
+  const one = [app.settings.get('thickness'), app.settings.get('drag')];
   document.getElementById('defaults').click();
-  return { one, sigma: app.settings.get('sigma'), changed: document.querySelectorAll('#settings .row.changed').length, stored: localStorage.getItem('ferrofluid.settings.v2') };
+  return { one, sigma: app.settings.get('sigma'), changed: document.querySelectorAll('#settings .row.changed').length, stored: ${STORED} };
 })()`);
-check('per-row reset and reset to defaults', r.one === 15 && r.sigma === 19 && r.changed === 0 && r.stored === null, JSON.stringify(r));
-for (const bad of ['not json{', 'null', '[1,2]', '{"sigma":1e9,"drag":"x","__proto__":1,"nope":3,"g":null,"H0":-5}']) {
-  await run(`localStorage.clear(); localStorage.setItem('ferrofluid.settings.v2', ${JSON.stringify(bad)}); localStorage.setItem('ferrofluid.settings', ${JSON.stringify(bad)})`);
+check('per-row reset and reset to defaults', `${r.one}` === '100,15' && r.sigma === 19 && r.changed === 0 && r.stored === null, JSON.stringify(r));
+for (const bad of ['not json{', 'null', '[1,2]', '{"user":{"standard":{"tension":1e9,"thickness":"x","__proto__":1,"nope":3,"speed":null,"sigma":12,"drag":20}}}']) {
+  await run(`localStorage.clear(); ${PUT({ 'ferrofluid.store': bad })}`);
   await open('?instant&time=12:34');
-  r = await run(`(async () => { await T.pass(0.3); return { ready: app.ready, v: ['sigma', 'drag', 'g', 'H0'].map(k => app.settings.get(k)) }; })()`);
-  check(`bad stored data ignored: ${bad.slice(0, 20)}`, r.ready && `${r.v}` === '19,15,9.81,100', JSON.stringify(r));
+  r = await run(`(async () => { await T.pass(0.3); return { ready: app.ready, v: ['tension', 'thickness', 'speed', 'sigma', 'drag'].map(k => app.settings.get(k)) }; })()`);
+  check(`bad stored data ignored: ${bad.slice(0, 20)}`, r.ready && `${r.v}` === '100,100,100,19,15', JSON.stringify(r));
 }
+// saved choices last as long as the version (config.js): settings, tank, quality, field view, hours
+const KEPT = `({ preset: app.settings.preset, tension: app.settings.get('tension'), quality: app.quality.mode, field: app.field.on, hours: document.getElementById('hours').textContent,
+  keys: Object.keys(localStorage).sort().join(), v: localStorage.getItem('ferrofluid.version'),
+  tank: (async () => { const c = await import('/src/config.js'); return c.DEPTH + ' ' + c.GRID; })() })`;
+const read = () => run(`(async () => { const o = ${KEPT}; return { ...o, tank: await o.tank }; })()`);
+const saved = { 'ferrofluid.store': '{"preset":"smooth","user":{"smooth":{"tension":120}}}', 'ferrofluid.tank': '{"depth":6,"grid":"25x12"}',
+  'ferrofluid.quality': 'high', 'ferrofluid.field': '{"on":true}', hours: '12' };
+const discarded = r => r.preset === 'standard' && r.tension === 100 && r.quality === 'auto' && !r.field && r.hours === '24h' && r.tank === '10 19x9' && !/store|settings|tank|quality|hours/.test(r.keys) && r.v === VERSION;
+await run(`localStorage.clear(); ${PUT(saved)}`);
+await open('?instant&time=12:34');
+r = await read();
+check('choices saved under this version survive a reload', r.preset === 'smooth' && r.tension === 120 && r.quality === 'high' && r.field && r.hours === '12h' && r.tank === '6 25x12', JSON.stringify(r));
+await run(`localStorage.setItem('ferrofluid.version', 'an earlier one')`);
+await open('?instant&time=12:34');
+r = await read();
+check('choices saved under another version are discarded', discarded(r), JSON.stringify(r));
+const old = { ...saved, 'ferrofluid.settings.v2': '{"preset":"honey","user":{"ferrolic":{"sigma":17}}}', 'ferrofluid.settings': '{"sigma":12}' };
+delete old['ferrofluid.store'];
+await run(`localStorage.clear(); ${Object.entries(old).map(([k, v]) => `localStorage.setItem('${k}', ${JSON.stringify(v)})`).join('; ')}`);
+await open('?instant&time=12:34');
+r = await read();
+check('stores from before there were versions are discarded and removed', discarded(r) && await run(`app.settings.get('sigma')`) === 19, JSON.stringify(r));
+// the combined sliders: both ends move what is under them, the middle is the look
+await run('localStorage.clear()');
+await open('?instant&time=12:34');
+r = await run(`(async () => { const s = app.settings, o = () => app.clock.options;
+  const all = () => ['conc', 'sigma', 'nu', 'drag', 'timeScale', 'hopTime', 'slew', 'launchGap', 'span', 'maxClaim'].map(k => s.get(k));
+  const shown = () => [...document.querySelectorAll('#settings .rows input, #settings .rows select')].map(x => x.id.slice(4));
+  const look = all(), ends = {};
+  for (const k of ['magnetism', 'tension', 'thickness', 'speed', 'slug']) for (const end of ['min', 'max']) {
+    s.set(k, +document.getElementById('set-' + k)[end]); ends[k + '-' + end] = all().map((v, i) => v === look[i] ? '' : v > look[i] ? '+' : '-').join(); s.reset(k);
+  }
+  return { look, back: all(), ends, shown: shown() }; })()`);
+check('the panel has the few sliders, and no more', `${r.shown}` === 'magnetism,tension,thickness,speed,slug,volumePerBlob,depth,magShape,poolHeight', `${r.shown}`);
+check('each combined slider moves its values both ways and back to the look', `${r.look}` === `${r.back}` && r.ends['magnetism-min'] === '-,,-,,,,,,' && r.ends['magnetism-max'] === '+,,+,,,,,,'
+  && r.ends['tension-max'] === ',+,,,,,,,,' && r.ends['thickness-min'] === ',,-,-,,,,,,' && r.ends['speed-max'] === ',,,,+,-,-,,,' && r.ends['speed-min'] === ',,,,-,+,+,+,,'
+  && r.ends['slug-min'] === ',,,,,,,,,' && r.ends['slug-max'] === ',,,,,,,,+,+', JSON.stringify(r));
 // 12 / 24 hour button: the display changes, and the choice is kept
 await run('localStorage.clear()');
 const HOURS = `({ time: app.clock.state.time, button: document.getElementById('hours').textContent, stored: localStorage.getItem('hours') })`;
@@ -341,16 +380,11 @@ async function saved(E) {
   await size(1280, 720);
   await clean();
   await open('?instant&time=12:34');
-// what a user of the removed Spiky style left behind: its choice and settings in storage, and links with ?style=spiky
-const left = JSON.stringify({ style: 'spiky', user: { spiky: { sigma: 12, volumePerBlob: 200 }, ferrolic: { sigma: 17, hopTime: 0.7 } } });
-await run(`localStorage.clear(); localStorage.setItem('ferrofluid.settings.v2', ${JSON.stringify(left)}); localStorage.setItem('ferrofluid.settings', '{"sigma":12}')`);
+// a link with the removed Spiky style
 await open(`?instant&time=00:08&style=spiky&${ONE}`);
 r = await run(FORMED);
-const got = await run(`({ sigma: app.settings.get('sigma'), Ms: app.settings.get('Ms'), hop: app.clock.options.hopTime, vol: app.clock.options.volumePerBlob,
-  picker: !!document.querySelector('#settings fieldset.style, #style-spiky') })`);
-const kept = await run(`(() => { app.settings.set('drag', 20); return JSON.parse(localStorage.getItem('ferrofluid.settings.v2')); })()`);
-check('saved Spiky settings and ?style=spiky give the normal clock; Ferrolic settings survive', r.formed === r.of && !r.stats.nan && got.sigma === 17 && got.Ms === 9.5 && got.hop === 0.7 && got.vol === 230 && !got.picker
-  && JSON.stringify(kept) === '{"user":{"ferrolic":{"sigma":17,"hopTime":0.7,"drag":20}}}', `${r.formed}/${r.of} ${JSON.stringify(got)} ${JSON.stringify(kept)}`);
+const got = await run(`({ sigma: app.settings.get('sigma'), Ms: app.settings.get('Ms'), picker: !!document.querySelector('#settings fieldset.style, #style-spiky') })`);
+check('?style=spiky gives the normal clock', r.formed === r.of && !r.stats.nan && got.sigma === 19 && got.Ms === 9.5 && !got.picker, `${r.formed}/${r.of} ${JSON.stringify(got)}`);
 await run('localStorage.clear()');
 await open(`?instant&time=00:08&${ONE}`);
 await run(`(async () => { app.setMode('freeform'); app.settings.set('sigma', 17); app.settings.reset(); await T.warp(0.5); app.setMode('clock'); })()`);
@@ -368,8 +402,8 @@ r = await run(`(async () => {
 const refilled = await run(FORMED);
 check('Refill tank (clock) raises the digits again', r && refilled.formed >= refilled.of - 1, `${refilled.formed}/${refilled.of}`);
 r = await run(`(async () => { app.setMode('freeform'); const n = T.lit().length; document.getElementById('refill').click(); await T.pass(0.3);
-  return { n, after: T.lit().length, disabled: document.getElementById('set-hopTime').disabled }; })()`);
-check('Refill tank (freeform) keeps the lit coils; clock rows disabled', r.n > 20 && r.after === r.n && r.disabled, JSON.stringify(r));
+  return { n, after: T.lit().length, disabled: ['slug', 'volumePerBlob', 'speed'].map(k => document.getElementById('set-' + k).disabled).join() }; })()`);
+check('Refill tank (freeform) keeps the lit coils; clock rows disabled', r.n > 20 && r.after === r.n && r.disabled === 'true,true,false', JSON.stringify(r));
 }
 
 async function tank(E) {
@@ -423,7 +457,7 @@ await reloaded(`document.getElementById('defaults').click()`);
 r = await tank();
 check('reset to defaults restores the tank', r.depth === 10 && r.grid === '19x9' && r.stored === null, JSON.stringify(r));
 for (const bad of ['not json{', 'null', '7', '{"depth":"6","grid":"__proto__"}', '{"depth":999,"grid":"5x5"}']) {
-  await run(`localStorage.clear(); sessionStorage.setItem('ferrofluid.resume', ${JSON.stringify(bad)}); localStorage.setItem('ferrofluid.tank', ${JSON.stringify(bad)})`);
+  await run(`localStorage.clear(); sessionStorage.setItem('ferrofluid.resume', ${JSON.stringify(bad)}); ${PUT({ 'ferrofluid.tank': bad })}`);
   await open('?instant&time=12:34');
   r = await tank();
   check(`bad stored tank ignored: ${bad.slice(0, 24)}`, r.depth === 10 && r.grid === '19x9' && r.time === '12:34', JSON.stringify(r));
@@ -447,12 +481,12 @@ check('Field button turns it on, with the legend', r.on && r.pressed === 'true' 
 await run(`dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }))`);
 r = await fieldState();
 check('G toggles it', !r.on && r.pressed === 'false' && !r.legend, JSON.stringify(r));
-await run(`document.getElementById('field').click(); const d = document.getElementById('set-field'); d.value = 1.1; d.dispatchEvent(new Event('input'))`);
+await run(`document.getElementById('field').click()`);
 await open('?instant&time=12:34');
 r = await fieldState();
-check('field view and intensity persist', r.on && r.i === 1.1 && r.legend, JSON.stringify(r));
+check('field view persists, at its one intensity', r.on && r.i === 0.8 && r.legend && !await run(`!!document.getElementById('set-field')`), JSON.stringify(r));
 for (const bad of ['not json{', 'null', '{"on":"yes","intensity":99}']) {
-  await run(`localStorage.setItem('ferrofluid.field', ${JSON.stringify(bad)})`);
+  await run(PUT({ 'ferrofluid.field': bad }));
   await open('?instant&time=12:34');
   r = await fieldState();
   check(`bad stored field view ignored: ${bad}`, !r.on && r.i === 0.8, JSON.stringify(r));
@@ -468,27 +502,27 @@ await size(1280, 720);
 await open(`?instant&time=00:08&${ONE}`);
 r = await run(`(async () => {
   app.settings.toggle(true);
-  const sel = document.getElementById('set-magShape'), pol = document.getElementById('set-polarity');
+  const sel = document.getElementById('set-magShape');
   const shapes = [...sel.options].map(o => o.value), nans = [];
   app.setMode('freeform');
   for (const shape of shapes) { sel.value = shape; sel.dispatchEvent(new Event('change')); await T.warp(0.5); if ((await app.solver.stats()).nan) nans.push(shape); }
-  pol.value = 'alternate'; pol.dispatchEvent(new Event('change'));
+  app.settings.set('polarity', 'alternate');      // (no row: for the test tools)
   sel.value = 'ring'; sel.dispatchEvent(new Event('change'));
   const before = app.settings.get('magShape');
   sel.focus(); sel.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true })); const xray = app.xray;
   sel.blur();
   return { shapes: shapes.length, nans, before, xray, changed: document.querySelectorAll('#settings .row.changed').length };
 })()`);
-check('magnet shape and polarity apply live; keys in a choice do not act on the tank', r.shapes === 8 && !r.nans.length && r.before === 'ring' && r.xray === 0.6 && r.changed === 2, JSON.stringify(r));
+check('magnet shape and polarity apply live; keys in a choice do not act on the tank', r.shapes === 8 && !r.nans.length && r.before === 'ring' && r.xray === 0.6 && r.changed === 1, JSON.stringify(r));
 await open(`?instant&time=00:08&${ONE}`);
 r = await run(`({ shape: app.settings.get('magShape'), pol: app.settings.get('polarity') })`);
-check('magnet shape persists', r.shape === 'ring' && r.pol === 'alternate', JSON.stringify(r));
-r = await run(`(async () => { await T.warp(2); app.settings.reset(); app.setTime('15:08'); return [app.settings.get('magShape'), app.settings.get('polarity'), localStorage.getItem('ferrofluid.settings.v2')]; })()`);
+check('magnet shape persists; polarity, with no row, does not', r.shape === 'ring' && r.pol === 'alike', JSON.stringify(r));
+r = await run(`(async () => { await T.warp(2); app.settings.reset(); app.setTime('15:08'); return [app.settings.get('magShape'), app.settings.get('polarity'), ${STORED}]; })()`);
 check('reset restores the default magnets', `${r}` === 'style,alike,', JSON.stringify(r));
 r = await run(FORMED);
 check('the clock recovers once the default magnets are back', r.formed === r.of && !r.stats.nan, `${r.formed}/${r.of}`);
-for (const bad of ['{"user":{"ferrolic":{"magShape":"__proto__","polarity":7}}}', '{"user":{"ferrolic":{"magShape":"toString"}}}']) {
-  await run(`localStorage.setItem('ferrofluid.settings.v2', ${JSON.stringify(bad)})`);
+for (const bad of ['{"user":{"standard":{"magShape":"__proto__","polarity":7}}}', '{"user":{"standard":{"magShape":"toString"}}}']) {
+  await run(PUT({ 'ferrofluid.store': bad }));
   await open(`?instant&time=00:08&${ONE}`);
   r = await run(`[app.settings.get('magShape'), app.settings.get('polarity')]`);
   check(`bad stored magnet ignored: ${bad.slice(20, 50)}`, `${r}` === 'style,alike', JSON.stringify(r));
@@ -517,26 +551,22 @@ const recipe = `(async () => { const P = (await import('/src/config.js')).PARAMS
 const dflt = await run(recipe);
 check('default fluid is exactly the clock\u2019s', `${dflt}` === '2.1,1,9500,2.5,1210,0.00002,2e-7,0.019,65,8.5', `${dflt}`);
 r = await run(`(async () => { const s = app.settings; s.set('conc', 4); const a = [s.get('Ms'), s.get('muR'), s.get('rho'), s.get('nu')];
-  const out = document.querySelector('output[for="set-Ms"]').textContent;
   s.set('Ms', 12); s.set('surfactant', 3); const b = [s.get('Ms'), s.get('sigma'), s.get('contactAngle')];
-  return { a, out, b, stored: JSON.parse(localStorage.getItem('ferrofluid.settings.v2')).user.ferrolic }; })()`);
-check('recipe sliders move the rows they govern, which can then be changed', Math.abs(r.a[0] - 18.0952) < 0.01 && Math.abs(r.a[1] - 3.857) < 0.01 && r.a[2] > 1280 && r.a[3] > 20 && r.out === '18.1 kA/m' && r.b[0] === 12 && r.b[1] < 19 && r.b[2] < 65 && r.stored.conc === 4 && r.stored.Ms === 12 && !('sigma' in r.stored), JSON.stringify(r));
-await open('?instant&time=12:34');
-r = await run(`({ Ms: app.settings.get('Ms'), muR: app.settings.get('muR'), conc: app.settings.get('conc'), s: app.settings.get('surfactant') })`);
-check('recipe and hand-set rows persist', r.Ms === 12 && Math.abs(r.muR - 3.857) < 0.01 && r.conc === 4 && r.s === 3, JSON.stringify(r));
-r = await run(`(async () => { app.settings.set('conc', 4); document.querySelector('output[for="set-conc"]').dispatchEvent(new MouseEvent('dblclick')); const a = app.settings.get('Ms');
+  return { a, b, stored: ${STORED} }; })()`);
+check('recipe values move those they govern, which can then be changed; none is stored', Math.abs(r.a[0] - 18.0952) < 0.01 && Math.abs(r.a[1] - 3.857) < 0.01 && r.a[2] > 1280 && r.a[3] > 20 && r.b[0] === 12 && r.b[1] < 19 && r.b[2] < 65 && !/conc|Ms|surfactant/.test(r.stored), JSON.stringify(r));
+r = await run(`(async () => { app.settings.reset(); app.settings.set('conc', 4); app.settings.reset('conc'); const a = app.settings.get('Ms');
   app.settings.set('conc', 0.5); app.settings.set('rhoCarrier', 1200); const c = app.settings.get('rhoCarrier'), rho = app.settings.get('rho');
   app.settings.reset(); return { a, c, rho }; })()`);
 const back = await run(recipe);
-check('resetting a recipe row and reset to defaults bring the defaults back exactly; carrier stays lighter', r.a === 9.5 && r.c <= r.rho - 30 + 1e-6 && `${back}` === `${dflt}`, `${JSON.stringify(r)} ${back}`);
+check('resetting a recipe value and reset to defaults bring the defaults back exactly; carrier stays lighter', r.a === 9.5 && r.c <= r.rho - 30 + 1e-6 && `${back}` === `${dflt}`, `${JSON.stringify(r)} ${back}`);
 r = await run(`(async () => { app.settings.set('poolHeight', 14); const out = document.querySelector('output[for="set-poolHeight"]').textContent; document.getElementById('refill').click(); await T.warp(0.6);
   const v = (await app.solver.stats()).volume; app.settings.reset(); return { out, v }; })()`);
 check('total fluid is shown in mL and applies on refill', r.out === '30.9 mL (14.0 mm)' && Math.abs(r.v / 30864 - 1) < 0.03, JSON.stringify(r));
-for (const bad of ['{"user":{"ferrolic":{"conc":99,"surfactant":-1}}}', '{"user":{"ferrolic":{"conc":"4","surfactant":null}}}']) {
-  await run(`localStorage.setItem('ferrofluid.settings.v2', ${JSON.stringify(bad)})`);
+for (const bad of ['{"user":{"standard":{"magnetism":999,"tension":-1}}}', '{"user":{"standard":{"magnetism":"40","tension":null}}}']) {
+  await run(PUT({ 'ferrofluid.store': bad }));
   await open('?instant&time=12:34');
   r = await run(recipe);
-  check(`bad stored recipe ignored: ${bad.slice(20, 50)}`, `${r}` === `${dflt}`, `${r}`);
+  check(`bad stored slider ignored: ${bad.slice(20, 50)}`, `${r}` === `${dflt}`, `${r}`);
 }
 await run('localStorage.clear(); sessionStorage.clear()');
 }
@@ -551,8 +581,8 @@ const STATE = `(async () => { const P = (await import('/src/config.js')).PARAMS,
   return { preset: app.settings.preset, pressed: looks.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.id), marked: looks.filter(b => b.classList.contains('changed')).map(b => b.id),
     rows: document.querySelectorAll('#settings .row.changed').length, button: document.getElementById('defaults').textContent,
     conc: P.conc, Ms: P.Ms, nu: P.nu, drag: P.drag, sigma: P.sigma, time: P.timeScale, vol: o.volumePerBlob, hop: o.hopTime, span: o.span,
-    shown: ['conc', 'drag', 'volumePerBlob'].map(k => document.getElementById('set-' + k).value).join(),
-    stored: localStorage.getItem('ferrofluid.settings.v2') }; })()`;
+    shown: ['thickness', 'volumePerBlob'].map(k => document.getElementById('set-' + k).value).join(), thickness: app.settings.get('thickness'),
+    stored: ${STORED} }; })()`;
 const click = id => run(`document.getElementById('${id}').click()`);
 const fluid = `(async () => { const P = (await import('/src/config.js')).PARAMS; return [P.conc, P.Ms, P.muR, P.rho, P.nu, P.filmNu, P.sigma, P.contactAngle, P.drag, P.timeScale].join(); })()`;
 const dflt = await run(fluid);
@@ -564,37 +594,34 @@ check('the looks are at the top of Settings, each with a line; standard is chose
 await click('preset-honey');
 r = await run(STATE);
 check('choosing a preset applies it live, moves its sliders and is saved; nothing is marked changed', r.preset === 'honey' && `${r.pressed}` === 'preset-honey' && r.conc === 1.2 && r.drag === 35 && r.time === 0.65
-  && r.vol === 250 && Math.abs(r.nu - 25e-6) < 1e-12 && r.shown === '1.2,35,250' && !r.marked.length && !r.rows && r.button === 'Reset to Honey' && JSON.parse(r.stored).preset === 'honey', JSON.stringify(r));
-r = await run(`(() => { const d = document.getElementById('set-drag'); d.value = 20; d.dispatchEvent(new Event('input')); return 1; })()`);
+  && r.vol === 250 && Math.abs(r.nu - 25e-6) < 1e-12 && r.shown === '100,250' && !r.marked.length && !r.rows && r.button === 'Reset to Honey' && JSON.parse(r.stored).preset === 'honey', JSON.stringify(r));
+r = await run(`(() => { const d = document.getElementById('set-thickness'); d.value = 80; d.dispatchEvent(new Event('input')); return 1; })()`);
 r = await run(STATE);
-check('a slider moved afterwards marks the preset as changed', r.drag === 20 && `${r.marked}` === 'preset-honey' && r.rows === 1, JSON.stringify(r));
+check('a slider moved afterwards marks the preset as changed', r.drag === 28 && `${r.marked}` === 'preset-honey' && r.rows === 1, JSON.stringify(r));
 await open('?instant&time=12:34');
 r = await run(STATE);
-check('the preset and its change persist', r.preset === 'honey' && r.drag === 20 && r.conc === 1.2 && r.vol === 250, JSON.stringify(r));
+check('the preset and its change persist', r.preset === 'honey' && r.drag === 28 && r.conc === 1.2 && r.vol === 250, JSON.stringify(r));
 await click('defaults');
 r = await run(STATE);
 check('reset returns to the chosen preset', r.preset === 'honey' && r.drag === 35 && !r.marked.length && !r.rows, JSON.stringify(r));
-r = await run(`(async () => { app.settings.set('conc', 3); const a = app.settings.get('nu');
-  document.querySelector('output[for="set-conc"]').dispatchEvent(new MouseEvent('dblclick')); return { a, b: app.settings.get('nu'), c: app.settings.get('conc') }; })()`);
-check('under a preset the recipe slider still moves its rows, and resetting it gives the preset\u2019s', r.a !== 25 && r.b === 25 && r.c === 1.2, JSON.stringify(r));
-await run(`app.settings.set('drag', 22)`);
+r = await run(`(async () => { app.settings.set('magnetism', 50); const a = [app.settings.get('nu'), app.settings.get('conc')];
+  document.querySelector('output[for="set-magnetism"]').dispatchEvent(new MouseEvent('dblclick')); return { a, b: app.settings.get('nu'), c: app.settings.get('conc') }; })()`);
+check('under a preset, magnetism leaves the preset\u2019s viscosity alone, and resetting it gives the preset\u2019s', r.a[0] === 25 && r.a[1] > 1.2 && r.b === 25 && r.c === 1.2, JSON.stringify(r));
+await run(`app.settings.set('thickness', 90); app.settings.set('g', 5)`);
 await click('preset-standard');
 r = await run(STATE);
 const std = await run(fluid);
-check('standard is the clock as it was, bit for bit in its parameters', std === dflt && r.vol === 230 && r.hop === 0.48 && r.span === 2 && !r.rows && !r.marked.length, `${std} | ${JSON.stringify(r)}`);
+check('standard is the clock as it was, bit for bit in its parameters (a value without a row does not come along)', std === dflt && await run(`app.settings.get('g')`) === 9.81 && r.vol === 230 && r.hop === 0.48 && r.span === 2 && !r.rows && !r.marked.length, `${std} | ${JSON.stringify(r)}`);
 await click('preset-honey');
 r = await run(STATE);
-check('a preset\u2019s own changes are still there on return', r.drag === 22 && `${r.marked}` === 'preset-honey', JSON.stringify(r));
-// settings saved before there were presets
-await run(`localStorage.setItem('ferrofluid.settings.v2', '{"user":{"ferrolic":{"sigma":17,"poolHeight":9}}}')`);
-await open('?instant&time=12:34');
-r = await run(STATE);
+check('a preset\u2019s own changes are still there on return', r.thickness === 90 && r.drag === 31.5 && `${r.marked}` === 'preset-honey', JSON.stringify(r));
+// total fluid is the tank's: the same under every look
+await run(`app.settings.choose('standard'); app.settings.set('poolHeight', 9)`);
 const pool = () => run(`app.settings.get('poolHeight')`);
-check('settings saved before presets survive, shown as the standard look changed', r.preset === 'standard' && r.sigma === 0.017 && `${r.marked}` === 'preset-standard' && await pool() === 9, JSON.stringify(r));
 await click('preset-smooth');
-const inSmooth = [await run(`app.settings.get('sigma')`), await pool()];
+const inSmooth = await pool();
 await click('preset-standard');
-check('and after a visit to a preset (total fluid is the same under every look)', `${inSmooth}` === '19,9' && await run(`app.settings.get('sigma')`) === 17 && await pool() === 9, `${inSmooth}`);
+check('total fluid is the same under every look', inSmooth === 9 && await pool() === 9, `${inSmooth}`);
 // a link
 await run('localStorage.clear()');
 await open('?instant&time=12:34&preset=jelly');
@@ -608,7 +635,7 @@ for (const bad of ['?instant&preset=__proto__', '?instant&preset=nope']) {
   r = await run(STATE);
   check(`unknown preset in the address ignored: ${bad.slice(16)}`, r.preset === 'standard' && r.stored === null && r.conc === 2.1, JSON.stringify(r));
 }
-await run(`localStorage.setItem('ferrofluid.settings.v2', '{"preset":"toString","user":{"honey":{"drag":1e9},"nope":{"drag":20}}}')`);
+await run(PUT({ 'ferrofluid.store': '{"preset":"toString","user":{"honey":{"thickness":1e9},"nope":{"thickness":80}}}' }));
 await open('?instant&time=12:34');
 r = await run(STATE);
 await click('preset-honey');
@@ -783,7 +810,7 @@ check('frame rate at the highest time speed', r.f > 55, `${r.f.toFixed(1)} fps, 
 const fieldRate = {
   async prepare({ open, clean, size, run }) {
     await size(1280, 720); await clean(); await open('?instant&time=12:34');
-    await run(`document.getElementById('field').click(); const d = document.getElementById('set-field'); d.value = 1.1; d.dispatchEvent(new Event('input'))`);
+    await run(`document.getElementById('field').click()`);
     await open('?instant&time=12:34');
   },
   async measure({ run, shot, check }) {

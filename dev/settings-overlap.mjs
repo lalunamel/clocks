@@ -5,7 +5,7 @@
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// [setting, low, high], in the old panel's units (the raw values still go in through the harness)
+// [setting, low, high], in the values' own units (src/settings.js RAW)
 const ROWS = [
   ['conc', 0.7, 2.5], ['Ms', 6, 16], ['muR', 1.6, 4], ['rho', 1140, 1360], ['surfactant', 0, 4], ['sigma', 13, 28],
   ['contactAngle', 45, 90], ['drag', 10, 40], ['nu', 8, 32], ['g', 6, 14], ['rhoCarrier', 950, 1150], ['H0', 80, 125],

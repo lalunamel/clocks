@@ -22,11 +22,14 @@ let seed = +(q.get('seed') ?? 1);
 const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 const snap = (s, v) => +(s.min + Math.round((v - s.min) / s.step) * s.step).toFixed(4);
 
+// the values themselves (the panel's combined sliders only move these)
+const NUMBERS = Object.values(SPECS).filter(s => !s.knob && !s.options);
+for (const s of NUMBERS) s.step ??= (s.max - s.min) / 100;
 const cases = [['default', {}]];
-for (const s of Object.values(SPECS)) cases.push([`${s.key}=min`, { [s.key]: s.min }], [`${s.key}=max`, { [s.key]: s.max }]);
+for (const s of NUMBERS) cases.push([`${s.key}=min`, { [s.key]: s.min }], [`${s.key}=max`, { [s.key]: s.max }]);
 for (let k = 0; k < +(q.get('n') ?? 10); k++) {
   const set = {};
-  for (const s of Object.values(SPECS)) set[s.key] = snap(s, s.min + rand() * (s.max - s.min));
+  for (const s of NUMBERS) set[s.key] = snap(s, s.min + rand() * (s.max - s.min));
   cases.push([`random${k}`, set]);
 }
 

@@ -139,7 +139,7 @@ every fourth frame. Frames of a still picture do not count towards the ladder.
 solver's base values (`config.PARAMS`, which dev pages that do not ask for them run on). Ms 9.5 kA/m, sigma 19 mN/m,
 induced 1.2, pole radius 7 mm with no return ring (a broad field, so neighbouring magnets' blobs join into strokes), pool
 8.5 mm, 230 mm^3 per magnet. `PARAMS.poleR/poleRet` are runtime values; the solver rebuilds its disc table when they change.
-An earlier second look ("Spiky", one blob per magnet with its own transport) was removed; settings saved for it are ignored.
+An earlier second look ("Spiky", one blob per magnet with its own transport) was removed; it was saved with is discarded (below).
 
 ## Slug transport (`src/slug.js`, `createClock()`)
 * A slug is up to 5 cells' worth of fluid on two neighbouring coils. Every 0.48 s the coil ahead switches to 1.3; the tail is let
@@ -250,13 +250,13 @@ Drawn on the back panel, behind the fluid, from the solver's own field buffer (`
 * Strokes: the in-plane part of H, on a fixed lattice; a dot where the field stands square to the glass.
 * Red line: where the magnetisation normal to the glass reaches Rosensweig's critical value,
   M_n^2 = (2/mu0)(1 + 1/muR) sqrt(G sigma), G = drho g + mu0 M dH/dz (field and gradient between 2 and 4 mm). It follows the
-  Ms, muR, sigma and density sliders. It is the flat-film linear criterion applied point by point: it ignores film thickness,
+  fluid's Ms, muR, sigma and density. It is the flat-film linear criterion applied point by point: it ignores film thickness,
   finite drops and the glasses. In the weak field between digits the gradient is small, so loops can appear where there is no
   fluid to spike.
 * Cost: the picture is baked into a texture (5 texels/mm) when the field or a parameter changes, at most every other frame.
   At 2048x1536: about 0.2 ms of GPU unchanged, 0.55 ms redrawn every frame, nothing when off.
 
-## Magnet shapes and polarity (`src/magnets.js`, Settings > Magnets; `?p={"magShape":"ring"}`)
+## Magnet shapes and polarity (`src/magnets.js`, Settings > Tank: pole shape; polarity has no row; `?p={"magShape":"ring"}`)
 "Style default" is the style's own disc and return ring. The others (plain rod, pot, wide square, narrow tip, ring, bars)
 are uniform surface charge on the pole face at the same strength `H0`, radial ones by table, rectangles in closed form
 (2D table, `fieldCoarseRect`). Lateral sizes are for the 14 mm pitch and scale with it. Polarity "alternate" flips the sign
@@ -264,18 +264,41 @@ in a checkerboard, in the field shader only (controller currents stay positive).
 word (the Metal compiler's arithmetic depends on it); variants are separate pipelines. The fluid's own magnetisation still
 uses |H| and treats M as normal to the glass, so where the field lies in the plane (checkerboard) it is overstated.
 
-## Movement settings (Settings > Clock, slug transport only)
-Slug length `span`, fluid per slug `maxClaim`, crossfade `fallFrom` (`fallBy` = +0.4), `launchGap`, current ramp (`slew`,
-shown as ms for a full coil). Extreme values are allowed to spoil the digits; the defaults recover them.
+## Settings (`src/settings.js`)
+The panel has few controls: Look; Fluid: magnetism, surface tension, thickness; Movement: speed, slug length, blob size;
+Tank: depth, magnet grid, pole shape, total fluid; View: render quality. Under them lie the physical and controller values
+(`RAW`), which have no rows: `set()` takes them (test tools, console) and the URL overrides (`?p=`, `?c=`, `?vol=`,
+`?hop=`) still win. Changing a slider or choosing a look drops values set that way under it.
+
+The **combined sliders** (`KNOBS`) move the values under them relative to the chosen look; in the middle the look is
+exactly as it comes (the values are not recomputed).
+
+| slider | moves | range |
+|---|---|---|
+| Magnetism | particle concentration, and with it Ms, muR, density, film viscosity (`src/fluid.js`) | -100..100: from the look's to 0.85 or 2 vol % (standard: a tenth up) |
+| Surface tension | sigma (not the wetting angle: raised with it, the colon's dots got no fluid) | 80..130 % |
+| Thickness | drag in proportion, viscosity with its square root, at most 27 mm2/s | 70..150 % |
+| Speed | time speed and travel time per magnet (half each), current ramp, delay between slugs when slow | 50..130 % |
+| Slug length | span and fluid per slug, longer only | 0..2 steps |
+| Blob size | fluid per magnet (one value) | 200..265 mm3 |
+| Total fluid | pool level (one value) | 8.5..16 mm |
+
+The ranges are what `dev/settings-ends.mjs preset 'label:magnetism=100&tension=130'` passes (full tank unless `TANK=digit`):
+no NaN, broken surface or unfed cell, at most ten thin cells. `dev/settings-overlap.mjs` measures which values do nearly
+the same thing. Pole shapes other than style default and wide square do not keep digits (the row says so).
+
+**Saved choices and VERSION.** `config.VERSION` is stored (`ferrofluid.version`) beside everything remembered: settings
+(`ferrofluid.store`: the look, and per look what was changed; total fluid is shared), tank depth and grid, render quality,
+field view, 12/24 hour. A missing or different version discards all of it at load; within one version it survives a reload.
+**Bump VERSION with every change that reaches the user.** URL options win and are not stored. `ferrofluid.dev` holds the
+test harness's values (`tools/harness/app.mjs`); the app never writes it.
 
 ## Presets (`src/presets.js`, Settings > Look; `?preset=name`)
-A preset is a set of panel values over the clock's own; `standard` is the empty one and the default. Choosing applies live.
-What the user changes while a preset is chosen is stored under that preset's name (the standard one's stays at
-`user.ferrolic`, where settings were before presets), so switching loses nothing; reset goes back to the preset as it
-comes. Total fluid is the tank's and is shared. A changed row is marked against the preset's value. No preset needs a
-rebuild or a refill. Judge new values with `node dev/preset-eval.mjs name 'preset=smooth'` and by eye: viscosity near the
-top of its slider (35) is numerically unstable, bar, ring, pot and tip poles do not form digits, and fast hops with a
-thin fluid bring grid-scale grain while it moves.
+A preset is a set of values over the clock's own; `standard` is the empty one and the default. Choosing applies live. What
+the user changes while a preset is chosen is kept under that preset's name, so switching loses nothing; reset goes back to
+the preset as it comes. No preset needs a rebuild or a refill. Judge new values with `node dev/preset-eval.mjs name
+'preset=smooth'` and by eye: viscosity near 30 mm2/s and above is numerically unstable, bar, ring, pot, rod and tip poles
+do not form digits, and fast hops with a thin fluid bring grid-scale grain while it moves.
 
 **Colon dots in weak fluid** (`slug.js`, `evenDots`). The colon is formed by one slug that drops the lower dot in passing.
 Below the clock's magnetic strength that slug comes out several times too big (surface tension holds it together) and
@@ -286,8 +309,8 @@ untouched.
 
 ## Fluid recipe (`src/fluid.js`)
 Concentration (nominal 2.1 vol %) moves Ms, muR, density and viscosity; surfactant (1 = usual dose)
-moves surface tension and wetting angle. Both are exact at the clock's defaults. The rows they set can then be changed by
-hand. `poolHeight` is shown as "Total fluid" and applies on refill.
+moves surface tension and wetting angle. Both are exact at the clock's defaults. The values they set can then be set one
+by one. `poolHeight` is shown as "Total fluid" and applies on refill.
 
 ## Demos (`demos.html`, `src/demos/`; linked from the settings footer)
 Five scenes on one solver, always in the 19x9, 10 mm tank: film and sleeping tiles, magnet shape, volume sensing, front
