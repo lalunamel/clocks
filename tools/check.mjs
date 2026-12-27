@@ -141,7 +141,7 @@ async function solverTest(cdp) {
     await page.until('window.done', 600000);
     const r = await page.eval('window.results');
     fs.writeFileSync(path.join(outDir, 'solver-test.txt'), await page.eval('document.getElementById("o").textContent'));
-    for (const k of 'abcdefg') {
+    for (const k of 'abcdefgh') {
       const pass = r[k]?.pass;
       if (SOLVER_KNOWN_FAIL.includes(k)) notes.push(pass ? `(${k}) now PASSES: take it off the known failures` : `(${k}) KNOWN FAILURE, not a pass`);
       else if (!pass) failed.push(`(${k}) fails`);

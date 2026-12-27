@@ -1,9 +1,9 @@
 <!doctype html><meta charset="utf-8"><title>solver validation</title><pre id=o></pre>
-<!-- ?tests=abcdefg ; window.results[letter] = {pass, ...numbers} -->
+<!-- ?tests=abcdefgh ; window.results[letter] = {pass, ...numbers} -->
 <script type=module>
 import { createSolver } from '../src/solver.js';
 import { NX, NY, DX, NMAG, COLS, PARAMS, magX, magY } from '../src/config.js';
-const tests = new URLSearchParams(location.search).get('tests') || 'abcdefg';
+const tests = new URLSearchParams(location.search).get('tests') || 'abcdefgh';
 const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
 let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });
 const s = await createSolver(dev), base = { ...PARAMS };
@@ -108,6 +108,22 @@ if (tests.includes('g')) {
   const spread = Math.max(...vs.map(x => Math.abs(x / 150 - 1)));
   results.g = { pass: spread < 0.25 && neck.every(x => x > 0), volumes: vs, neckWidthMm: neck, spread };
   log(`(g) three lit neighbours after 5 s: volumes ${vs.map(x => x.toFixed(0))} mm^3, neck widths ${neck.map(x => x.toFixed(1))} mm (0 = separate)  ${results.g.pass ? 'PASS' : 'FAIL'}`);
+}
+if (tests.includes('h')) {
+  // resting (SPEC.md "Resting"): calm fluid sleeps without moving or losing any, a change of coil wakes it, and a drop that
+  // only creeps is not frozen: it goes where it goes without resting
+  const on = async (rest, set, t) => { s.options.rest = rest; set(); await advance(t); return s.readHeight(); };
+  const volume = h => h.reduce((a, b) => a + b, 0) * DX * DX;
+  const held = () => { reset({ poolHeight: 0 }); s.reset([blob(4, 9)]); s.setCurrents(lit([[4, 9]])); };
+  const a = await on(true, held, 20), tiles = await s.activeTiles(), v0 = volume(a);
+  await advance(2); const b = await s.readHeight(); let moved = 0; for (let k = 0; k < a.length; k++) moved = Math.max(moved, Math.abs(a[k] - b[k]));
+  s.setCurrents(lit([[4, 10]])); await advance(1); const c = await s.readHeight(), woke = moments(c, 0, 0, 40).cx - moments(b, 0, 0, 40).cx, drift = Math.abs(volume(c) / v0 - 1) * 100;
+  // very heavy drag and no coil: the drop slides down at about a tenth of a mm per second
+  const creep = () => { reset({ poolHeight: 0, drag: 6000 }); s.reset([blob(3, 9, 250)]); };
+  const y0 = moments(await on(false, creep, 2), 0, 0, 200).cy, off = moments(await on(false, creep, 30), 0, 0, 200).cy, rest = moments(await on(true, creep, 30), 0, 0, 200).cy;
+  s.options.rest = false;
+  results.h = { pass: tiles === 0 && moved === 0 && woke > 3 && drift < 0.1 && y0 - off > 0.5 && Math.abs(rest - off) < 0.2, activeTiles: tiles, movedMm: moved, wokeMm: woke, driftPercent: drift, creptMm: y0 - off, restOffByMm: rest - off };
+  log(`(h) resting: ${tiles} tiles awake after 20 s, then ${moved} mm change; moving the coil shifts the drop ${woke.toFixed(1)} mm (volume drift ${drift.toFixed(4)} %); a creeping drop goes ${(y0 - off).toFixed(2)} mm, ${(rest - off).toFixed(3)} mm different with resting  ${results.h.pass ? 'PASS' : 'FAIL'}`);
 }
 results.gpuErrors = gpuErrors; window.results = results; window.done = true;
 </script>
