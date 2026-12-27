@@ -357,7 +357,8 @@ jump: the state is where it was. The clock's trim and the other side of the pane
 the change nothing (5.5..6.6 either way); from about 10 s the digits come to rest one by one, and from 40 s 75..87 % of the
 tiles rest (2.1..2.4 ms against 5.1..6.3). Over the whole minute, mean: standard 3.4 against 5.5, smooth 3.1 against 6.3,
 honey 3.2 against 5.2, jelly 3.0 against 6.1, flow 2.9 against 5.9. What is left is the whole-panel work (classify, the
-surface charge and its pyramid, the output pass) and the pool, which levels for most of the minute and rests late if at all.
+surface charge and its pyramid, the output pass) and the pool, about 200 tiles, which is still levelling 4 minutes after a
+change (the same with resting off), so the whole tank does not come to rest between two minutes of the clock.
 
 **What it can freeze:** motion slower than about 5 um/s, and breathing within a range a contact line had when it was
 learnt. Measured: switching resting off after 59 s of it, the next 30 s move the surface as much as in a run that never

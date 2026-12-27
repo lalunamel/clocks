@@ -29,6 +29,11 @@ conversion and the other jobs are at the top of `dev/rosensweig.html`.
 
 solver-test cases c, f and g fail today. They are listed as KNOWN FAILURE, never as passes.
 
+The app rests calm fluid (SPEC.md, "Resting"); `?rest=0`, or `app.solver.options.rest = false` in a page (switching wakes
+everything), simulates everything, which is the comparison to make after a change to the solver. Dev pages that call
+`createSolver` themselves are without resting unless they ask. `app.solver.restState()` and `tileCalm()` say what sleeps;
+solver-test (h) covers rest, waking, volume and a creeping drop.
+
 ## How it works
 
 - **Fast-forward**: the app is loaded unchanged; `tools/harness/page.js` holds `requestAnimationFrame` and calls the
