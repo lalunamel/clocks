@@ -529,7 +529,7 @@ export function createSlugClock(opts = {}) {
             const k = o.drawGain;
             const vol = j.vol / gain / (SCALE * SCALE);
             drawn.add(colOf(j.path[0]));
-            j.asked = vol * SCALE * SCALE; j.draw = k * interp(DRAW, vol, 1); j.first = k * interp(DRAW, vol, 2);
+            j.asked = vol * SCALE * SCALE; j.draw = Math.min(o.carryCurrent, k * interp(DRAW, vol, 1)); j.first = Math.min(o.carryCurrent, k * interp(DRAW, vol, 2));
           }
           put(j.path[0], j.draw);
           state.carriers.push({ r: rowOf(j.path[0]), c: colOf(j.path[0]), kind: 'lift', id: live });
