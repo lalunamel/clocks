@@ -82,6 +82,8 @@ export function createSlugClock(opts = {}) {
     drawTime: 0.5, drawGain: DRAW_GAIN, drawYield: DRAW_PRIOR, fetchCurrent: 0.65, maxExcess: 0.12, drainRounds: 2, drainTakes: 2, drainHeads: [1, 0.65, 0.08], reuse: 0.7, minReuse: 0.55,
     fallFrom: 0.75, fallBy: 1.15,  // tail release, as fractions of a hop
     level: 0.45, levelLow: 0.62, levelHigh: 1.2,   // coil trim that evens out the fluid along a stroke
+    // how fast the coil trim follows (1/s) once the slugs are done; while they move it is 5
+    restRate: 1,
     settleTime: 1.0, trimFor: 6, dropVolume: 3 * SCALE * SCALE, tapCurrent: 0.07, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
     // fluid standing just above the pool (rows from POOLSIDE down): taken down after lowAge s, again after lowAgain s
     remnantVolume: 12 * SCALE * SCALE, lowAge: 1.5, lowAgain: 2.5, lowTries: 5,
@@ -91,6 +93,7 @@ export function createSlugClock(opts = {}) {
   const tries = new Uint8Array(NMAG);
   const lowSince = new Float64Array(NMAG).fill(-1), lowTried = new Uint8Array(NMAG), lowNext = new Float64Array(NMAG);
   let target = new Set(), held = new Set(), jobs = [], T = 0, hop = o.hopTime, now = 0, quietSince = 0, seen = null, taps = [];
+  let landed = 0;               // when the last slug came to rest (repair taps do not count)
   const drawn = new Set();      // pool columns drawn from, still to be tidied
   let boxes = [], rounds = 0;
   let gain = o.drawYield;       // mm^3 a draw brings up per mm^3 looked up in DRAW, learnt from the draws so far
@@ -301,7 +304,7 @@ export function createSlugClock(opts = {}) {
     state.repairing = false;
     rounds = 0;
     abort();
-    quietSince = now;
+    quietSince = landed = now;
     if (instant) {
       held = new Set(next); seen = null; state.moving = false;
       currents.fill(0); trim.fill(0);
@@ -462,9 +465,11 @@ export function createSlugClock(opts = {}) {
     if (volumes) seen = volumes;
     if (jobs.length) T += dt;
     const V = o.volumePerBlob;
-    // the trim: a coil with more than its stroke's average is turned down, one with less up
-    if (volumes && (jobs.length || now - quietSince < o.trimFor)) {
-      const k = 1 - Math.exp(-dt * 5);
+    // the trim: a coil with more than its stroke's average is turned down, one with less up. While slugs are moving it
+    // follows the difference closely. At rest it must follow slowly: fluid answers a coil strongly and late (the volumes
+    // are read back, then it has to flow), and a quick trim hunts, rocking the stroke to and fro about once a second.
+    if (volumes && (jobs.length || now - landed < o.trimFor)) {
+      const k = 1 - Math.exp(-dt * (jobs.length ? 5 : o.restRate));
       for (const g of boxes) {
         const there = g.filter(c => held.has(c));
         const mean = jobs.length ? V : there.reduce((s, c) => s + volumes[c], 0) / (there.length || 1);
@@ -479,7 +484,7 @@ export function createSlugClock(opts = {}) {
       const n = j.path.length - 1, p = T / hop - j.s0, i = Math.floor(p), u = p - i;
       if (p >= n) {
         for (const c of j.claim) { held.add(c); put(c, trimmed(c)); }
-        quietSince = now;
+        quietSince = landed = now;
         continue;
       }
       jobs[live++] = j;

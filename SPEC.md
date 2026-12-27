@@ -113,7 +113,10 @@ Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical param
   more it would pull fluid up instead), and dark fluid is let fall before new cells are offered to it.
 * Closed loop: each coil of a stroke is trimmed by its volume against the stroke's mean (fluid levels through the necks); a
   cell below 0.4 of its share is fed by another slug if its stroke is short (or it is below 0.25); strays go to the pool.
-  Retries are bounded.
+  Retries are bounded. The trim follows the volumes closely only while slugs move; afterwards it follows slowly
+  (`restRate`): a quick trim hunts against the fluid's late answer and rocks a stroke about once a second.
+* Remnants: the far field of lit digits can hold any amount of fluid just above the pool. A cell there that is not wanted
+  and has held fluid for 1.5 s, with no slug near, is pulled down by the coils under it (also during a change).
 * Long runs: `dev/long.sh 12:34 40` (one line per change: per-cell min/median/max, total over target). Over 40 changes the
   median stays 183-251 mm^3 for a target of 230, total 0.97-1.25; single cells still reach 800 now and then.
 * Filming it against the reference: `dev/gif-compare.sh name 'every=0.14&t0=2.2&n=15'`; other checks `dev/fer.sh start|change|run`.
