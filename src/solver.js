@@ -1,6 +1,6 @@
 // Thin-layer ferrofluid solver (WebGPU). See SPEC.md. Pressure is the variational derivative of the free energy; the
 // spikes are the Rosensweig instability of that pressure. No procedural detail anywhere.
-import { NX, NY, DX, DEPTH, POOL_FILL, GLASS_GAP, GLASS_ZONE, H as PANEL_H, NMAG, PARAMS } from './config.js';
+import { NX, NY, DX, DEPTH, POOL_FILL, GLASS_GAP, GLASS_ZONE, H as PANEL_H, NMAG, PARAMS, FEEDBACK } from './config.js';
 import { geometry, radialTable, rectTable, RADIAL, RECT } from './magnets.js';
 import * as W from './solver/shaders.wgsl.js';
 
@@ -18,6 +18,8 @@ export async function createSolver(device, opts = {}) {
   // half grid: far part of its own |k| (Wb), induced source q and |k| q, mid-range field
   const Wb = [2, 3, 4, 5, 6].map(k => tex(NX >> k, NY >> k, 'r32float', 'W' + k));
   const Q = tex(NX >> 1, NY >> 1, 'r32float', 'Q'), AQ = tex(NX >> 1, NY >> 1, 'r32float', 'AQ'), Mid = tex(NX >> 1, NY >> 1, 'rg32float', 'Mid');
+  const feedback = opts.feedback ?? FEEDBACK;      // ?feedback=far: the saturated self-field kernel at long range too
+  const Cq = feedback && tex(NX >> 2, NY >> 2, 'rg32float', 'Cq');
   const P = tex(NX, NY, 'r32float', 'P');
   const A = [0, 1, 2].map(k => tex(NX, NY, 'rg32float', 'A' + k));
   const Pc = tex(NX, NY, 'rgba32float', 'Pc'), Mc = tex(NX, NY, 'rgba32float', 'Mc');
@@ -62,6 +64,7 @@ export async function createSolver(device, opts = {}) {
   [1, 2, 3, 4, 5].forEach(l => code['band' + l] = W.collapse(W.BAND.w[l - 1], l < 5));
   // for the demos page: the smoother with the floor it used to have (moving fluid came out dotted with it)
   if (opts.demo) code.blurYfloor = W.blur('y', 0.03);
+  if (feedback) Object.assign(code, { midField: W.midFieldFar, farCorr: W.farCorr });
   const pl = Object.fromEntries(await Promise.all(Object.entries(code).map(async ([n, c]) =>
     [n, await mk(c, n)])));
   const bg = (p, res) => device.createBindGroup({ layout: pl[p].getBindGroupLayout(0),
@@ -76,7 +79,7 @@ export async function createSolver(device, opts = {}) {
     down: D.map((d, k) => bg('down', [k ? D[k - 1] : F, d])),
     collapse: [1, 2, 3, 4, 5, 6].map(l => bg('collapse' + l, [D[l - 1], V[l - 1], l < 6 ? V[l] : null])),
     selfField: bg('selfField', [U, F, Mid, Lf, AQ, listB]),
-    midField: bg('midField', [U, D[0], Wb[0], Mid, Q, V[0], clistB, Mc]),
+    midField: bg('midField', [U, D[0], Wb[0], Mid, Q, V[0], clistB, Mc, ...(feedback ? [Cq] : [])]),
     bandField: bg('bandField', [U, Q, Wb[0], AQ, clistB]),
     downQ: bg('down', [Q, D[1]]),
     band: [1, 2, 3, 4, 5].map(l => bg('band' + l, [D[l], Wb[l - 1], l < 5 ? Wb[l] : null])),
@@ -92,6 +95,7 @@ export async function createSolver(device, opts = {}) {
     energy: two(i => bg('energy', [U, S[i], Lf, Pc, prevB, enB])),
     moved: two(i => bg('moved', [S[i], wasB, movedB])),
   };
+  if (feedback) G.farCorr = bg('farCorr', [U, D[1], Cq]);      // (D[1] still holds the surface charge here)
   if (opts.demo) {
     G.blurYfloor = bg('blurYfloor', [A[1], A[2], A[0], listB]);
     G.velocityRaw = two(i => bg('velocity', [U, S[i], A[0], S[1 - i], listB]));      // the acceleration unsmoothed
@@ -171,6 +175,7 @@ export async function createSolver(device, opts = {}) {
   function recordSelfTail(pass) {
     D.forEach((d, k) => mip(pass, 'down', G.down[k], d));
     for (let l = 6; l >= 1; l--) mip(pass, 'collapse' + l, G.collapse[l - 1], V[l - 1]);
+    if (feedback) mip(pass, 'farCorr', G.farCorr, Cq);
     recordBand(pass); sparse(pass, 'midField', G.midField, 24);
     D.slice(1).forEach((d, k) => mip(pass, 'down', k ? G.down[k + 1] : G.downQ, d));
     recordBand(pass); sparse(pass, 'bandField', G.bandField, 24);

@@ -333,6 +333,42 @@ ${SPARSE_MAIN}
   textureStore(oM, p, vec4f(L/dx - textureLoad(Y, p, 0).x/dx, -0.5*u.selfK*e/dx - u.kap*psi, 0.0, 0.0));
 }`;
 
+// ---------------- ?feedback=far: the saturated kernel beyond the mid range (SPEC.md, "Steep surfaces") ----------------
+// The far part of |k| is linear in the height difference D. The surface charge's exact kernel is D/(r^2+D^2)^1.5, as used
+// inside the mid window; this adds what is missing from there to FARC.r cells, on the quarter grid:
+// sum w (D t^3 - D), and its energy. It is cubic in D for small D, so onset and wavelength are untouched.
+export const FARC = { r: 48, r0: 36 };      // fine cells
+const farSt = stencil(FARC.r / 4, (r) => 16 * (1 - win(4 * r, MID.r0, 2 * MID.r)) * win(4 * r, FARC.r0, FARC.r) / (2 * Math.PI * (4 * r) ** 3), 4);
+const FH = FARC.r / 4;
+export const farCorr = `${U}
+@group(0) @binding(1) var D2: texture_2d<f32>;      // surface charge on the quarter grid
+@group(0) @binding(2) var o: texture_storage_2d<rg32float,write>;
+${fwDecl(FH)}
+@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) g: vec3u, @builtin(local_invocation_id) lid: vec3u) {
+  let p = vec2i(g.xy);
+  ${load('D2', FH)}
+  let f = fw[c]; let kq = select(u.invMb2, 0.0, u.linear > 0.5);
+  var L = 0.0; var e = 0.0; var d = 0.0; var t = 0.0;
+  ${farSt.map(([i, j, w, ir2]) => `d = f - ${at(FH, i, j)}; t = inverseSqrt(1.0 + d*d*kq*${ir2.toFixed(8)}); L += ${w.toFixed(10)}*d*(t*t*t - 1.0); e += ${w.toFixed(10)}*d*d*(t*t/(1.0+t) - 0.5);`).join('\n  ')}
+  textureStore(o, p, vec4f(L, e, 0.0, 0.0));
+}`;
+// the mid pass, taking that in: up from the quarter grid here, and on to the fine grid with the rest of it
+export const midFieldFar = midField
+  .replace('var<workgroup> fw', `@group(0) @binding(8) var Cq: texture_2d<f32>;
+fn up2(p: vec2i) -> vec2f {
+  let x = (vec2f(p) + 0.5)*0.5 - 0.5; let i = vec2i(floor(x + 0.5)); let t = x - vec2f(i); let n = vec2i(textureDimensions(Cq));
+  var wx = vec3f(0.5*(0.5-t.x)*(0.5-t.x), 0.75-t.x*t.x, 0.5*(0.5+t.x)*(0.5+t.x));
+  var wy = vec3f(0.5*(0.5-t.y)*(0.5-t.y), 0.75-t.y*t.y, 0.5*(0.5+t.y)*(0.5+t.y));
+  var s = vec2f(0.0);
+  for (var b = 0; b < 3; b++) { for (var a = 0; a < 3; a++) {
+    let q = i + vec2i(a-1,b-1);
+    if (all(q >= vec2i(0)) && all(q < n)) { s += wx[a]*wy[b]*textureLoad(Cq, q, 0).xy; }
+  } }
+  return s;
+}
+var<workgroup> fw`)
+  .replace('let a = (B + ', 'let far = up2(p); L += far.x; e += far.y;\n  let a = (B + ');
+
 // half grid, pass 2: |k| q, which completes the exact gradient of E3 = -kap sum psi(|k| zeta). This is the hexagon-selecting
 // part of the second-order theory for a permeable fluid (induced magnetisation): without it the model is symmetric under
 // peaks <-> troughs and forms ridges and holes instead of spikes.

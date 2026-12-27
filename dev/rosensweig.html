@@ -9,7 +9,7 @@
      effective permeability of a nonlinear fluid). The self-field sees the layer mirrored in the panel's walls (the app
      sees nothing beyond them), so that the panel is a tile of an endless layer and the walls pull nothing.
      ?job=check | operator | probe | trace | threshold | curve | point&B=18.2    &induced=1 &gate=open|built &mb=field|built &mur=eff|chi0 &dx=0.42 &dt=1680 (the app's 1/840 is unstable in a 10 mm layer of this fluid: a grid-scale ripple)
-     &self=7 &fields=16.5,17,... &tmax=8 -->
+     &self=7 &fields=16.5,17,... &tmax=8 &feedback=far (SPEC.md, "Steep surfaces") -->
 <body><script type=module>
 import { createSolver } from '../src/solver.js';
 import { NX, NY, DX, PARAMS } from '../src/config.js';

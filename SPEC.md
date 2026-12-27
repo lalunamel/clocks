@@ -62,6 +62,30 @@ are; at 0.03 the self-field, re-evaluated only every few substeps, pumped them a
 physical lives below 4 cells). `dev/ripple.sh` measures it: high-passed height in moving slugs 350 um rms then, 5 um now.
 It changes only dynamics, so equilibria and volume are untouched.
 
+## Steep surfaces (`?feedback=far`; off by default, experiment)
+The self-field takes the fluid's surface charge as M per projected area at height h(x) (vertical magnetisation). Its
+vertical field at x from the charge at x', r apart and D = h(x) - h(x') higher, is exactly proportional to
+D / (r^2 + D^2)^1.5: no small-slope assumption. |k| is its small-D limit D / r^3. The default uses the full form only up
+to r = 3..5 mm (the near and mid stencils) and the linear one beyond. Peaks and troughs of the benchmark's lattice are
+about 6 mm apart and up to 9 mm different in height, where the linear form is several times too strong. The option adds
+    sum_r w(r) D ((1 + D^2/r^2)^-1.5 - 1) / (2 pi r^3)
+from there to 20 mm (tapering from 15) on the quarter grid, with its energy, so the pressure stays a gradient. It is cubic
+in D for small D: onset and wavelength are those of the default. It does not solve for a non-uniform magnetisation inside
+the fluid; that, the gate and the strength of the induced term stay approximations.
+
+Flat-layer benchmark (dev/rosensweig, amplitude in mm, rising field; onset 17.24 mT both ways, theory 17.22):
+
+    mT                 17.6   18    18.5  19    20.1  21
+    default, induced 0 1.98   2.98  4.09  5.45  8.80  (not steady, 15)
+    far,     induced 0 1.79   2.50  3.34  4.06  5.41  6.44
+    default, induced 1 2.88   4.10  5.61  7.44  diverges
+    far,     induced 1 2.37   3.25  4.16  4.98  6.61  7.97
+
+The experiment has about 5 mm at 20.1 mT. With the option, half the time step or a 0.75x mesh move that point by under
+0.15 mm; the default changes with the mesh (its full kernel reaches 12 cells, fewer mm on a finer grid) and diverges at
+0.75x. At induced 3 both run away. In the clock: +0.4 ms of solver time per frame on an M1; Ferrolic looks the same,
+slightly plumper; Spiky (transport calibrated without it) leaves a cell empty more often.
+
 ## Module contracts
 `src/config.js` constants above + physical params object `PARAMS` (mutable, plain numbers).
 

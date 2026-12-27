@@ -15,6 +15,8 @@ export const GLASS_ZONE = Math.min(2, DEPTH * 20 / 100);             // mm below
 export const POOL_SHIFT = DEPTH < 10 ? (10 - DEPTH) * 0.7 : (10 - DEPTH) * 0.15;                    // mm
 export const DRAW_PRIOR = POOL_FILL / (10 - 1.8) * (1 + 0.015 * Math.max(0, DEPTH - 10));
 export const DRAW_GAIN = 1 - 0.025 * Math.max(0, DEPTH - 12);      // and in a very deep one the draws are made gentler
+// ?feedback=far: an experiment in the self-field for steep surfaces (SPEC.md, "Steep surfaces"). Off by default.
+export const FEEDBACK = QUERY.get('feedback') === 'far';
 // Magnet grids over the same panel. A finer grid has geometrically similar magnets: every length of a magnet (pole radius,
 // standoff, return pole, cup ring) is in proportion to the pitch, at the same pole strength (the same iron in saturation).
 // So the field pattern is the same, smaller: it pulls harder close by and reaches less far.
