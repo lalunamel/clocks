@@ -68,7 +68,7 @@ export async function createSolver(device, opts = {}) {
   [1, 2, 3, 4, 5].forEach(l => code['band' + l] = W.collapse(W.BAND.w[l - 1], l < 5));
   // for the demos page: the smoother with the floor it used to have (moving fluid came out dotted with it)
   if (opts.demo) code.blurYfloor = W.blur('y', 0.03);
-  Object.assign(code, { midFieldFar: W.midFieldFar, farCorr: W.farCorr });
+  Object.assign(code, { midFieldFar: W.midFieldFar, farCorr: W.farCorr, selfFieldE: W.selfFieldE });
   // opts.drops (the clock): small bodies off the pool are carried as free drops (drops.js)
   const free = opts.drops ? await createDrops(device, { S, Pc }) : null;
   if (free) code.output = stampOutput(W.output);
@@ -86,7 +86,7 @@ export async function createSolver(device, opts = {}) {
     fpass: two(i => bg('fpass', [U, S[i], Mc, F])),
     down: D.map((d, k) => bg('down', [k ? D[k - 1] : F, d])),
     collapse: [1, 2, 3, 4, 5, 6].map(l => bg('collapse' + l, [D[l - 1], V[l - 1], l < 6 ? V[l] : null])),
-    selfField: bg('selfField', [U, F, Mid, Lf, AQ, listB]),
+    selfField: bg('selfField', [U, F, Mid, Lf, AQ, listB]), selfFieldE: bg('selfFieldE', [U, F, Mid, Lf, AQ, listB]),
     midField: bg('midField', [U, D[0], Wb[0], Mid, Q, V[0], clistB, Mc]),
     midFieldFar: bg('midFieldFar', [U, D[0], Wb[0], Mid, Q, V[0], clistB, Mc, Cq]),
     farCorr: bg('farCorr', [U, D[1], Cq]),      // (run while D[1] still holds the surface charge)
@@ -180,8 +180,8 @@ export async function createSolver(device, opts = {}) {
   }
   // collapse the pyramid above D[0] (D2..D6) into Wb: the far part of the half-grid |k|
   function recordBand(pass) { for (let l = 5; l >= 1; l--) mip(pass, 'band' + l, G.band[l - 1], Wb[l - 1]); }
-  // everything of the self-field that follows F = (f, df/dh)
-  function recordSelfTail(pass) {
+  // everything of the self-field that follows F = (f, df/dh). energy: the energy density too (Lf.y, for energy())
+  function recordSelfTail(pass, energy) {
     D.forEach((d, k) => mip(pass, 'down', G.down[k], d));
     for (let l = 6; l >= 1; l--) mip(pass, 'collapse' + l, G.collapse[l - 1], V[l - 1]);
     farUsed = farOn();
@@ -190,10 +190,11 @@ export async function createSolver(device, opts = {}) {
     recordBand(pass); sparse(pass, mid, G[mid], 24);
     D.slice(1).forEach((d, k) => mip(pass, 'down', k ? G.down[k + 1] : G.downQ, d));
     recordBand(pass); sparse(pass, 'bandField', G.bandField, 24);
-    sparse(pass, 'selfField', G.selfField);
+    const self = energy ? 'selfFieldE' : 'selfField';
+    sparse(pass, self, G[self]);
   }
   // the self-field drives slow (tens of ms) motions: evaluated every few substeps
-  function recordSelf(pass) { recordTiles(pass); run(pass, 'fpass', G.fpass[cur]); recordSelfTail(pass); }
+  function recordSelf(pass, energy) { recordTiles(pass); run(pass, 'fpass', G.fpass[cur]); recordSelfTail(pass, energy); }
   const zeroQ = new Float32Array((NX / 2) * (NY / 2));
   const clearT = () => device.queue.writeTexture({ texture: Q }, zeroQ, { bytesPerRow: NX * 2 }, [NX / 2, NY / 2]);
   function substep(pass) {
@@ -356,7 +357,7 @@ export async function createSolver(device, opts = {}) {
     async energy() {
       writeUniforms(PARAMS.dtSub);
       const d = await readback((enc, dst) => {
-        const pass = enc.beginComputePass(); recordSelf(pass); run(pass, 'energy', G.energy[cur], NY, 1); pass.end();
+        const pass = enc.beginComputePass(); recordSelf(pass, true); run(pass, 'energy', G.energy[cur], NY, 1); pass.end();
         enc.copyBufferToBuffer(enB, 0, dst, 0, NY * 16);
       }, NY * 16);
       let pot = 0, self = 0, kin = 0;

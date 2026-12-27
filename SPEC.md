@@ -62,6 +62,16 @@ are; at 0.03 the self-field, re-evaluated only every few substeps, pumped them a
 physical lives below 4 cells). `dev/ripple.sh` measures it: high-passed height in moving slugs 350 um rms then, 5 um now.
 It changes only dynamics, so equilibria and volume are untouched.
 
+## Cost of the self-field (M1, standard look at 20:08 settled, 1500 active tiles)
+It is evaluated every `selfEvery` = 7 substeps, twice a frame. Two things that change no result kept it from being the
+largest part of the step (a 60 Hz step went from 8.7 to 6.3 ms of GPU wall time):
+* The fine pass writes the force alone. The energy density (`Lf.y`), which only `energy()` reads, is worked out by a
+  second build of the shader (`selfFieldE`): beside the force in one shader it cost the pass six times as much
+  (1.15 against 0.2 ms; presumably the compiler running short of registers).
+* The pyramid's `down` loads each 8 x 8 group's 20 x 20 window once and filters it along x, then y (0.32 to 0.14 ms).
+Elsewhere the same change can go the other way: the far correction (`farCorr`) got 2.3 times slower without its energy
+term. Measure every such change on the GPU.
+
 ## Steep surfaces (on in the app; `?feedback=off` for comparisons)
 The clock's parameters set `PARAMS.farField` (`?feedback=far` or `off` forces it in any page). The demos' film, sensing and
 smoothing scenes have it; magnet shape and front glass, set up without it, do not. The solver's base values leave it off, so

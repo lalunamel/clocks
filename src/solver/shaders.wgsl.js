@@ -228,16 +228,29 @@ export const fpass = `${U}
 }`;
 
 // ---------------- pyramid. down is exactly the transpose (/4) of the quadratic B-spline up, so every |k| level is symmetric ----
+// The 6 x 6 taps of the 64 cells of a workgroup overlap: their 20 x 20 window is loaded once and summed along x, then
+// along y (6 loads to a cell instead of 36, several times as fast).
 export const down = `
 @group(0) @binding(0) var S: texture_2d<f32>;
 @group(0) @binding(1) var o: texture_storage_2d<r32float,write>;
-@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) g: vec3u) {
-  let n = vec2i(textureDimensions(S)); let m = textureDimensions(o); if (g.x >= m.x || g.y >= m.y) { return; }
-  let p = vec2i(g.xy)*2 - 2; var w = array<f32,6>(1.0,9.0,22.0,22.0,9.0,1.0); var s = 0.0;
-  for (var b = 0; b < 6; b++) { for (var a = 0; a < 6; a++) {
-    let q = p + vec2i(a,b);
-    if (all(q >= vec2i(0)) && all(q < n)) { s += w[a]*w[b]*textureLoad(S, q, 0).x; }
-  } }
+var<workgroup> fw: array<f32, 400>;   // the window of S
+var<workgroup> hw: array<f32, 160>;   // its 20 rows summed along x, 8 to a row
+@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) g: vec3u, @builtin(local_invocation_id) lid: vec3u, @builtin(local_invocation_index) li: u32) {
+  let n = vec2i(textureDimensions(S)); let org = 2*(vec2i(g.xy) - vec2i(lid.xy)) - 2;
+  for (var k = li; k < 400u; k += 64u) {
+    let q = org + vec2i(i32(k % 20u), i32(k / 20u));
+    var v = 0.0; if (all(q >= vec2i(0)) && all(q < n)) { v = textureLoad(S, q, 0).x; }
+    fw[k] = v;
+  }
+  workgroupBarrier();
+  for (var k = li; k < 160u; k += 64u) {
+    let c = (k / 8u)*20u + 2u*(k % 8u);
+    hw[k] = (fw[c] + fw[c+5u]) + 9.0*(fw[c+1u] + fw[c+4u]) + 22.0*(fw[c+2u] + fw[c+3u]);
+  }
+  workgroupBarrier();
+  let c = lid.y*16u + lid.x;
+  let s = (hw[c] + hw[c+40u]) + 9.0*(hw[c+8u] + hw[c+32u]) + 22.0*(hw[c+16u] + hw[c+24u]);
+  let m = textureDimensions(o); if (g.x >= m.x || g.y >= m.y) { return; }
   textureStore(o, vec2i(g.xy), vec4f(s/4096.0, 0.0, 0.0, 0.0));
 }`;
 
@@ -384,8 +397,10 @@ ${SPARSE_MAIN}
   textureStore(o, p, vec4f((L + ${sum(BAND.w).toFixed(6)}*q0 - up(VB, p))/(2.0*u.dx), 0.0, 0.0, 0.0));
 }`;
 
-// fine grid: near field, and everything gathered into the pressure contribution
-export const selfField = `${U}${upFn}${sparse(5)}
+// fine grid: near field, and everything gathered into the pressure contribution. The energy density (Lf.y) is read by the
+// energy() diagnostic alone, and working it out beside the force made this pass, the dearest of the self-field, six times
+// as slow (M1): so only selfFieldE, which energy() runs, has it.
+const selfFieldOf = energy => `${U}${upFn}${sparse(5)}
 @group(0) @binding(1) var F: texture_2d<f32>;
 @group(0) @binding(2) var M: texture_2d<f32>;
 @group(0) @binding(3) var o: texture_storage_2d<rg32float,write>;
@@ -396,13 +411,14 @@ ${SPARSE_MAIN}
   let f = fw[c]; let dfdh = textureLoad(F, p, 0).y;
   let kq = select(u.invMb2, 0.0, u.linear > 0.5);
   var L = 0.0; var e = 0.0; var d = 0.0; var t = 0.0;
-  ${nearSt.map(([i, j, w, ir2]) => `d = f - ${at(NEAR.r, i, j)}; t = inverseSqrt(1.0 + d*d*kq*${ir2.toFixed(8)}); L += ${w.toFixed(8)}*d*t*t*t; e += ${w.toFixed(8)}*d*d*t*t/(1.0+t);`).join('\n  ')}
+  ${nearSt.map(([i, j, w, ir2]) => `d = f - ${at(NEAR.r, i, j)}; t = inverseSqrt(1.0 + d*d*kq*${ir2.toFixed(8)}); L += ${w.toFixed(8)}*d*t*t*t;${energy ? ` e += ${w.toFixed(8)}*d*d*t*t/(1.0+t);` : ''}`).join('\n  ')}
   let w0 = ${sum(FARW).toFixed(6)};
   let Lf = (L + w0*f)/u.dx + up(M, p);
   if (u.linear > 0.5) { textureStore(o, p, vec4f(Lf, 0.0, 0.0, 0.0)); return; }
-  let en = textureLoad(M, p/2, 0).y - 0.5*u.selfK*(e + w0*f*f)/u.dx;
+  ${energy ? 'let en = textureLoad(M, p/2, 0).y - 0.5*u.selfK*(e + w0*f*f)/u.dx;' : 'let en = 0.0;'}
   textureStore(o, p, vec4f(dfdh*(u.selfK*Lf + u.kap/u.mb*up(AQ, p)), en, 0.0, 0.0));
 }`;
+export const selfField = selfFieldOf(false), selfFieldE = selfFieldOf(true);
 
 // ---------------- pressure = dE/dh of surface, gravity, applied field, contact line, glass, self-field ----------------
 export const pressure = `${U}${clampFn}${poly}${sparse(5)}
