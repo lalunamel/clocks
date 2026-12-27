@@ -7,10 +7,13 @@ export const CHROME = process.env.FERRO_CHROME || (process.platform === 'win32' 
 const FLAGS = ['--headless=new', '--enable-unsafe-webgpu', '--enable-features=WebGPU', '--enable-webgpu-developer-features', '--no-first-run',
   '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--remote-debugging-pipe'];
 
+// more Chrome flags, from the environment (dev/README.md, "On a Windows PC"); read when a browser is started
+const EXTRA = (process.env.FERRO_FLAGS ?? '').split(' ').filter(Boolean);
+
 /** A headless Chrome as a transport: {send(json), onmessage(json), onclose(), kill(), pid}. */
 export function launchChrome() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ferro-chrome-'));
-  const c = spawn(CHROME, [...FLAGS, '--user-data-dir=' + dir, '--window-size=1280,720', 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  const c = spawn(CHROME, [...FLAGS, ...EXTRA, '--user-data-dir=' + dir, '--window-size=1280,720', 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const clean = () => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch {} };
   let buf = [];
   const t = {

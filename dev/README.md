@@ -98,3 +98,8 @@ that depends on real frames going by (something happening, or not, during a real
 The harness also runs there (Node and Chrome, nothing else; over SSH too). The browser's lock is a named pipe; jobs given different
 `FERRO_SOCKET` names (`\\.\pipe\anything`) get a browser each and run side by side, which a large GPU has room for. Results are close to, but not
 bit-identical with, another GPU's: compare before and after on one machine.
+
+`FERRO_FLAGS` adds Chrome flags (split on spaces; none by default), taking effect when a browser starts (a daemon already
+running keeps its own). On a fast GPU the WebGPU validation on one CPU core is what limits a run: for sweeps,
+`FERRO_FLAGS=--enable-dawn-features=skip_validation` is several times faster with the same readings. Leave validation on for
+anything that tests code: shader or pipeline changes, the ui test, `full`, baselines and the bit-identity proof.
