@@ -94,6 +94,9 @@ export function createSlugClock(opts = {}) {
     // a colon dot over this share of a magnet's fluid is evened out (see evenDots), in fluid weaker than dotsBelow (A/m,
     // the clock's own magnetic strength), at most dotTries times after each change
     dotOver: 1.8, dotsBelow: 9500, dotTries: 4,
+    // a lone lit cell (a colon dot) over this many magnets' fluid is let down however little the display as a whole has
+    // to spare; without it the higher maxExcess leaves an oversized dot standing on a fine grid (?wetting=old: off)
+    fatDot: OLD_WETTING ? Infinity : 1.8,
     ...opts,
   };
   const currents = new Float32Array(NMAG), want = new Float32Array(NMAG), trim = new Float32Array(NMAG);
@@ -431,10 +434,11 @@ export function createSlugClock(opts = {}) {
     // one drain lowers all of it.
     let over = -(1 + o.maxExcess) * V * target.size;
     for (let i = 0; i < (BOTTOM - 1) * COLS; i++) over += v[i];      // (the row above the pool holds its own humps)
-    if (over > 0 && rounds < o.drainRounds && !taps.length) {
+    const fat = c => target.has(c) && v[c] > o.fatDot * V && NB4[c].every(n => !target.has(n)) && rowOf(c) >= DIGIT_MID;
+    if ((over > 0 || [...target].some(fat)) && rounds < o.drainRounds && !taps.length) {
       const list = [];
       for (const g of [...boxes].sort((a, b) => b.reduce((s, c) => s + v[c] - V, 0) - a.reduce((s, c) => s + v[c] - V, 0))) {
-        if (over <= 0 || g.reduce((s, c) => s + v[c] - V, 0) < 0.5 * V) continue;
+        if ((over <= 0 || g.reduce((s, c) => s + v[c] - V, 0) < 0.5 * V) && !g.some(fat)) continue;
         const [c] = g.filter(c => rowOf(c) >= DIGIT_MID && rowOf(c) < POOLSIDE && !target.has(c + COLS) && !target.has(c + 2 * COLS) && v[c] > 0.7 * V && tries[c] < o.maxTries)
           .sort((a, b) => rowOf(b) - rowOf(a) || v[b] - v[a]);
         if (c === undefined) continue;
