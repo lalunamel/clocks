@@ -133,7 +133,7 @@ export async function createSolver(device, opts = {}) {
   const timeless = new Set(['dt', 'fluxDt', 'umax', 'stir', 'restN'].map(n => W.UNIFORMS.indexOf(n)));   // (these follow the frame rate, or are this file's own)
   // all: whatever changed is not something the GPU can see in the heights or the coils, so every tile is woken
   function wake(why, all = true) {
-    Object.assign(still, { resting: false, idle: 0, since: 0, why, cache: {} });
+    Object.assign(still, { resting: false, idle: 0, why, cache: {} });
     still.epoch++;
     atWake.set(currents);
     if (all) stirAll = true;

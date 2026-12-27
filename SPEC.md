@@ -328,11 +328,37 @@ glass stiffness, acceleration smoothing. Only the chosen scene is simulated. `cr
 `options.sleep` and `options.smoother` ('normal' | 'floor' | 'off'); the defaults are the simulation as it is.
 `dev/identity.html` checks that the default simulation is unchanged bit for bit.
 
-## Resting (`?rest=1`; off by default)
-Still fluid is left alone: once the most any cell's height has changed in a window (about 0.4 s of fluid time) stays under
-`restMove` (20 um) for four windows running, `solver.step` records no work and main.js stops redrawing while camera, coils
-and view are unchanged too (only the dither would differ). The state is kept as it is, velocities included, so volume is
-exact and nothing jumps. It wakes on any change of the coils (over 0.001), the hand magnet, a parameter, or the state.
-Whole tank only, not tile by tile: closing faces around moving fluid would change how it moves.
-What it can freeze: motion slower than about 40 um/s. Seen: a last pool hump still levelling (under 0.2 mm), a 1 mm^3
-droplet that would have drained into the film, a dry patch in the pool that would have closed a minute later.
+## Resting (on; `?rest=0` simulates everything)
+Fluid that has stopped is left alone, body by body. A resting 8 x 8 tile is taken off the active list exactly as a dry one
+is (below the pyramid: its surface charge still counts, so it keeps acting on moving neighbours), and keeps its state,
+velocities included, as if time stood still for it. Once no tile is left, `solver.step` records no work and main.js stops
+redrawing while camera, coils and view are unchanged (only the dither would differ). `createSolver(device, {rest: true})`
+asks for it; tools and dev pages that do not are unaffected.
+
+**Calm** (`classify`, every self-field interval). Heights only: at rest the fluid keeps currents of several mm/s along its
+contact lines that move nothing, so speed says nothing. Contact lines also breathe (up to about 80 um, periods of a second
+or two). So for the first `restLearn` (2 s of fluid time) after a tile moved, each of its cells notes the range of heights
+it passes through (a range over 0.2 mm, 20 x `restMove`, starts it again); from then on a cell that goes `restMove`
+(10 um) beyond its range has moved. A tile rests after `restTime` (4 s) without that, so creep faster than about 5 um/s
+(the 2 s after the learning) is seen.
+
+**Bodies** (`compact`). Two tiles are linked where fluid deeper than 40 um touches their shared edge, and a group of
+linked tiles is simulated while any of them, or a tile next to one, is not calm (the least `calm` travels through the
+group, a tile per interval, 0.4 m/s). So a face between a resting and a simulated tile has no fluid on either side that
+could cross it: nothing about how moving fluid moves is changed, and volume is exact. Closing faces inside a body, however
+calm, was tried: the standing currents run through them, their water piled up and woke the tiles again and again.
+
+**Waking.** A coil whose current changes by more than 0.001 wakes every tile its field reaches (`stir`, 42 mm x `SCALE`,
+before that frame's substeps); a parameter, the hand magnet (for as long as it is held), a reset, a written height or the
+switch itself wakes all; fluid arriving (a slug, a landing drop) moves the heights and links the bodies. Waking cannot
+jump: the state is where it was. The clock's trim and the other side of the panel are not woken by a change of one digit.
+
+**What it saves** (M1, solver ms per frame, rest off and on interleaved over the minute after a change, median): during
+the change nothing (5.5..6.6 either way); from about 10 s the digits come to rest one by one, and from 40 s 75..87 % of the
+tiles rest (2.1..2.4 ms against 5.1..6.3). Over the whole minute, mean: standard 3.4 against 5.5, smooth 3.1 against 6.3,
+honey 3.2 against 5.2, jelly 3.0 against 6.1, flow 2.9 against 5.9. What is left is the whole-panel work (classify, the
+surface charge and its pyramid, the output pass) and the pool, which levels for most of the minute and rests late if at all.
+
+**What it can freeze:** motion slower than about 5 um/s, and breathing within a range a contact line had when it was
+learnt. Measured: switching resting off after 59 s of it, the next 30 s move the surface as much as in a run that never
+rested.

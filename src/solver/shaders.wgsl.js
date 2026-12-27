@@ -185,11 +185,12 @@ var<workgroup> anew: u32;
     atomicOr(&wet, b);
   }
   var m = range_[k];
-  if (u.restN < 0.5 || c0 < u32(u.restLearn)) {
-    // (diagnostics look without counting: peek)
-    if (u.peek < 0.5) { m = vec2f(min(m.x, h), max(m.y, h)); }
-    if (m.y - m.x > u.restBig) { atomicOr(&off, 1u); }
-  } else if (h > m.y + u.restEps || h < m.x - u.restEps) { atomicOr(&off, 1u); }
+  if (u.restN > 0.5) {          // (with resting off nothing is noted: switching it on wakes every tile first)
+    if (c0 < u32(u.restLearn)) {
+      if (u.peek < 0.5) { m = vec2f(min(m.x, h), max(m.y, h)); }    // (diagnostics look without counting: peek)
+      if (m.y - m.x > u.restBig) { atomicOr(&off, 1u); }
+    } else if (h > m.y + u.restEps || h < m.x - u.restEps) { atomicOr(&off, 1u); }
+  }
   workgroupBarrier();
   if (li == 0u) {
     flags[t] = atomicLoad(&wet);
