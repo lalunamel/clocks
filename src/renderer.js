@@ -13,7 +13,7 @@
 // camera: yaw>0 moves the eye right, pitch>0 up (radians); fov is vertical (radians, or degrees if > 3.2);
 // dist is from the panel centre in mm (omitted/0 = fit the frame); optional target [x,y,z] moves the orbit centre.
 import { NX, NY, DX, W, H, DEPTH, NMAG } from './config.js';
-import { cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL, presentWGSL, fieldWGSL, FIELD_PX } from './render/shaders.js';
+import { shapeWGSL, cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL, presentWGSL, fieldWGSL, FIELD_PX } from './render/shaders.js';
 
 export const DEFAULT_FOV = 26 * Math.PI / 180;
 const MAX_SUB = 4, CELLS = (NX + 1) * (NY + 1);
@@ -73,7 +73,8 @@ function frameMesh() {
 export async function createRenderer(device, canvas, format) {
   const module = code => device.createShaderModule({ code });
   const [cullM, geomM, blurM, shadeM, postM, fieldM, presentM] = [cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL, fieldWGSL, presentWGSL].map(module);
-  for (const m of [cullM, geomM, blurM, shadeM, postM, fieldM, presentM]) {
+  const shapeM = shapeWGSL.map(module);
+  for (const m of [...shapeM, cullM, geomM, blurM, shadeM, postM, fieldM, presentM]) {
     const info = await m.getCompilationInfo();
     const errs = info.messages.filter(x => x.type === 'error');
     if (errs.length) throw new Error('WGSL: ' + errs.map(e => `${e.lineNum}:${e.linePos} ${e.message}`).join('; '));
@@ -90,7 +91,9 @@ export async function createRenderer(device, canvas, format) {
   const postBuf = device.createBuffer({ size: 16, usage: B.UNIFORM | B.COPY_DST });
 
   const comp = m => device.createComputePipelineAsync({ layout: 'auto', compute: { module: m, entryPoint: 'main' } });
-  const [cullP, blurP] = await Promise.all([comp(cullM), comp(blurM)]);
+  const [cullP, blurP, ...shapeP] = await Promise.all([comp(cullM), comp(blurM), ...shapeM.map(comp)]);
+  // the drawn height field (render/shaders.js, shapeWGSL) and its two intermediates
+  const [shapeA, shapeB, shape] = [0, 1, 2].map(() => tex(NX, NY, 'rgba16float', T.TEXTURE_BINDING | T.STORAGE_BINDING));
   // wet-cell lists (all, and those in view) and their indirect draw arguments
   const allBuf = device.createBuffer({ size: CELLS * 4, usage: B.STORAGE });
   const visBuf = device.createBuffer({ size: CELLS * 4, usage: B.STORAGE });
@@ -158,15 +161,13 @@ export async function createRenderer(device, canvas, format) {
 
   const bind = (layout, res) => device.createBindGroup({ layout, entries: res.map((r, i) => r && ({ binding: i, resource: r.createView ? r.createView() : r })).filter(Boolean) });
   const blurBG = [[zmap, zb1], [zb1, zb2], [zb2, zb3]].map(([s, d]) => bind(blurP.getBindGroupLayout(0), [s, lin, d]));
-  const stateBGs = new WeakMap();
-  function stateGroups(state) {
+  const cullBG = bind(cullP.getBindGroupLayout(0), [{ buffer: ubuf }, shape, { buffer: allBuf }, { buffer: visBuf }, { buffer: argBuf }]);
+  const allBG = bind(geomBGL, [{ buffer: ubuf }, shape, { buffer: allBuf }]);
+  const visBG = bind(geomBGL, [{ buffer: ubuf }, shape, { buffer: visBuf }]);
+  const shadeBGs = new WeakMap(), stateBGs = new WeakMap();
+  function shapeGroups(state) {
     let s = stateBGs.get(state);
-    if (!s) stateBGs.set(state, s = {
-      cull: bind(cullP.getBindGroupLayout(0), [{ buffer: ubuf }, state, { buffer: allBuf }, { buffer: visBuf }, { buffer: argBuf }]),
-      all: bind(geomBGL, [{ buffer: ubuf }, state, { buffer: allBuf }]),
-      vis: bind(geomBGL, [{ buffer: ubuf }, state, { buffer: visBuf }]),
-      shade: new WeakMap(),
-    });
+    if (!s) stateBGs.set(state, s = [[state, shapeA], [shapeA, shapeB], [state, shapeB, shape]].map((r, k) => bind(shapeP[k].getBindGroupLayout(0), r)));
     return s;
   }
 
@@ -265,18 +266,19 @@ export async function createRenderer(device, canvas, format) {
         }
       } else fieldKey = '';
 
-      const sg = stateGroups(o.stateTexture);
-      let shadeBG = sg.shade.get(targets);
+      const sg = shapeGroups(o.stateTexture);
+      let shadeBG = shadeBGs.get(targets);
       // zb3 is the widest blur, used for large soft occlusion
-      if (!shadeBG) sg.shade.set(targets, shadeBG = bind(shadeP.getBindGroupLayout(0),
-        [{ buffer: ubuf }, targets.g, targets.d, o.stateTexture, null, null, zmap, zb1, zb3, lin, { buffer: curBuf }, fieldTex]));
+      if (!shadeBG) shadeBGs.set(targets, shadeBG = bind(shadeP.getBindGroupLayout(0),
+        [{ buffer: ubuf }, targets.g, targets.d, shape, null, null, zmap, zb1, zb3, lin, { buffer: curBuf }, fieldTex]));
       args.set([grids[1].count, 0, 0, 0, 0, grids[sub].count, 0, 0, 0, 0]);
       device.queue.writeBuffer(argBuf, 0, args);
       let c = encoder.beginComputePass();
-      c.setPipeline(cullP); c.setBindGroup(0, sg.cull); c.dispatchWorkgroups(Math.ceil((NX + 1) / 8), Math.ceil((NY + 1) / 8)); c.end();
+      shapeP.forEach((p, k) => { c.setPipeline(p); c.setBindGroup(0, sg[k]); c.dispatchWorkgroups(Math.ceil(NX / 8), Math.ceil(NY / 8)); });
+      c.setPipeline(cullP); c.setBindGroup(0, cullBG); c.dispatchWorkgroups(Math.ceil((NX + 1) / 8), Math.ceil((NY + 1) / 8)); c.end();
 
       const top = encoder.beginRenderPass({ colorAttachments: [{ view: zmap.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
-      top.setPipeline(topP); top.setBindGroup(0, sg.all); top.setIndexBuffer(grids[1].buffer, 'uint16'); top.drawIndexedIndirect(argBuf, 0); top.end();
+      top.setPipeline(topP); top.setBindGroup(0, allBG); top.setIndexBuffer(grids[1].buffer, 'uint16'); top.drawIndexedIndirect(argBuf, 0); top.end();
 
       c = encoder.beginComputePass();
       c.setPipeline(blurP);
@@ -289,7 +291,7 @@ export async function createRenderer(device, canvas, format) {
         colorAttachments: [{ view: targets.g.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [-1, 0, 0, 0] }],
         depthStencilAttachment: { view: targets.d.createView(), depthLoadOp: 'clear', depthStoreOp: 'store', depthClearValue: 1 },
       });
-      g.setBindGroup(0, sg.vis);
+      g.setBindGroup(0, visBG);
       g.setPipeline(frameP); g.setVertexBuffer(0, fbuf); g.draw(fm.length / 6);
       g.setPipeline(fluidP); g.setIndexBuffer(grids[sub].buffer, 'uint16'); g.drawIndexedIndirect(argBuf, 20);
       g.end();
@@ -332,7 +334,7 @@ export async function createRenderer(device, canvas, format) {
     defaultCamera(aspect) {
       return { yaw: 0, pitch: 0.06, fov: DEFAULT_FOV, dist: fitDistance(aspect ?? (width || canvas.width) / (height || canvas.height), DEFAULT_FOV) };
     },
-    destroy() { destroyTargets(); for (const t of [fieldTex, zmap, zb1, zb2, zb3]) t.destroy(); for (const b of [ubuf, curBuf, postBuf, presentBuf, allBuf, visBuf, argBuf, fbuf, ...grids.slice(1).map(g => g.buffer)]) b.destroy(); },
+    destroy() { destroyTargets(); for (const t of [fieldTex, zmap, zb1, zb2, zb3, shapeA, shapeB, shape]) t.destroy(); for (const b of [ubuf, curBuf, postBuf, presentBuf, allBuf, visBuf, argBuf, fbuf, ...grids.slice(1).map(g => g.buffer)]) b.destroy(); },
   };
   return api;
 }

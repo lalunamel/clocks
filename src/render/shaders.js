@@ -3,6 +3,10 @@ import { CNX, CNY, COARSE, ZS } from '../solver/shaders.wgsl.js';
 import { NX, NY, DX, W, H, DEPTH, COLS, ROWS, PITCH, SCALE, POLE_Z, RING_IN, RING_OUT } from '../config.js';
 
 export const H0 = 0.35;                 // mm: below this there is no visible fluid (precursor film)
+// The drawn outline (shapeWGSL): its level in thick fluid and in thin features, and the Gaussian that the heights near an
+// outline are smoothed with (sigma in cells, to +-SHAPE_R).
+const L_THICK = 0.7, L_THIN = 0.3, SHAPE_SIGMA = 1.5, SHAPE_R = 4;
+const EDGE_R = 1.8;                     // mm: the radius the fluid rounds off with where it meets a wall or the floor
 export const GLASS_Z = DEPTH + 1.5;     // front glass reflection plane
 
 const COMMON = /* wgsl */`
@@ -23,22 +27,114 @@ struct U {
 }
 `;
 
-// ---- the fluid surface, defined once: cubic B-spline of the state, then lifted into a rounded meniscus ----
-// g is in cell units (texel centres at k+0.5). s = smoothed h; z = lift(s); surface = (X + z*tilt, z).
+// ---- the drawn height field, worked out once per frame from the state ----
+// The solver's height jumps from nothing to 1-2 mm within one cell at a contact line (the foot cell is either empty or holds
+// at least 0.8 mm), so a level set of it moves in steps: ridges along a nearly level edge, facets round a blob. Here the
+// heights near an outline, and only there, are smoothed over a few cells and the outline is taken at a higher level, where
+// that lies about where it did. Thin features (no thick core within 3 cells) get a light smoothing and a low level, so that
+// drops and necks neither vanish nor swell. Guards keep narrow gaps open. Output: r = height s (mm), g = outline level L.
+// Everything is continuous in h, so nothing pops between frames. Nothing here goes back to the solver.
+const SW = Array.from({ length: 2 * SHAPE_R + 1 }, (_, k) => Math.exp(-((k - SHAPE_R) ** 2) / (2 * SHAPE_SIGMA ** 2)));
+const swSum = SW.reduce((a, b) => a + b, 0);
+const shapeCommon = /* wgsl */`
+const SW = array<f32, ${2 * SHAPE_R + 1}>(${SW.map(w => (w / swSum).toFixed(8)).join(', ')});
+fn at(t: texture_2d<f32>, p: vec2i) -> vec4f { return textureLoad(t, clamp(p, vec2i(0), vec2i(${NX - 1}, ${NY - 1})), 0); }
+fn ht(t: texture_2d<f32>, p: vec2i) -> f32 { let h = at(t, p).r; if (!(h >= 0.0 && h < 40.0)) { return 0.0; } return h; }
+`;
+// along x: r Gaussian of h, g Gaussian of "is there fluid", b largest and a smallest h of the three round the cell
+const shapeX = shapeCommon + /* wgsl */`
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var dst: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let p = vec2i(id.xy);
+  var g = 0.0; var c = 0.0; var hi = 0.0; var lo = 40.0;
+  for (var k = -${SHAPE_R}; k <= ${SHAPE_R}; k++) {
+    let h = ht(src, p + vec2i(k, 0));
+    g += SW[k + ${SHAPE_R}] * h; c += SW[k + ${SHAPE_R}] * smoothstep(0.1, 0.7, h);
+    if (abs(k) <= 1) { hi = max(hi, h); lo = min(lo, h); }
+  }
+  textureStore(dst, p, vec4f(g, c, hi, lo));
+}`;
+// along y: the same, so r and g are 2D Gaussians, b the largest and a the smallest h of the 3 x 3 round the cell
+const shapeY = shapeCommon + /* wgsl */`
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var dst: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let p = vec2i(id.xy);
+  var g = 0.0; var c = 0.0; var hi = 0.0; var lo = 40.0;
+  for (var k = -${SHAPE_R}; k <= ${SHAPE_R}; k++) {
+    let v = at(src, p + vec2i(0, k));
+    g += SW[k + ${SHAPE_R}] * v.r; c += SW[k + ${SHAPE_R}] * v.g;
+    if (abs(k) <= 1) { hi = max(hi, v.b); lo = min(lo, v.a); }
+  }
+  textureStore(dst, p, vec4f(g, c, hi, lo));
+}`;
+const shapeOut = shapeCommon + /* wgsl */`
+@group(0) @binding(0) var state: texture_2d<f32>;
+@group(0) @binding(1) var sm: texture_2d<f32>;
+@group(0) @binding(2) var dst: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let p = vec2i(id.xy);
+  let h = ht(state, p);
+  let b = at(sm, p);
+  if (b.g <= 0.0) { textureStore(dst, p, vec4f(h, ${L_THIN.toFixed(3)}, 0.0, 0.0)); return; }   // nothing near
+  // thick: within 3 cells of a cell whose whole 3 x 3 holds deep fluid
+  var core = 0.0;
+  for (var j = -3; j <= 3; j += 3) { for (var i = -3; i <= 3; i += 3) { core = max(core, at(sm, p + vec2i(i, j)).a); } }
+  let thick = smoothstep(0.8, 2.2, core);
+  var s3 = 0.0;
+  for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) {
+    s3 += select(0.2, 0.6, i == 0) * select(0.2, 0.6, j == 0) * ht(state, p + vec2i(i, j));
+  } }
+  // a dry cell with fluid on both sides is a gap: leave it
+  var gap = 0.0;
+  var D = array<vec2i, 4>(vec2i(2, 0), vec2i(0, 2), vec2i(1, 1), vec2i(1, -1));
+  for (var k = 0; k < 4; k++) { gap = max(gap, min(ht(state, p + D[k]), ht(state, p - D[k]))); }
+  let guard = smoothstep(0.4, 1.2, gap) * (1.0 - smoothstep(0.1, 0.8, h));
+  let edge = 1.0 - smoothstep(0.8, 0.98, b.g);             // inside a body the heights are the solver's own
+  var s = mix(h, mix(s3, b.r, thick), edge * (1.0 - guard));
+  s = min(s, max(h, min(0.4 * b.b, 1.2)));                 // the outline moves out by about a cell at most
+  textureStore(dst, p, vec4f(s, mix(${L_THIN.toFixed(3)}, ${L_THICK.toFixed(3)}, thick), 0.0, 0.0));
+}`;
+export const shapeWGSL = [shapeX, shapeY, shapeOut];
+
+// ---- the fluid surface, defined once: cubic B-spline of (s, L), then lifted into a rounded meniscus ----
+// g is in cell units (texel centres at k+0.5). z = surf(s, L, X); the surface is (X, z): a height field, which cannot fold.
 const surfWGSL = (name) => /* wgsl */`
-const LIFT_C = 0.14;
-fn lift(h: f32) -> vec2f {          // height and d(height)/dh
-  let e = h * h - H0 * H0;
-  if (e <= 0.0) { return vec2f(0.0); }
+const LIFT_C = 0.14; const EDGE_R = ${EDGE_R.toFixed(3)};
+const Z_SOFT = ${Math.min(1.2, DEPTH * 0.2).toFixed(3)};      // mm below the front glass over which the fluid flattens onto it
+fn lift(s: f32, L: f32) -> vec3f {          // height, d(height)/ds, d(height)/dL
+  if (s <= L) { return vec3f(0.0); }
+  let s2 = s * s; let L3 = L * L * L;
+  let e = s2 - L3 * L / s2;                 // nothing at the outline, s^2 well inside
   let q = e + LIFT_C; let r = sqrt(q);
-  return vec2f(e / r, 2.0 * h * (0.5 * e + LIFT_C) / (q * r));
+  let de = (0.5 * e + LIFT_C) / (q * r);
+  return vec3f(e / r, de * (2.0 * s + 2.0 * L3 * L / (s2 * s)), -de * 4.0 * L3 / s2);
 }
-fn texel(p: vec2i) -> vec3f {       // h, tilt
-  let v = textureLoad(${name}, clamp(p, vec2i(0), vec2i(${NX - 1}, ${NY - 1})), 0);
-  var h = v.r; var t = v.gb;
-  if (!(h >= 0.0 && h < 40.0)) { h = 0.0; }
-  if (!(dot(t, t) < 16.0)) { t = vec2f(0.0); }
-  return vec3f(h, t);
+fn rounded(d: f32) -> vec2f {               // quarter circle of radius EDGE_R at distance d from a wall: factor, d/dd
+  let t = clamp(d / EDGE_R, 0.002, 1.0); let r = sqrt(t * (2.0 - t));
+  return vec2f(r, (1.0 - t) / (r * EDGE_R));
+}
+struct Surf { z: f32, dx: f32, dy: f32 }
+// height and slopes (per mm) at panel point xy, from s, L and their slopes
+fn surf(xy: vec2f, s: vec2f, sx: vec2f, sy: vec2f) -> Surf {
+  let l = lift(s.x, s.y);
+  var z = l.x; var zx = l.y * sx.x + l.z * sx.y; var zy = l.y * sy.x + l.z * sy.y;
+  // round against the side walls, the floor and the ceiling
+  let rx = rounded(W * 0.5 - abs(xy.x)); let ry = rounded(H * 0.5 - abs(xy.y));
+  zx = zx * rx.x * ry.x - z * rx.y * ry.x * sign(xy.x);
+  zy = zy * rx.x * ry.x - z * ry.y * rx.x * sign(xy.y);
+  z *= rx.x * ry.x;
+  // and flatten softly onto the front glass
+  let a = DEPTH - Z_SOFT;
+  if (z > a) { let t = tanh((z - a) / Z_SOFT); z = a + Z_SOFT * t; zx *= 1.0 - t * t; zy *= 1.0 - t * t; }
+  return Surf(z, zx, zy);
+}
+fn texel(p: vec2i) -> vec2f {               // s, L
+  return textureLoad(${name}, clamp(p, vec2i(0), vec2i(${NX - 1}, ${NY - 1})), 0).rg;
 }
 fn weights(f: f32) -> vec4f {
   let f2 = f * f; let f3 = f2 * f;
@@ -68,7 +164,7 @@ struct FV { @builtin(position) pos: vec4f, @location(0) n: vec3f, @location(1) p
 // ---- wet-cell list: only cells whose B-spline support holds fluid get geometry ----
 export const cullWGSL = COMMON + /* wgsl */`
 @group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var state: texture_2d<f32>;
+@group(0) @binding(1) var shape: texture_2d<f32>;
 @group(0) @binding(2) var<storage, read_write> all_: array<u32>;
 @group(0) @binding(3) var<storage, read_write> vis: array<u32>;
 @group(0) @binding(4) var<storage, read_write> args: array<atomic<u32>, 10>;
@@ -76,15 +172,15 @@ export const cullWGSL = COMMON + /* wgsl */`
 fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x > ${NX}u || id.y > ${NY}u) { return; }
   let c = vec2i(id.xy) - vec2i(1);
-  var m = 0.0;
+  var m = -1.0;
   for (var b = -1; b <= 2; b++) { for (var a = -1; a <= 2; a++) {
-    let h = textureLoad(state, clamp(c + vec2i(a, b), vec2i(0), vec2i(${NX - 1}, ${NY - 1})), 0).r;
-    if (h < 40.0) { m = max(m, h); }
+    let v = textureLoad(shape, clamp(c + vec2i(a, b), vec2i(0), vec2i(${NX - 1}, ${NY - 1})), 0);
+    m = max(m, v.r - v.g);
   } }
-  if (m <= H0 + 0.01) { return; }
+  if (m <= 0.01) { return; }
   let cell = id.x | (id.y << 16u);
   all_[atomicAdd(&args[1], 1u)] = cell;
-  // conservative frustum test (spikes can lean far from their cell)
+  // conservative frustum test
   let p = vec4f((f32(c.x) + 1.0 - NX * 0.5) * DX, (NY * 0.5 - f32(c.y) - 1.0) * DX, 4.0, 1.0);
   let q = u.viewProj * p;
   let M = u.viewProj;
@@ -95,9 +191,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 `;
 
 // ---- geometry: fluid mesh (G-buffer + top-down height map) and frame mesh ----
-export const geomWGSL = COMMON + surfWGSL('state') + /* wgsl */`
+export const geomWGSL = COMMON + surfWGSL('shape') + /* wgsl */`
 @group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var state: texture_2d<f32>;
+@group(0) @binding(1) var shape: texture_2d<f32>;
 @group(0) @binding(2) var<storage, read> cells: array<u32>;
 
 struct V { @builtin(position) pos: vec4f, @location(0) g: vec2f, @location(1) h: f32 }
@@ -112,16 +208,14 @@ fn vert(vi: u32, ii: u32, n: u32) -> P {
   let g = clamp(gg, vec2f(0.0), vec2f(NX, NY));
   let p = g - 0.5; let i = floor(p); let fr = p - i;
   let wx = weights(fr.x); let wy = weights(fr.y);
-  var v = vec3f(0.0);
+  var v = vec2f(0.0);
   for (var b = 0; b < 4; b++) {
-    var row = vec3f(0.0);
+    var row = vec2f(0.0);
     for (var a = 0; a < 4; a++) { row += wx[a] * texel(vec2i(i) + vec2i(a - 1, b - 1)); }
     v += wy[b] * row;
   }
-  let z = lift(v.x).x;
-  var q = vec3f((g.x - NX * 0.5) * DX + z * v.y, (NY * 0.5 - g.y) * DX + z * v.z, min(z, DEPTH));
-  q.x = clamp(q.x, -W * 0.5, W * 0.5); q.y = clamp(q.y, -H * 0.5, H * 0.5);
-  return P(q, g, v.x);
+  let xy = vec2f((g.x - NX * 0.5) * DX, (NY * 0.5 - g.y) * DX);
+  return P(vec3f(xy, surf(xy, v, vec2f(0.0), vec2f(0.0)).z), g, v.x - v.y);
 }
 
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V {
@@ -132,7 +226,7 @@ fn vert(vi: u32, ii: u32, n: u32) -> P {
 struct FO { @location(0) g: vec4f, @builtin(sample_mask) mask: u32 }
 @fragment fn fs(v: V) -> FO {
   let fw = max(fwidth(v.h), 0.004);
-  let cov = clamp((v.h - H0 - 0.012) / fw + 0.5, 0.0, 1.0);
+  let cov = clamp((v.h - 0.012) / fw + 0.5, 0.0, 1.0);     // h: s - L, nothing at the outline
   let n = u32(round(cov * 4.0));
   if (n == 0u) { discard; }
   var o: FO;
@@ -142,14 +236,14 @@ struct FO { @location(0) g: vec4f, @builtin(sample_mask) mask: u32 }
   return o;
 }
 
-// top-down orthographic height of the displaced surface (max blend)
+// top-down orthographic height of the surface (max blend)
 @vertex fn vsTop(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V {
   let p = vert(vi, ii, 1u);
   var o: V; o.pos = vec4f(p.q.x / (W * 0.5), p.q.y / (H * 0.5), 0.5, 1.0); o.g = vec2f(p.q.z, 0.0); o.h = p.s;
   return o;
 }
 @fragment fn fsTop(v: V) -> @location(0) vec4f {
-  if (v.h < H0 + 0.012) { discard; }
+  if (v.h < 0.012) { discard; }
   return vec4f(v.g.x, 0.0, 0.0, 1.0);
 }
 ` + frameWGSL;
@@ -299,7 +393,7 @@ fn traceEnv(P: vec3f, R: vec3f, N: vec3f) -> vec3f {
   let grow = select(select(1.38, 1.5, q < 1.5), 1.75, q < 0.5);
   var t = 0.4; var hit = 0.0; var hq = vec3f(0.0);
   let O = P + N * 0.25;
-  // where the surface overhangs (or the map is smoothed) the start point lies below the map: ignore that much nearby
+  // where the map is smoothed the start point can lie below it: ignore that much nearby
   let d0 = max(hs(P.xy) - P.z, 0.0);
   for (var i = 0; i < steps; i++) {
     let Q = O + R * t;
@@ -335,9 +429,9 @@ fn shadeFluid(g: vec2f, V: vec3f) -> vec3f {
   // exact value and derivatives of the surface the mesh approximates
   let p = g - 0.5; let i = floor(p); let f = p - i;
   let wx = weights(f.x); let wy = weights(f.y); let dwx = dweights(f.x); let dwy = dweights(f.y);
-  var v = vec3f(0.0); var vx = vec3f(0.0); var vy = vec3f(0.0);
+  var v = vec2f(0.0); var vx = vec2f(0.0); var vy = vec2f(0.0);
   for (var b = 0; b < 4; b++) {
-    var row = vec3f(0.0); var drow = vec3f(0.0);
+    var row = vec2f(0.0); var drow = vec2f(0.0);
     for (var a = 0; a < 4; a++) {
       let s = texel(vec2i(i) + vec2i(a - 1, b - 1));
       row += wx[a] * s; drow += dwx[a] * s;
@@ -345,19 +439,15 @@ fn shadeFluid(g: vec2f, V: vec3f) -> vec3f {
     v += wy[b] * row; vx += wy[b] * drow; vy += dwy[b] * row;
   }
   vx /= DX; vy /= -DX;                 // per mm; texel y runs downwards
-  let L = lift(v.x);
-  let z = L.x;
-  let zx = L.y * vx.x; let zy = L.y * vy.x;
   let xy = vec2f((g.x - NX * 0.5) * DX, (NY * 0.5 - g.y) * DX);
-  let P = vec3f(xy + z * v.yz, min(z, DEPTH));
-  let Qx = vec3f(1.0 + zx * v.y + z * vx.y, zx * v.z + z * vx.z, zx);
-  let Qy = vec3f(zy * v.y + z * vy.y, 1.0 + zy * v.z + z * vy.z, zy);
-  var N = normalize(cross(Qx, Qy) + vec3f(0.0, 0.0, 1e-5));
+  let f_ = surf(xy, v, vx, vy);
+  let P = vec3f(xy, f_.z);
+  var N = normalize(vec3f(-f_.dx, -f_.dy, 1.0));
   let ndv = dot(N, V);
-  if (ndv < 0.04) { N = normalize(N + V * (0.04 - ndv)); }   // folded / grazing: keep a valid reflection
+  if (ndv < 0.04) { N = normalize(N + V * (0.04 - ndv)); }   // grazing: keep a valid reflection
   let NV = max(dot(N, V), 0.04);
   let R = reflect(-V, N);
-  let h = max(v.x, H0);
+  let h = f_.z + H0;                   // thickness for the light through thin films and rims
 
   // ambient occlusion between spikes
   let q = P + N * 1.6;
@@ -508,6 +598,8 @@ fn tankWall(P: vec3f, N: vec3f) -> vec3f {
   c *= 0.82 + 0.18 * smoothstep(0.0, 1.2, P.z);
   let near = smoothstep(0.0, 4.0, hb1(P.xy * 0.985));
   c *= 1.0 - 0.45 * near;
+  // the floor under fluid resting on it is dark: its rounded foot stands clear of the floor only by a sliver
+  if (N.y > 0.5 && P.z < DEPTH) { c *= 1.0 - 0.6 * smoothstep(P.z - 0.5, P.z + 2.5, hs(vec2f(P.x, P.y + 2.0))); }
   return c;
 }
 fn backdrop(ro: vec3f, rd: vec3f) -> vec3f {

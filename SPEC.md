@@ -89,6 +89,17 @@ The experiment has about 5 mm at 20.1 mT. With it, half the time step or a 0.75x
 0.75x. At induced 3 both run away. ("far" in the table: with the correction.) In the clock: +0.4 ms of solver time per frame on an M1; Ferrolic looks the same,
 slightly plumper.
 
+## The drawn surface (`src/render/shaders.js`; drawing only, nothing goes back to the solver)
+* A height field z(x, y) over the back glass, so it cannot fold: merged blobs are one body. (The renderer used to lean the
+  mesh along the field tilt, made for spikes; between two magnets the sheet folded and intersected itself. The solver still
+  writes the tilt; nothing draws with it.)
+* Once per frame three compute passes make (s, L) from h (`shapeWGSL`): inside a body s is the solver's h; near an outline
+  h is smoothed over a few cells (Gaussian, sigma 1.5) and the outline is taken at s = L = 0.7 mm. The solver's h jumps
+  from 0 to 1-2 mm in one cell at a contact line, and its level set moved in steps (ridges along the pool's edge). Thin
+  features get a light smoothing and L = 0.3; a gap with fluid both sides is left open. Continuous in h.
+* The cubic B-spline of (s, L) is lifted into a rounded meniscus, rounded off (radius 1.8 mm) where it meets the side walls,
+  floor and ceiling, and flattened softly onto the front glass.
+
 ## Module contracts
 `src/config.js` constants above + physical params object `PARAMS` (mutable, plain numbers).
 
