@@ -1,6 +1,6 @@
 # Testing
 
-    node tools/check.mjs              # quick: about a minute
+    node tools/check.mjs              # quick: about a minute, plus the ui groups that the changed files call for
     node tools/check.mjs full         # everything, ending with a real-time frame rate check
     node tools/check.mjs --only depth-4,magnet-ring          # some scenarios or tests (--list names them)
     node tools/check.mjs --only default --set 'depth=20&grid=31x15&magShape=pot&conc=4'
@@ -9,6 +9,8 @@
     node tools/harness/daemon.mjs status | stop              # the shared browser
     node tools/harness/prove.mjs                             # is fast-forward still the same as the app?
     node tools/ff.mjs --change 12:35 --out f.png             # one quick look
+    node dev/ui-test.js mouse settings        # groups of the ui test: freeform mouse settings tank field quality demos
+    node tools/check.mjs --ui mouse,tank      # the same through check; --since <ref> moves the point quick compares with
 
 Exit status is nonzero on a regression against `tools/baseline.json`, a NaN, volume drift over 0.5 %, a console error
 or a new test failure. Results: `dev/out/check/summary.txt`, `sheet.png` (one picture per reading), `results.json`.
@@ -64,6 +66,14 @@ sway from 2 s on are mostly within the spread of the full tank's own digit place
 - A small tank's run is one sample: it has one digit place where the full tank has four, and jittered runs of it often
   come out almost alike. Thin and missing cells in particular flip with timing. Compare parameter sets over several
   changes, not one.
+
+## The ui test
+
+About a minute for all of it (`--times` shows each check). Simulated waits are fast-forwarded (`tools/harness/warp.js`),
+blocks run side by side in pages of their own with their apps at one frame a second, and the frame rate checks come last
+with nothing else running. `full` runs every group; `quick` picks them from `git diff` against where the branch left
+`main`, plus uncommitted files (`UI_FILES` in `tools/check.mjs`; a source file not listed there runs all). A new check
+that depends on real frames going by (something happening, or not, during a real sleep) sets `window.__every = 1` first.
 
 ## Looking at particular things
 

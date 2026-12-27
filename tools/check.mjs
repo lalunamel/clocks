@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The harness:  node tools/check.mjs [quick|full] [--only name,name] [--set 'depth=20&grid=31x15'] [--baseline]
-//                                     [--calibrate N] [--fresh] [--no-tests] [--list]
+//                                     [--calibrate N] [--fresh] [--no-tests] [--list] [--ui group,group] [--since ref]
 // Usage and limits: dev/README.md.
-import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+import fs from 'node:fs'; import path from 'node:path'; import { spawn, execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { connect } from './harness/daemon-client.mjs';
 import { serve } from './harness/server.mjs';
 import { openApp, parseSet } from './harness/app.mjs';
@@ -14,7 +14,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const flag = n => argv.includes('--' + n);
 const opt = n => { const i = argv.indexOf('--' + n); return i < 0 ? undefined : argv[i + 1]; };
-const known = ['baseline', 'calibrate', 'fresh', 'no-tests', 'list', 'only', 'set'];
+const known = ['baseline', 'calibrate', 'fresh', 'no-tests', 'list', 'only', 'set', 'ui', 'since'];
 for (const a of argv) if (a.startsWith('--') && !known.includes(a.slice(2))) { console.error(`unknown option ${a}`); process.exit(2); }
 const mode = argv[0] === 'full' ? 'full' : 'quick';
 const only = opt('only')?.split(',');
@@ -22,9 +22,43 @@ const overrides = parseSet(opt('set'));
 const setTag = new URLSearchParams(Object.entries(overrides).sort()).toString();
 const calibrate = +(opt('calibrate') ?? 0);
 
-const TESTS = { quick: ['clock-test'], full: ['clock-test', 'ui-test', 'solver-test', 'rosensweig', 'fps'] }[mode];
+// ---------------------------------------------------------------- which groups of dev/ui-test.js
+// quick runs those that the files changed since `--since` (default: where this branch left main, plus what is not committed)
+// could break; full always runs all of them; --ui chooses by hand.
+const UI_GROUPS = ['freeform', 'mouse', 'settings', 'tank', 'field', 'quality', 'demos'];
+const UI_FILES = [          // first match wins; a source file that is not listed runs everything
+  [/^(dev\/README|.*\.md$|tools\/baseline)/, []],
+  [/^(dev\/ui-test\.js|tools\/harness\/(warp\.js|cdp|daemon|server))/, UI_GROUPS],
+  [/^(dev|tools)\//, []],
+  [/^(src\/demos\/|demos\.html)/, ['demos']],
+  [/^src\/freeform\.js/, ['freeform', 'mouse']],
+  [/^src\/settings\.js/, ['settings', 'tank', 'field', 'quality']],
+  [/^src\/(renderer\.js|render\/)/, ['freeform', 'mouse', 'field', 'quality', 'demos']],
+  [/^src\/(clock|slug)\.js/, ['freeform', 'settings', 'tank']],
+  [/^src\/(magnets|fluid|styles)\.js/, ['freeform', 'settings', 'demos']],
+  [/^(src\/|index\.html)/, UI_GROUPS],
+];
+function changedFiles(since) {
+  const git = (...a) => execFileSync('git', a, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().split('\n').filter(Boolean);
+  try {
+    const base = since ?? (() => { try { return git('merge-base', 'HEAD', 'main')[0]; } catch { return 'HEAD'; } })();
+    return [...new Set([...git('diff', '--name-only', '--no-renames', base), ...git('ls-files', '--others', '--exclude-standard')])];
+  } catch (e) { if (since) { console.error(`git does not know ${since}`); process.exit(2); } return null; }     // (no git: all)
+}
+function uiGroups() {
+  const files = changedFiles(opt('since'));
+  if (!files) return UI_GROUPS;
+  const hit = new Set(files.flatMap(f => UI_FILES.find(([re]) => re.test(f))?.[1] ?? []));
+  return UI_GROUPS.filter(g => hit.has(g));
+}
+const askedUi = opt('ui')?.split(',');
+for (const g of askedUi ?? []) if (!UI_GROUPS.includes(g)) { console.error(`no ui group ${g}; groups: ${UI_GROUPS.join(' ')}`); process.exit(2); }
+// (--only ui-test without --ui means all of it)
+const ui = askedUi ?? (mode === 'full' || only ? UI_GROUPS : uiGroups());
+
+const TESTS = { quick: ['clock-test', ...(ui.length ? ['ui-test'] : [])], full: ['clock-test', 'ui-test', 'solver-test', 'rosensweig', 'fps'] }[mode];
 const table = mode === 'full' || only ? { ...QUICK, ...FULL } : QUICK;
-if (flag('list')) { console.log('quick:', Object.keys(QUICK).join(' '), '\nfull: ', Object.keys(FULL).join(' '), '\ntests: clock-test ui-test solver-test rosensweig fps'); process.exit(0); }
+if (flag('list')) { console.log('quick:', Object.keys(QUICK).join(' '), '\nfull: ', Object.keys(FULL).join(' '), '\ntests: clock-test ui-test solver-test rosensweig fps', '\nui groups:', UI_GROUPS.join(' '), '(quick would run:', ui.join(' ') || 'none', ')'); process.exit(0); }
 const wanted = n => !only || only.includes(n);
 const scenarios = Object.entries(table).filter(([n]) => wanted(n));
 const tests = flag('no-tests') ? [] : only ? ['clock-test', 'ui-test', 'solver-test', 'rosensweig', 'fps'].filter(wanted) : TESTS;
@@ -92,12 +126,12 @@ async function clockTest() {
   return { name: 'clock-test', seconds: (Date.now() - began) / 1000, failed: code ? [out.trim().split('\n').find(l => /Error|assert/i.test(l)) ?? 'failed'] : [], notes: [] };
 }
 async function uiTest() {      // takes the browser for itself, through the same daemon
-  const began = Date.now(), { code, out } = await node(['dev/ui-test.js']);
+  const began = Date.now(), { code, out } = await node(['dev/ui-test.js', ...(ui.length < UI_GROUPS.length ? ui : [])]);
   fs.writeFileSync(path.join(outDir, 'ui-test.txt'), out);
   const lines = out.split('\n'), fails = lines.filter(l => l.startsWith('FAIL ') || l === 'TIMEOUT').map(l => l.slice(5, 140) || l);
   const ran = lines.filter(l => /^(ok  |FAIL) /.test(l)).length;
   if (code && !fails.length) fails.push('did not finish: ' + lines.slice(-4).join(' ').slice(0, 200));
-  return { name: 'ui-test', seconds: (Date.now() - began) / 1000, failed: fails, notes: [`${ran} checks`] };
+  return { name: 'ui-test', seconds: (Date.now() - began) / 1000, failed: fails, notes: [`${ran} checks, groups: ${ui.length < UI_GROUPS.length ? ui.join(' ') : 'all'}`] };
 }
 async function solverTest(cdp) {
   const began = Date.now(), page = await cdp.newPage();
