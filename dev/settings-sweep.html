@@ -9,11 +9,11 @@ import { PARAMS, DEFAULTS, COLS, magX, magY } from '../src/config.js';
 import { SPECS } from '../src/settings.js';
 import { createSolver } from '../src/solver.js';
 import { createClock } from '../src/clock.js';
-import { STYLES } from '../src/styles.js';
+import { STYLE } from '../src/styles.js';
 
 const q = new URLSearchParams(location.search), DT = 1 / 60;
-// ?style=ferrolic|spiky: the values the others stay at
-const style = STYLES[q.get('style') || 'ferrolic'];
+// the values the others stay at
+const style = STYLE;
 Object.assign(DEFAULTS, style.params);
 const device = await (await navigator.gpu.requestAdapter()).requestDevice();
 device.addEventListener('uncapturederror', e => console.error(e.error.message));

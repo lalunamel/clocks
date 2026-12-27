@@ -1,9 +1,8 @@
-// One run of the app under the harness: a fresh page with the given tank, style and settings.
+// One run of the app under the harness: a fresh page with the given tank and settings.
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 
 const PAGE_JS = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'page.js'), 'utf8');
-export const DEFAULT_STYLE = 'ferrolic';
-const QUERY_KEYS = ['depth', 'grid', 'tank', 'style', 'mode', 'p', 'c', 'vol', 'hop', 'time', 'h', 'yaw', 'pitch', 'zoom', 'xray', 'field', 'rest', 'feedback'];
+const QUERY_KEYS = ['depth', 'grid', 'tank', 'mode', 'p', 'c', 'vol', 'hop', 'time', 'h', 'yaw', 'pitch', 'zoom', 'xray', 'field', 'rest', 'feedback'];
 
 /** 'depth=20&grid=31x15&magShape=pot' -> object */
 export const parseSet = s => Object.fromEntries(new URLSearchParams(s ?? ''));
@@ -23,8 +22,7 @@ export async function openApp(cdp, server, { set = {}, time = '12:34', width = 9
   const q = new URLSearchParams({ ui: '0', time, ...query });
   const storage = {};
   if (Object.keys(user).length) {
-    const style = query.style ?? DEFAULT_STYLE;
-    storage['ferrofluid.settings.v2'] = JSON.stringify({ style, user: { [style]: user } });
+    storage['ferrofluid.settings.v2'] = JSON.stringify({ user: { ferrolic: user } });
   }
   const page = await cdp.newPage({ width, height, init: [`window.__ffCfg=${JSON.stringify({ realtime, latency, jitterSeed, schedule, storage })};`, PAGE_JS] });
   try {

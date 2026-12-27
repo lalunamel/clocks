@@ -2,11 +2,12 @@
 // the solver picks it up at its next step. Values here are in display units.
 import { PARAMS, DEFAULTS, OV, W, DEPTH, DEPTH_SPEC, POOL_FILL, POOL_SHIFT, GRID, GRIDS, DEFAULT_GRID, SCALE, BLOB_SCALE } from './config.js';
 import { CLOCKABLE } from './layout.js';
-import { STYLES, DEFAULT_STYLE } from './styles.js';
+import { STYLE } from './styles.js';
 import { SHAPES, POLARITIES } from './magnets.js';
 import { CONCENTRATION, atConcentration, withSurfactant } from './fluid.js';
 
-const STORE = 'ferrofluid.settings.v2', OLD_STORE = 'ferrofluid.settings';   // v1 held changes to what is now 'spiky'
+// (v2 is {user: {ferrolic: {...}}}. Its other entries, and the v1 store, held settings of a second style that is gone)
+const STORE = 'ferrofluid.settings.v2', OLD_STORE = 'ferrofluid.settings';
 const MU0 = 4e-7 * Math.PI;
 const GAP = 30;           // kg/m^3, the carrier liquid stays this much lighter than the fluid
 
@@ -31,7 +32,7 @@ const GROUPS = [
   ]],
   ['Simulation', [
     ['timeScale', 'Time speed', '×', 0.25, 1.15, 0.05, 1, 'Simulated seconds per second. Faster costs more graphics time.'],
-    ['induced', 'Induced magnetisation boost', '×', 0, 4, 0.1, 1, 'Fluid memory of magnetism: 1 = theory, the default 3 is boosted.'],
+    ['induced', 'Induced magnetisation boost', '×', 0, 4, 0.1, 1, 'Fluid memory of magnetism: 1 = theory, the default 1.2 is a little boosted.'],
   ]],
   ['Magnets', [
     ['magShape', 'Pole shape', SHAPES],
@@ -52,8 +53,7 @@ const GROUPS = [
 ];
 export const SPECS = Object.fromEntries(GROUPS.flatMap(([group, rows]) => rows.map(([key, name, unit, min, max, step, scale, tip]) =>
   [key, typeof unit === 'object' ? { key, group, name, options: unit } : { key, group, name, unit, min, max, step, scale, tip }])));
-const MOVE_KEYS = ['span', 'maxClaim', 'fallFrom', 'launchGap', 'slew'];      // slug transport only
-const CLOCK_KEYS = ['volumePerBlob', 'hopTime', ...MOVE_KEYS];
+const CLOCK_KEYS = ['volumePerBlob', 'hopTime', 'span', 'maxClaim', 'fallFrom', 'launchGap', 'slew'];      // the controller's
 // the ramp time is shown in ms, the controller wants a slew rate (current units per second)
 SPECS.slew.to = SPECS.slew.from = v => 1300 / v;
 // what the recipe rows set; the lubrication drag (no row) goes with the concentration too
@@ -73,47 +73,34 @@ const sane = data => {
 };
 /** The critical magnetisation of the instability with gravity alone as the restoring force, A/m. */
 export const criticalM = () => Math.sqrt(2 / MU0 * (1 + 1 / PARAMS.muR) * Math.sqrt((PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g * PARAMS.sigma));
-/** {style, user: {style: {key: value}}}: only what the user set is stored */
-function readStore() {
-  const data = readJSON(STORE), old = data ? null : readJSON(OLD_STORE);
-  const user = {};
-  for (const name in STYLES) user[name] = sane(data?.user?.[name]);
-  if (old) user.spiky = sane(old);
-  return { style: Object.hasOwn(STYLES, data?.style) ? data.style : DEFAULT_STYLE, user };
-}
+/** only what the user set is stored */
+const readStore = () => sane(readJSON(STORE)?.user?.ferrolic);
 
 /**
- * overrides: controller options from the URL (they win and are not stored), style: the same for the style.
- * onClock(key, value) applies a controller option; onStyle(name) a change of style; onRefill() refills the tank;
+ * overrides: controller options from the URL (they win and are not stored).
+ * onClock(key, value) applies a controller option; onRefill() refills the tank;
  * onTank({depth} or {grid}) rebuilds the tank (the page reloads).
  */
-export function createSettings({ root, button, style: urlStyle, overrides = {}, onClock, onStyle, onRefill, onTank, onToggle, intensity, onIntensity, quality, onQuality }) {
-  const stored = readStore();
-  // the Spiky transport (a blob per magnet) fails on the finer grids: there the clock runs Ferrolic, whatever is stored
-  const styleOk = name => name === DEFAULT_STYLE || GRID === DEFAULT_GRID || !CLOCKABLE;
-  let wanted = Object.hasOwn(STYLES, urlStyle) ? urlStyle : stored.style;
-  let style = styleOk(wanted) ? wanted : DEFAULT_STYLE;
-  let user = stored.user[style];
+export function createSettings({ root, button, overrides = {}, onClock, onRefill, onTank, onToggle, intensity, onIntensity, quality, onQuality }) {
+  const user = readStore();
   const opts = {};
-  const rows = {}, styleButtons = {};
+  const rows = {};
   let freeform = false;
 
   const si = key => CLOCK_KEYS.includes(key) ? opts[key] : PARAMS[key];
   const fromSI = (key, v) => SPECS[key].options ? v : SPECS[key].from ? SPECS[key].from(v) : v / SPECS[key].scale;
   const get = key => SPECS[key].options ? si(key) : +fromSI(key, si(key)).toPrecision(10);
   const toSI = (key, shown) => SPECS[key].options ? shown : SPECS[key].to ? SPECS[key].to(shown) : shown * SPECS[key].scale;
-  // whether this style's transport uses the option
-  const applies = key => !MOVE_KEYS.includes(key) || STYLES[style].clock.mode === 'slug';
-  const defaultOf = key => CLOCK_KEYS.includes(key) ? STYLES[style].clock[key] ?? STYLES[DEFAULT_STYLE].clock[key]
-    : key === 'poolHeight' ? Math.round((STYLES[style].params.poolHeight + POOL_SHIFT) * 2) / 2 : STYLES[style].params[key] ?? DEFAULTS[key];
+  const defaultOf = key => CLOCK_KEYS.includes(key) ? STYLE.clock[key]
+    : key === 'poolHeight' ? Math.round((STYLE.params.poolHeight + POOL_SHIFT) * 2) / 2 : STYLE.params[key] ?? DEFAULTS[key];
   const overridden = key => CLOCK_KEYS.includes(key) ? key in overrides : key in OV;
-  const styleValue = key => STYLES[style].params[key] ?? DEFAULTS[key];
+  const styleValue = key => STYLE.params[key] ?? DEFAULTS[key];
   /** the properties the recipe now in force gives, in SI */
   function recipe() {
     const base = Object.fromEntries(['Ms', 'muR', 'rho', 'nu', 'filmNu', 'sigma', 'contactAngle'].map(k => [k, styleValue(k)]));
-    return { ...atConcentration(base, PARAMS.conc, CONCENTRATION[style]), ...withSurfactant(base, PARAMS.surfactant) };
+    return { ...atConcentration(base, PARAMS.conc, CONCENTRATION), ...withSurfactant(base, PARAMS.surfactant) };
   }
-  // the value of a row nobody has set: the recipe's, or the style's default
+  // the value of a row nobody has set: the recipe's, or the clock's default
   function unset(key) {
     if (DERIVED.conc.includes(key) || DERIVED.surfactant.includes(key)) return recipe()[key];
     return defaultOf(key);
@@ -125,12 +112,12 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   }
 
   function write(key, value) {             // value in SI
-    if (CLOCK_KEYS.includes(key)) { opts[key] = value; if (applies(key)) onClock(key, value); } else PARAMS[key] = value;
+    if (CLOCK_KEYS.includes(key)) { opts[key] = value; onClock(key, value); } else PARAMS[key] = value;
   }
   function save() {
     try {
       localStorage.removeItem(OLD_STORE);
-      if (wanted !== DEFAULT_STYLE || Object.values(stored.user).some(u => Object.keys(u).length)) localStorage.setItem(STORE, JSON.stringify({ style: wanted, user: stored.user }));
+      if (Object.keys(user).length) localStorage.setItem(STORE, JSON.stringify({ user: { ferrolic: user } }));
       else localStorage.removeItem(STORE);
     } catch { /* storage may be unavailable */ }
   }
@@ -157,9 +144,8 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
       const [f, places] = ON_GRID[key] ?? [1, digits];
       r.output.textContent = `${(v * f).toFixed(places)}${s.unit ? ' ' + s.unit : ''}`;
       r.row.classList.toggle('changed', Math.abs(si(key) - defaultOf(key)) > Math.abs(defaultOf(key)) * 1e-9);
-      if (CLOCK_KEYS.includes(key)) r.input.disabled = freeform || !applies(key);
+      if (CLOCK_KEYS.includes(key)) r.input.disabled = freeform;
     }
-    for (const name in styleButtons) styleButtons[name].setAttribute('aria-pressed', String(name === style));
     const dg = (PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g;
     // the pool's volume: level x width x the depth it fills
     rows.poolHeight.output.textContent = `${(PARAMS.poolHeight * W * POOL_FILL / 1000).toFixed(1)} mL (${PARAMS.poolHeight.toFixed(1)} mm)`;
@@ -177,21 +163,13 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
     if (DERIVED[key]) { for (const k of DERIVED[key]) delete user[k]; follow(); }
     buoyancy(); save(); refresh();
   }
-  // the style's own values (also those without a slider), then what the user has changed in it; the URL wins over both
+  // the clock's own values (also those without a slider), then what the user has changed; the URL wins over both
   function apply() {
-    const preset = STYLES[style];
-    for (const [k, v] of Object.entries(preset.params)) if (!(k in OV) && !(k === 'poleR' && 'POLE_R' in OV) && !(k === 'poleRet' && 'POLE_RET' in OV)) PARAMS[k] = v;
+    for (const [k, v] of Object.entries(STYLE.params)) if (!(k in OV) && !(k === 'poleR' && 'POLE_R' in OV) && !(k === 'poleRet' && 'POLE_RET' in OV)) PARAMS[k] = v;
     for (const k in SPECS) if (!overridden(k)) write(k, k in user ? toSI(k, user[k]) : defaultOf(k));
     for (const k of CLOCK_KEYS) if (overridden(k)) opts[k] = overrides[k];
     follow();
     buoyancy();
-  }
-  function setStyle(name) {
-    if (!Object.hasOwn(STYLES, name) || name === style || !styleOk(name)) return;
-    style = wanted = name;
-    user = stored.user[style];
-    apply(); save(); refresh();
-    onStyle(style);
   }
   function reset(key) {
     for (const k of key ? [key] : Object.keys(SPECS)) { delete user[k]; write(k, defaultOf(k)); if (DERIVED[k]) for (const d of DERIVED[k]) delete user[d]; }
@@ -204,12 +182,6 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   // ---- panel
   const close = el('button', { type: 'button', textContent: 'Close', title: 'Close (Esc)' });
   const body = el('div', { className: 'rows' });
-  const styles = el('fieldset', { className: 'style' }, el('legend', { textContent: 'Style' }));
-  for (const [name, s] of Object.entries(STYLES)) {
-    styles.append(styleButtons[name] = el('button', { type: 'button', id: `style-${name}`, textContent: s.name, onclick: () => setStyle(name), disabled: !styleOk(name) }));
-  }
-  if (!styleOk('spiky')) styles.append(el('p', { textContent: 'Spiky is calibrated for the 19×9 grid only.' }));
-  body.append(styles);
   // the tank build: applied when the slider is let go, by rebuilding the tank
   const depthIn = el('input', { type: 'range', id: 'set-depth', min: DEPTH_SPEC.min, max: DEPTH_SPEC.max, step: DEPTH_SPEC.step, value: DEPTH });
   const depthOut = el('output', { htmlFor: 'set-depth', title: 'Double-click to reset', textContent: `${DEPTH} mm` });
@@ -292,13 +264,12 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   apply(); refresh();
 
   return {
-    specs: SPECS, set, get, reset, toggle, refresh, setStyle,
+    specs: SPECS, set, get, reset, toggle, refresh,
     setResolution(text) { resolution.textContent = `Rendering at ${text}`; },
-    get style() { return style; },
     get open() { return !root.hidden; },
     get options() { return opts; },
     setFreeform(on) { freeform = on; for (const k of CLOCK_KEYS) rows[k].row.closest('fieldset').classList.toggle('off', on); refresh(); },
-    /** the options the running style's transport takes, for a new controller */
-    get clockOptions() { return Object.fromEntries(Object.entries(opts).filter(([k]) => applies(k))); },
+    /** a copy of the controller's options, for a new controller */
+    get clockOptions() { return { ...opts }; },
   };
 }

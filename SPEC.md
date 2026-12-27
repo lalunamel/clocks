@@ -62,10 +62,10 @@ are; at 0.03 the self-field, re-evaluated only every few substeps, pumped them a
 physical lives below 4 cells). `dev/ripple.sh` measures it: high-passed height in moving slugs 350 um rms then, 5 um now.
 It changes only dynamics, so equilibria and volume are untouched.
 
-## Steep surfaces (on in the Ferrolic style, off in Spiky)
-`PARAMS.farField`, set by the style, switches live; `?feedback=far` or `off` forces it for both. Both pipelines are built
-at the start, and off costs nothing. The demos' film, sensing and smoothing scenes have it; magnet shape and front glass,
-set up without it, do not. Dev pages that ask for no style (rosensweig, solver-test) have it off unless the URL asks.
+## Steep surfaces (on in the app; `?feedback=off` for comparisons)
+The clock's parameters set `PARAMS.farField` (`?feedback=far` or `off` forces it in any page). The demos' film, sensing and
+smoothing scenes have it; magnet shape and front glass, set up without it, do not. The solver's base values leave it off, so
+dev pages that do not take the clock's parameters (rosensweig, solver-test) are without it unless the URL asks.
 The self-field takes the fluid's surface charge as M per projected area at height h(x) (vertical magnetisation). Its
 vertical field at x from the charge at x', r apart and D = h(x) - h(x') higher, is exactly proportional to
 D / (r^2 + D^2)^1.5: no small-slope assumption. |k| is its small-D limit D / r^3. The default uses the full form only up
@@ -87,7 +87,7 @@ Flat-layer benchmark (dev/rosensweig, amplitude in mm, rising field; onset 17.24
 The experiment has about 5 mm at 20.1 mT. With it, half the time step or a 0.75x mesh move that point by under
 0.15 mm; the default changes with the mesh (its full kernel reaches 12 cells, fewer mm on a finer grid) and diverges at
 0.75x. At induced 3 both run away. ("far" in the table: with the correction.) In the clock: +0.4 ms of solver time per frame on an M1; Ferrolic looks the same,
-slightly plumper; Spiky (transport calibrated without it) left a cell empty more often, so it does without.
+slightly plumper.
 
 ## Module contracts
 `src/config.js` constants above + physical params object `PARAMS` (mutable, plain numbers).
@@ -123,15 +123,14 @@ excepted); High and Maximum never lower the resolution. Once coils, fluid per ma
 for 1.2 s, the picture is rendered at full resolution with a sub-pixel jitter and averaged over 16 frames, then renewed
 every fourth frame. Frames of a still picture do not count towards the ladder.
 
-## Styles (`src/styles.js`)
-Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical parameters, controller options and the transport.
-`config.PARAMS` holds the Spiky values, so dev pages that do not ask for a style are unchanged.
-* **Ferrolic** (default), after a filmed Ferrolic clock: Ms 9.5 kA/m, sigma 19 mN/m, induced 1.2, pole radius 7 mm with no
-  return ring (a broad field, so neighbouring magnets' blobs join into strokes), pool 8.5 mm, 230 mm^3 per magnet.
-* **Spiky**: the original look and one-blob-per-magnet transport described below.
-`PARAMS.poleR/poleRet` are runtime values; the solver rebuilds its disc table when they change.
+## The clock's parameters (`src/styles.js`)
+`STYLE`, after a filmed Ferrolic clock: physical parameters and controller options that the app and the demos put over the
+solver's base values (`config.PARAMS`, which dev pages that do not ask for them run on). Ms 9.5 kA/m, sigma 19 mN/m,
+induced 1.2, pole radius 7 mm with no return ring (a broad field, so neighbouring magnets' blobs join into strokes), pool
+8.5 mm, 230 mm^3 per magnet. `PARAMS.poleR/poleRet` are runtime values; the solver rebuilds its disc table when they change.
+An earlier second look ("Spiky", one blob per magnet with its own transport) was removed; settings saved for it are ignored.
 
-## Slug transport (`src/slug.js`, `createClock({mode:'slug'})`)
+## Slug transport (`src/slug.js`, `createClock()`)
 * A slug is up to 5 cells' worth of fluid on two neighbouring coils. Every 0.48 s the coil ahead switches to 1.3; the tail is let
   go over 0.75..1 of the step.
 * Planning: the newly lit cells of each digit are cut into unbroken chains (highest first), one slug per chain, routed from
@@ -156,22 +155,15 @@ Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical param
   median stays 183-251 mm^3 for a target of 230, total 0.97-1.25; single cells still reach 800 now and then.
 * Filming it against the reference: `dev/gif-compare.sh name 'every=0.14&t0=2.2&n=15'`; other checks `dev/fer.sh start|change|run`.
 
-## Transport, Spiky style (where the design differs from the text above)
+## Contact line and induced term
 * Contact term: a disjoining pressure on the mobile film, p = A (m/mc) exp(1-m/mc), m = h - h*, A = sigma(1-cos theta)/(e mc),
   mc = `contactM` 80 um, theta 65 deg. The earlier x^2(1-x) form on h*/h peaked below a droplet's Laplace pressure, so drops
   drained into the precursor film.
 * The induced-magnetisation term is gated to where the applied M/Ms at the glass exceeds 0.6..0.85 (a holding coil). Ungated, it
   froze columns into needles in weak far fields and stopped blobs following the next coil.
-* Fluid: rhoCarrier 1050, sigma 0.014, Ms 14 kA/m, H0 100 kA/m, resting pool 8 mm, filmNu 2e-7, wetRef 0.2 mm.
-* Hops are 0.5 s with a near-hard switch (coil slew 80/s; old coil off over 0.04..0.07 of the hop). A slow ramp lets the blob
-  fall; a long overlap tears it in two.
-* Pool draw: a row-8 coil at about 0.2 for 1 s brings up one blob. The current follows the estimated pool level
-  (`DRAW` table in clock.js; recalibrate with `dev/bench.sh draw` after changing H0, poolHeight, contact or densities).
-  A lift goes straight up out of its column: a carrier at full current in row 8 scoops far too much.
-* Held coils run at 0.95, carriers at 1.3. Moves longer than 4 hops are penalised in the assignment (drain and redraw instead).
-* Known limits: 2 mm^3 droplets thin away into a sub-threshold film; some drops stay levitated as needles by the far field of lit
-  coils; repair lifts make some transitions exceed 12 s.
-* Measuring: `dev/bench.sh drop|col|hop|seq|carry|lift|group|start|change` (deterministic, no renderer).
+* Known limits: 2 mm^3 droplets thin away into a sub-threshold film; some drops stay levitated as needles by the far field of
+  lit coils.
+* Measuring: `dev/bench.sh drop|hop|draw|seq|col|probe|group|lift|start|change|run` (deterministic, no renderer).
 
 ## Tank depth (`config.DEPTH`, Settings > Tank; `?depth=`)
 * 4..20 mm between the glasses, default 10. Read once at module load (URL, then `localStorage['ferrofluid.tank']`); the
@@ -206,9 +198,7 @@ Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical param
   The settings show the values for the grid in use; what is stored is the 14 mm value.
 * **Layouts** (`src/layout.js`): 3x5 digits on 19x9, 4x7 on 25x12, 5x9 on 31x15 (the same strokes stretched). Rows from
   `POOLSIDE` down are passed through only. Under 17 columns there is no clock: Clock is disabled.
-* **Spiky is calibrated for 19x9 only.** Its hop transport (and its fluid under slug transport on 25x12) left cells empty or
-  doubled on the finer grids, so there the style choice is disabled and the clock runs Ferrolic. The stored choice is kept.
-* Checks: `dev/clock-test.mjs` runs the slug tests per grid; `dev/bench.sh start|change|run` and `dev/long.html` take
+* Checks: `dev/clock-test.mjs` runs the transport tests per grid; `dev/bench.sh start|change|run` and `dev/long.html` take
   `grid=`. Grids finer than 31x15 were not offered: a pitch much under 8 mm is badly resolved on the 0.42 mm grid.
 
 ## Field view (Field button, key G; off by default; `localStorage 'ferrofluid.field'`, `?field=1`)
@@ -236,8 +226,8 @@ Slug length `span`, fluid per slug `maxClaim`, crossfade `fallFrom` (`fallBy` = 
 shown as ms for a full coil). Extreme values are allowed to spoil the digits; the defaults recover them.
 
 ## Fluid recipe (`src/fluid.js`)
-Concentration (nominal 2.1 vol % Ferrolic, 3.1 Spiky) moves Ms, muR, density and viscosity; surfactant (1 = usual dose)
-moves surface tension and wetting angle. Both are exact at the style defaults. The rows they set can then be changed by
+Concentration (nominal 2.1 vol %) moves Ms, muR, density and viscosity; surfactant (1 = usual dose)
+moves surface tension and wetting angle. Both are exact at the clock's defaults. The rows they set can then be changed by
 hand. `poolHeight` is shown as "Total fluid" and applies on refill.
 
 ## Demos (`demos.html`, `src/demos/`; linked from the settings footer)

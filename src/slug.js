@@ -1,6 +1,6 @@
-// Slug transport (the "Ferrolic" style): the clock moves a few cells' worth of fluid at a time, held by two neighbouring
+// Slug transport: the clock moves a few cells' worth of fluid at a time, held by two neighbouring
 // coils. The slug advances by switching on the coil ahead and then letting go of the tail; coils of the digit that it
-// passes stay on, so the fluid strings out over them. Coil currents only, like clock.js. No GPU, no DOM.
+// passes stay on, so the fluid strings out over them. Coil currents only. No GPU, no DOM.
 import { COLS, ROWS, NMAG, W, SCALE, BLOB_SCALE, DEPTH, POOL_FILL, DRAW_PRIOR, DRAW_GAIN, PARAMS } from './config.js';
 import { BOXES, POOLSIDE, DIGIT_MID, COLON_GAP, cells } from './layout.js';
 import { timeCells } from './clock.js';

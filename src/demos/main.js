@@ -1,7 +1,7 @@
 // The "How it works" page: one tank, one solver, five scenes. Only the chosen demo is simulated, and nothing is while
 // the page or the tank is out of sight.
 import { PARAMS, W, H } from '../config.js';
-import { STYLES } from '../styles.js';
+import { STYLE } from '../styles.js';
 import { createSolver } from '../solver.js';
 import { createRenderer } from '../renderer.js';
 import { SCENES } from './scenes.js';
@@ -93,7 +93,7 @@ function createTimer() {
 }
 
 // ---------------------------------------------------------------- scenes
-const BASE = { ...PARAMS, ...STYLES.ferrolic.params };
+const BASE = { ...PARAMS, ...STYLE.params };
 function start(next, rebuild = true) {
   scene = next; generation++;
   Object.assign(PARAMS, BASE);

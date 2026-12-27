@@ -19,7 +19,7 @@ export async function createSolver(device, opts = {}) {
   const Wb = [2, 3, 4, 5, 6].map(k => tex(NX >> k, NY >> k, 'r32float', 'W' + k));
   const Q = tex(NX >> 1, NY >> 1, 'r32float', 'Q'), AQ = tex(NX >> 1, NY >> 1, 'r32float', 'AQ'), Mid = tex(NX >> 1, NY >> 1, 'rg32float', 'Mid');
   const Cq = tex(NX >> 2, NY >> 2, 'rg32float', 'Cq');      // the steep-surface correction (PARAMS.farField)
-  // (asked at every evaluation: a change of style takes it up or drops it; both pipelines are built at the start)
+  // (asked at every evaluation: the demos switch it between scenes; both pipelines are built at the start)
   const farOn = () => FEEDBACK ? FEEDBACK === 'far' : !!PARAMS.farField;
   let farUsed = false;
   const P = tex(NX, NY, 'r32float', 'P');

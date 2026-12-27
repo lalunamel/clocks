@@ -1,8 +1,8 @@
 // What the two recipe sliders do to the fluid's properties. Pure arithmetic (checked in node).
-// Both are anchored: at the style's own concentration and at surfactant 1 they return the style's values exactly.
+// Both are anchored: at the clock's own concentration and at surfactant 1 they return the style's values exactly.
 
-/** Nominal volume fraction of magnetite in each style's fluid, vol % (Ms / 450 kA/m, magnetite's own saturation). */
-export const CONCENTRATION = { ferrolic: 2.1, spiky: 3.1 };
+/** Nominal volume fraction of magnetite in the clock's fluid, vol % (Ms / 450 kA/m, magnetite's own saturation). */
+export const CONCENTRATION = 2.1;
 const PARTICLE = 5170, BASE_OIL = 850;      // kg/m^3: magnetite, and the oil it is suspended in
 const SHELL = 2.7;                          // the surfactant coat swells a 10 nm particle to about 2.7 times its volume
 /** Rosensweig's form of Einstein's viscosity law for coated particles, relative to the bare oil; phi = magnetite fraction. */

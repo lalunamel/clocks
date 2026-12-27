@@ -9,7 +9,7 @@ import { RING_NOM } from './config.js';
 const [RING_IN, RING_OUT] = RING_NOM;
 // all lengths in mm on the 14 mm grid
 export const SHAPES = {
-  style: { name: 'Style default', tip: 'The magnet the chosen style was designed with: Ferrolic a 7 mm flat rod, Spiky a 6 mm pole in a weak steel cup.' },
+  style: { name: 'Style default', tip: 'The magnet the clock was designed with: a 7 mm flat rod.' },
   rod: { name: 'Plain rod', disc: 5, tip: 'A round iron rod of 5 mm radius, no return ring. Its field spreads far.' },
   pot: { name: 'Steel-cupped', disc: 3.6, ret: 1, noBack: true, tip: 'Pot magnet: all the flux returns through a steel cup round the pole, so the field stays close.' },
   wide: { name: 'Wide flat face', rect: [6.75, 6.75], tip: 'A square pole shoe 13.5 mm across, nearly touching its neighbours.' },

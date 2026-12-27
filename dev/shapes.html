@@ -4,16 +4,16 @@
 <script type=module>
 import { createSolver } from '../src/solver.js';
 import { createRenderer } from '../src/renderer.js';
-import { STYLES } from '../src/styles.js';
+import { STYLE } from '../src/styles.js';
 import { CONCENTRATION, atConcentration, withSurfactant } from '../src/fluid.js';
 import { PARAMS, NMAG, COLS, BLOB_SCALE, magX, magY } from '../src/config.js';
-const q = new URLSearchParams(location.search), style = STYLES[q.get('style') || 'ferrolic'];
+const q = new URLSearchParams(location.search), style = STYLE;
 Object.assign(PARAMS, style.params);
 PARAMS.magShape = q.get('shape') || 'style'; PARAMS.polarity = q.get('pol') || 'alike';
 for (const [k, v] of new URLSearchParams(location.search)) if (k in PARAMS && typeof PARAMS[k] === 'number') PARAMS[k] = +v;
 // ?conc=&surf= the settings' recipe sliders
 const base = { ...PARAMS };
-if (q.has('conc')) Object.assign(PARAMS, atConcentration(base, +q.get('conc'), CONCENTRATION[q.get('style') || 'ferrolic']));
+if (q.has('conc')) Object.assign(PARAMS, atConcentration(base, +q.get('conc'), CONCENTRATION));
 if (q.has('surf')) Object.assign(PARAMS, withSurfactant(base, +q.get('surf')));
 const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
 let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });

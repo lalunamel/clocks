@@ -91,8 +91,6 @@ body.idle #view, body.idle[data-mode="freeform"] #view { cursor: none; }
 #settings fieldset { margin: 0; padding: 4px 12px 8px; border: 0; border-bottom: 1px solid var(--rule); min-width: 0; }
 #settings legend { float: left; width: 100%; padding: 6px 0 4px; letter-spacing: .14em; text-transform: uppercase; }
 #settings fieldset.off { opacity: .4; }
-#settings fieldset.style button { float: left; width: 50%; }
-#settings fieldset.style p { clear: both; margin: 0; padding-top: 6px; font-size: 10px; line-height: 1.4; }
 #settings .choice { clear: both; display: flex; flex-wrap: wrap; align-items: center; padding-top: 6px; }
 #settings .choice span { flex: 1 0 100%; color: var(--dim); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; padding-bottom: 3px; }
 #settings .choice button { flex: 1; padding: 0 2px; }

@@ -15,8 +15,8 @@ export const GLASS_ZONE = Math.min(2, DEPTH * 20 / 100);             // mm below
 export const POOL_SHIFT = DEPTH < 10 ? (10 - DEPTH) * 0.7 : (10 - DEPTH) * 0.15;                    // mm
 export const DRAW_PRIOR = POOL_FILL / (10 - 1.8) * (1 + 0.015 * Math.max(0, DEPTH - 10));
 export const DRAW_GAIN = 1 - 0.025 * Math.max(0, DEPTH - 12);      // and in a very deep one the draws are made gentler
-// The self-field's correction for steep surfaces (SPEC.md, "Steep surfaces") follows PARAMS.farField, which the style sets.
-// ?feedback=far forces it on and ?feedback=off forces it off, whatever the style.
+// The self-field's correction for steep surfaces (SPEC.md, "Steep surfaces") follows PARAMS.farField, which the clock's parameters set (styles.js).
+// ?feedback=far forces it on and ?feedback=off forces it off, in every page.
 export const FEEDBACK = ['far', 'off'].find(v => v === QUERY.get('feedback')) ?? null;
 // Magnet grids over the same panel. A finer grid has geometrically similar magnets: every length of a magnet (pole radius,
 // standoff, return pole, cup ring) is in proportion to the pitch, at the same pole strength (the same iron in saturation).
@@ -60,7 +60,7 @@ export const PARAMS = {
   // recipe (src/fluid.js): vol % magnetite, and surfactant in units of the usual dose. The settings derive Ms, muR, rho,
   // viscosity (conc) and sigma, contact angle (surfactant) from them; the solver reads those, not these.
   conc: 3.1, surfactant: 1,
-  // magnet pole shape and polarity (src/magnets.js); 'style' is the style's own poleR / poleRet
+  // magnet pole shape and polarity (src/magnets.js); 'style' is the parameters' own poleR / poleRet
   magShape: 'style', polarity: 'alike',
   Ms: 14e3, rho: 1210, rhoCarrier: 1050, sigma: 0.014, g: 9.81,
   // solver
@@ -77,7 +77,7 @@ export const PARAMS = {
   wetRef: 2e-4,        // m, mobile thickness above which a face is fully wet
   glassA: 200,          // Pa per mm^2, front-glass penalty
   selfScale: 1,        // diagnostic multiplier on the self field
-  farField: 0,         // 1: the saturated self-field kernel at long range too (on in the Ferrolic style)
+  farField: 0,         // 1: the saturated self-field kernel at long range too (the app turns it on)
   mbFrac: 0.88,        // magnetisation (fraction of Ms) that converts surface charge back into charge height in the near field
   induced: 3.0,         // strength of the induced-magnetisation term (1 = second-order theory for a linear fluid at lambdaC)
   indSat: 6,           // saturation of (|k|h)^2 in that term

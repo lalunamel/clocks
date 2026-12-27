@@ -1,4 +1,4 @@
-// Settled states of the app, saved once per build, style and settings (dev/snapshots, not in git).
+// Settled states of the app, saved once per build and settings (dev/snapshots, not in git).
 // The key is a hash of everything that could change what the fluid or the controller does, so a stale one is never found.
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';

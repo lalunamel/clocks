@@ -5,9 +5,9 @@
 <script type=module>
 import { createSolver } from '../src/solver.js';
 import { createClock } from '../src/clock.js';
-import { STYLES } from '../src/styles.js';
+import { STYLE } from '../src/styles.js';
 import { PARAMS, OV, COLS, ROWS, SCALE, BLOB_SCALE, magX, magY } from '../src/config.js';
-const q = new URLSearchParams(location.search), style = STYLES.ferrolic;
+const q = new URLSearchParams(location.search), style = STYLE;
 for (const k in style.params) if (!(k in OV)) PARAMS[k] = style.params[k];
 const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
 let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });

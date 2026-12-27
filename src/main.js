@@ -4,7 +4,6 @@ import { CLOCKABLE } from './layout.js';
 import { createClock } from './clock.js';
 import { createFreeform, magnetAt } from './freeform.js';
 import { createSettings } from './settings.js';
-import { STYLES } from './styles.js';
 
 const q = new URLSearchParams(location.search);
 const num = (k, d) => { const v = parseFloat(q.get(k)); return Number.isFinite(v) ? v : d; };
@@ -48,8 +47,7 @@ function clockOption(key, v) {
   if (key === 'fallFrom') return { fallFrom: v, fallBy: +(v + 0.4).toFixed(2) };     // the release takes 0.4 of a step
   return { [key]: v * (PER_GRID[key] ?? 1) };
 }
-const newClock = () => createClock({ mode: STYLES[settings.style].clock.mode,
-  ...Object.assign({}, ...Object.entries(settings.clockOptions).map(([k, v]) => clockOption(k, v))), ...CLOCK_OV });
+const newClock = () => createClock({ ...Object.assign({}, ...Object.entries(settings.clockOptions).map(([k, v]) => clockOption(k, v))), ...CLOCK_OV });
 let clock;
 let view = 'clock';          // 'clock' | 'freeform'
 let resume = null;           // {t, coils}: all coils off, a fresh clock in t seconds (coils: what freeform had lit)
@@ -686,15 +684,9 @@ window.app = {
   get mode() { return view; }, get field() { return fieldView; }, get coils() { return freeform.coils; }, get freeform() { return freeform; },
 };
 
-// another style is another way of moving the fluid: start again from the pool
-function setStyle() {
-  ({ volumePerBlob: VOLUME, hopTime: HOP } = settings.options);
-  if (view === 'clock') refill(); else if (resume) resume.coils = null;
-  clock = newClock();
-}
 const settings = createSettings({
-  root: $('settings'), button: $('settingsBtn'), style: q.get('style'), overrides: URL_CLOCK,
-  onClock: setClockOption, onStyle: setStyle, onRefill: refill, onTank: rebuild, onToggle: wake, intensity: fieldView.intensity, onIntensity: v => setField({ intensity: v }),
+  root: $('settings'), button: $('settingsBtn'), overrides: URL_CLOCK,
+  onClock: setClockOption, onRefill: refill, onTank: rebuild, onToggle: wake, intensity: fieldView.intensity, onIntensity: v => setField({ intensity: v }),
   quality: qualityMode, onQuality: setQuality,
 });
 ({ volumePerBlob: VOLUME, hopTime: HOP } = settings.options);

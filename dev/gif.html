@@ -1,14 +1,14 @@
 <!doctype html><meta charset="utf-8"><title>gif</title><style>body{margin:0;background:#000}canvas{display:block}</style><canvas id=out></canvas>
 <!-- The clock filmed like dev/out/gif: deterministic 60 Hz simulation, the real renderer, a frame every `every` s of simulated time,
-     5 to a row. ?time= " 1:12" &t0= first frame &n= frames &every= &w= &h= &yaw= &zoom= &tx= &ty= &style= &instant &from=HH:MM (a change) -->
+     5 to a row. ?time= " 1:12" &t0= first frame &n= frames &every= &w= &h= &yaw= &zoom= &tx= &ty= &instant &from=HH:MM (a change) -->
 <script type=module>
 import { createSolver } from '../src/solver.js';
 import { createRenderer } from '../src/renderer.js';
 import { createClock } from '../src/clock.js';
-import { STYLES, DEFAULT_STYLE } from '../src/styles.js';
+import { STYLE } from '../src/styles.js';
 import { PARAMS, OV, NMAG, COLS, ROWS, SCALE, BLOB_SCALE, magX, magY } from '../src/config.js';
 const q = new URLSearchParams(location.search), num = (k, d) => q.has(k) ? +q.get(k) : d;
-const style = STYLES[q.get('style') || DEFAULT_STYLE];
+const style = STYLE;
 for (const k in style.params) if (!(k in OV) && !(k === 'poleR' && 'POLE_R' in OV) && !(k === 'poleRet' && 'POLE_RET' in OV)) PARAMS[k] = style.params[k];
 const W = num('w', 390), H = num('h', 390), n = num('n', 15), every = num('every', 0.14), t0 = num('t0', 0), per = num('per', 5);
 const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();

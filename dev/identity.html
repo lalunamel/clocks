@@ -1,13 +1,13 @@
 <!doctype html><meta charset="utf-8"><title>identity</title><pre id=o></pre>
 <!-- Bit-exactness of the defaults: a start to 12:34 with no volume feedback (so fully deterministic), then a change to 12:35.
-     window.res = hashes of the whole state texture (h and tilt) and of the applied field. ?spiky &p= solver overrides.
+     window.res = hashes of the whole state texture (h and tilt) and of the applied field. ?p= solver overrides.
      Run before and after a change: equal hashes mean the defaults behave exactly as they did. -->
 <script type=module>
 import { createSolver } from '../src/solver.js';
 import { createClock } from '../src/clock.js';
-import { STYLES } from '../src/styles.js';
+import { STYLE } from '../src/styles.js';
 import { PARAMS, OV, NX, NY } from '../src/config.js';
-const q = new URLSearchParams(location.search), style = STYLES[q.has('spiky') ? 'spiky' : 'ferrolic'];
+const style = STYLE;
 for (const k in style.params) if (!(k in OV)) PARAMS[k] = style.params[k];
 const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
 let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });

@@ -15,10 +15,10 @@
 Exit status is nonzero on a regression against `tools/baseline.json`, a NaN, volume drift over 0.5 %, a console error
 or a new test failure. Results: `dev/out/check/summary.txt`, `sheet.png` (one picture per reading), `results.json`.
 
-`--set` takes `depth`, `grid`, `style`, `p={...}`, `c={...}` and every row of the settings panel by its key
+`--set` takes `depth`, `grid`, `p={...}`, `c={...}` and every row of the settings panel by its key
 (`magShape`, `polarity`, `conc`, `surfactant`, `span`, `slew`, `hopTime`, `poolHeight`, ...), in the panel's units.
 With `--set`, readings are compared with a baseline made with the same `--set`, if there is one.
-`feedback=off` or `far` forces the steep-surface correction off or on (by default Ferrolic has it, Spiky not).
+`feedback=off` turns the steep-surface correction off (the app has it on).
 
 `full` also runs `rosensweig`: the solver against a published experiment on a flat layer (critical field, spike height,
 volume). The whole study is `node dev/rosensweig.mjs 'job=threshold' 'job=curve&induced=1' ...`; set-up, field

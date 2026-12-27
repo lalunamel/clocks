@@ -6,7 +6,7 @@
 // 60 Hz clock, not drawn; T.pass the same without stepping the fluid, for waits on the controls and the view alone. Most
 // blocks run side by side, each in a page of its own; the frame rate checks and render quality follow, with nothing else. Real time is kept where real time is what is tested: frame rates, the panel's idle timer, what
 // the page does when out of sight, and how the picture is refined. Checks that only need some digit to form use the
-// one-digit tank (?tank=digit), with 13 magnets lit, and require every one of them where 2 of 41 short was let by before (Spiky: one of 13 may be thin).
+// one-digit tank (?tank=digit), with 13 magnets lit, and require every one of them where 2 of 41 short was let by before.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -335,34 +335,27 @@ const farOff = await run(FAR);
 check('steep-surface correction on by default, off with ?feedback=off', farOn === true && farOff === false, JSON.stringify({ farOn, farOff }));
 }
 
-async function styles(E) {
+async function saved(E) {
   const { run, check, open, clean, size } = E;
   let r;
   await size(1280, 720);
   await clean();
   await open('?instant&time=12:34');
-// styles: a choice sets the sliders and the transport, survives a reload, and old saved values go to Spiky
-await run(`localStorage.clear(); localStorage.setItem('ferrofluid.settings', '{"sigma":12,"volumePerBlob":200}')`);
-await open('?instant&time=12:34');
-r = await run(`(async () => { const s = app.settings, a = [s.style, s.get('sigma'), app.clock.options.volumePerBlob];
-  document.getElementById('style-spiky').click(); await T.pass(0.3);
-  const b = [s.style, s.get('sigma'), s.get('Ms'), app.clock.options.volumePerBlob, 'maxClaim' in app.clock.options];
-  document.getElementById('defaults').click();
-  return { a, b, c: [s.style, s.get('sigma'), app.clock.options.volumePerBlob] }; })()`);
-check('style choice sets values and transport; reset goes to the style defaults', `${r.a}` === 'ferrolic,19,230' && `${r.b}` === 'spiky,12,14,200,false' && `${r.c}` === 'spiky,14,180', JSON.stringify(r));
-// (the style chosen above is stored: the one-digit tank starts in it, so change there and back to raise it after a change.
-// One of its 13 may be thin: Spiky leaves one so now and then, in either tank. The full tank allowed 2 of 41.)
-await open(`?instant&time=00:08&${ONE}`);
-await run(`(async () => { app.settings.setStyle('ferrolic'); await T.pass(0.3); document.getElementById('style-spiky').click(); await T.pass(0.3); document.getElementById('defaults').click(); })()`);
+// what a user of the removed Spiky style left behind: its choice and settings in storage, and links with ?style=spiky
+const left = JSON.stringify({ style: 'spiky', user: { spiky: { sigma: 12, volumePerBlob: 200 }, ferrolic: { sigma: 17, hopTime: 0.7 } } });
+await run(`localStorage.clear(); localStorage.setItem('ferrofluid.settings.v2', ${JSON.stringify(left)}); localStorage.setItem('ferrofluid.settings', '{"sigma":12}')`);
+await open(`?instant&time=00:08&style=spiky&${ONE}`);
 r = await run(FORMED);
-check('Spiky raises the digits after a change of style', r.formed >= r.of - 1, `${r.formed}/${r.of}`);
-await open('?instant&time=12:34');
-r = await run(`app.settings.style`);
-check('style persists', r === 'spiky', r);
+const got = await run(`({ sigma: app.settings.get('sigma'), Ms: app.settings.get('Ms'), hop: app.clock.options.hopTime, vol: app.clock.options.volumePerBlob,
+  picker: !!document.querySelector('#settings fieldset.style, #style-spiky') })`);
+const kept = await run(`(() => { app.settings.set('drag', 20); return JSON.parse(localStorage.getItem('ferrofluid.settings.v2')); })()`);
+check('saved Spiky settings and ?style=spiky give the normal clock; Ferrolic settings survive', r.formed === r.of && !r.stats.nan && got.sigma === 17 && got.Ms === 9.5 && got.hop === 0.7 && got.vol === 230 && !got.picker
+  && JSON.stringify(kept) === '{"user":{"ferrolic":{"sigma":17,"hopTime":0.7,"drag":20}}}', `${r.formed}/${r.of} ${JSON.stringify(got)} ${JSON.stringify(kept)}`);
+await run('localStorage.clear()');
 await open(`?instant&time=00:08&${ONE}`);
-await run(`(async () => { app.setMode('freeform'); app.settings.setStyle('ferrolic'); await T.warp(0.5); app.setMode('clock'); })()`);
+await run(`(async () => { app.setMode('freeform'); app.settings.set('sigma', 17); app.settings.reset(); await T.warp(0.5); app.setMode('clock'); })()`);
 r = await run(FORMED);
-check('change of style in freeform, then back to the clock', r.formed === r.of && !r.stats.nan, `${r.formed}/${r.of}`);
+check('reset to defaults in freeform, then back to the clock', r.formed === r.of && !r.stats.nan, `${r.formed}/${r.of}`);
 await run('localStorage.clear()');
 await open('?instant&time=12:34');
 
@@ -385,7 +378,7 @@ async function tank(E) {
   await clean();
 await size(1280, 720);
 const tank = () => run(`(async () => { const c = await import('/src/config.js');
-  return { grid: c.GRID, depth: c.DEPTH, mode: app.mode, style: app.settings.style, time: app.clock.state.time, open: app.settings.open,
+  return { grid: c.GRID, depth: c.DEPTH, mode: app.mode, time: app.clock.state.time, open: app.settings.open,
     disabled: document.getElementById('modeClock').disabled, stored: localStorage.getItem('ferrofluid.tank') }; })()`);
 for (const [grid, cols, rows, pitch] of [['13x6', 13, 6, 20], ['19x9', 19, 9, 14], ['25x12', 25, 12, 10.5], ['31x15', 31, 15, 8.6]]) {
   await run('localStorage.clear(); sessionStorage.clear()');
@@ -410,8 +403,8 @@ r = await tank();
 check('choosing a grid rebuilds the tank and keeps mode, time and panel', r.grid === '25x12' && r.mode === 'clock' && r.time === '09:41' && r.open, JSON.stringify(r));
 r = await run(FORMED);
 check('25x12 raises the digits', r.formed >= r.of - 2 && !r.stats.nan, `${r.formed}/${r.of}`);
-r = await run(`({ spiky: document.getElementById('style-spiky').disabled, out: document.querySelector('output[for="set-volumePerBlob"]').textContent })`);
-check('finer grid: Spiky off, fluid per magnet shown for this grid', r.spiky && r.out === '162 mm³', JSON.stringify(r));
+r = await run(`document.querySelector('output[for="set-volumePerBlob"]').textContent`);
+check('finer grid: fluid per magnet shown for this grid', r === '162 mm³', r);
 await reloaded(`document.getElementById('grid-13x6').click()`);
 r = await tank();
 check('13x6 has no clock: freeform, Clock disabled', r.grid === '13x6' && r.mode === 'freeform' && r.disabled, JSON.stringify(r));
@@ -491,7 +484,7 @@ await open(`?instant&time=00:08&${ONE}`);
 r = await run(`({ shape: app.settings.get('magShape'), pol: app.settings.get('polarity') })`);
 check('magnet shape persists', r.shape === 'ring' && r.pol === 'alternate', JSON.stringify(r));
 r = await run(`(async () => { await T.warp(2); app.settings.reset(); app.setTime('15:08'); return [app.settings.get('magShape'), app.settings.get('polarity'), localStorage.getItem('ferrofluid.settings.v2')]; })()`);
-check('reset restores the style magnets', `${r}` === 'style,alike,', JSON.stringify(r));
+check('reset restores the default magnets', `${r}` === 'style,alike,', JSON.stringify(r));
 r = await run(FORMED);
 check('the clock recovers once the default magnets are back', r.formed === r.of && !r.stats.nan, `${r.formed}/${r.of}`);
 for (const bad of ['{"user":{"ferrolic":{"magShape":"__proto__","polarity":7}}}', '{"user":{"ferrolic":{"magShape":"toString"}}}']) {
@@ -516,16 +509,13 @@ r = await run(`(async () => { const s = app.settings, o = () => app.clock.option
 check('movement sliders reach the controller and reset to the defaults exactly', `${r.a}` === '2,5,0.75,1.15,0,40,32.5' && `${r.b}` === '3,2,1.2,1.6,1,8.667' && `${r.c}` === '2,5,0.75,1.15,0,40,0.48' && !r.nan, JSON.stringify(r));
 r = await run(FORMED);
 check('the clock recovers after the movement settings are put back', r.formed === r.of && !r.stats.nan, `${r.formed}/${r.of}`);
-r = await run(`(async () => { app.settings.setStyle('spiky'); const off = document.getElementById('set-span').disabled, has = 'span' in app.clock.options; app.settings.setStyle('ferrolic');
-  return { off, has, on: !document.getElementById('set-span').disabled, span: app.clock.options.span }; })()`);
-check('slug movement rows are off in Spiky', r.off && !r.has && r.on && r.span === 2, JSON.stringify(r));
 await run('localStorage.clear(); sessionStorage.clear()');
 
 // ---------------------------------------------------------------- fluid recipe
 await open('?instant&time=12:34');
 const recipe = `(async () => { const P = (await import('/src/config.js')).PARAMS; return [P.conc, P.surfactant, P.Ms, P.muR, P.rho, P.nu, P.filmNu, P.sigma, P.contactAngle, P.poolHeight]; })()`;
 const dflt = await run(recipe);
-check('default fluid is exactly the style\u2019s', `${dflt}` === '2.1,1,9500,2.5,1210,0.00002,2e-7,0.019,65,8.5', `${dflt}`);
+check('default fluid is exactly the clock\u2019s', `${dflt}` === '2.1,1,9500,2.5,1210,0.00002,2e-7,0.019,65,8.5', `${dflt}`);
 r = await run(`(async () => { const s = app.settings; s.set('conc', 4); const a = [s.get('Ms'), s.get('muR'), s.get('rho'), s.get('nu')];
   const out = document.querySelector('output[for="set-Ms"]').textContent;
   s.set('Ms', 12); s.set('surfactant', 3); const b = [s.get('Ms'), s.get('sigma'), s.get('contactAngle')];
@@ -705,7 +695,7 @@ await shot('ui-field.png');
 // side by side, in lanes; then, with every other page closed or stopped, the frame rate checks and the render quality.
 const LANES = [
   [['settings', settings], ['settings', phone], ['field', field]],
-  [['settings', styles]],
+  [['settings', saved]],
   [['tank', tank]],
   [['freeform', freeform], ['quality', qualityChoice]],
   [['settings', magnets], ['mouse', mouse]],

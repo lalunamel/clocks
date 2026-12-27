@@ -47,7 +47,6 @@ export const FULL = {
   },
   'depth-4': build({ depth: '4' }),
   'depth-20': build({ depth: '20' }),
-  spiky: build({ style: 'spiky' }),
   ...Object.fromEntries(SHAPES.map(s => [`magnet-${s}`, freeform('freeform', { magShape: s })])),
   'magnet-alternate': freeform('freeform', { polarity: 'alternate' }),
   'move-sharp': extreme({ hopTime: 0.3, slew: 5, span: 1, fallFrom: 0, maxClaim: 1 }),

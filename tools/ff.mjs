@@ -4,7 +4,7 @@
 //   node tools/ff.mjs --set tank=digit --digits 1,2 --sets 'drag=15;drag=25;p.indSat=4;c.settleTime=2'
 // --sets runs parameter sets one after another in one page, each from the app's defaults (plus --set) and a refilled tank:
 // settings by their keys (in the panel's units), p.name for a solver parameter (src/config.js PARAMS), c.name for a
-// controller option. Build options (tank, depth, grid, style) go in --set: they are fixed for the page. --out f.png with
+// controller option. Build options (tank, depth, grid) go in --set: they are fixed for the page. --out f.png with
 // several sets writes f-1.png, f-2.png, ...
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 import { connect } from './harness/daemon-client.mjs';

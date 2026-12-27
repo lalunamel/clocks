@@ -2,12 +2,11 @@
 // ctx (made by main.js): {solver, renderer, restart(), setText(dt, dd), chart, toggle, segmented, select, range, legend}
 import { PARAMS, NX, NY, DX, W, H, NMAG, COLS, DEPTH, magX, magY } from '../config.js';
 import { createClock } from '../clock.js';
-import { STYLES } from '../styles.js';
+import { STYLE } from '../styles.js';
 import { SHAPES } from '../magnets.js';
 import { BOXES } from '../layout.js';
 import { CONCENTRATION, atConcentration } from '../fluid.js';
 
-const STYLE = STYLES.ferrolic;
 const one = (row, col, v = 1) => { const c = new Float32Array(NMAG); c[row * COLS + col] = v; return c; };
 const blobAt = (row, col, volume) => ({ x: magX(col), y: magY(row), volume });
 
@@ -182,7 +181,7 @@ const glass = {
   },
   setup(ctx) {
     const base = { ...PARAMS };
-    Object.assign(PARAMS, atConcentration(base, GLASS.conc, CONCENTRATION.ferrolic));
+    Object.assign(PARAMS, atConcentration(base, GLASS.conc, CONCENTRATION));
     PARAMS.glassA = glass.state.stiffness;
     PARAMS.farField = 0;      // (a 6 % fluid, set up without the clock's steep-surface correction)
     ctx.solver.reset([blobAt(GLASS.row, GLASS.col, GLASS.volume)]);

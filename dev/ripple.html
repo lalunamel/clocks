@@ -1,13 +1,13 @@
 <!doctype html><meta charset="utf-8"><title>ripple</title><canvas id=cv></canvas>
 <!-- Grid-scale ripple of the simulated height: Ferrolic start to 12:34. r = (4th differences in x and y)/16, which passes a
      2-cell wave fully, a 4-cell one at 1/4 and a 10-cell one at 1 %. rms over fluid at least 4 cells inside a blob, at the
-     times ?t=[s,...] (slugs are moving at 2..5 s, all is settled by 12 s). &p= solver overrides. ?spiky &instant -->
+     times ?t=[s,...] (slugs are moving at 2..5 s, all is settled by 12 s). &p= solver overrides. &instant -->
 <script type=module>
 import { createSolver } from '../src/solver.js';
 import { createClock } from '../src/clock.js';
-import { STYLES } from '../src/styles.js';
+import { STYLE } from '../src/styles.js';
 import { PARAMS, OV, NX, NY, COLS, magX, magY } from '../src/config.js';
-const q = new URLSearchParams(location.search), style = STYLES[q.has('spiky') ? 'spiky' : 'ferrolic'];
+const q = new URLSearchParams(location.search), style = STYLE;
 for (const k in style.params) if (!(k in OV) && !(k === 'poleR' && 'POLE_R' in OV) && !(k === 'poleRet' && 'POLE_RET' in OV)) PARAMS[k] = style.params[k];
 const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
 let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });
