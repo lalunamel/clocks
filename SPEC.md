@@ -178,6 +178,7 @@ An earlier second look ("Spiky", one blob per magnet with its own transport) was
 * Known limits: 2 mm^3 droplets thin away into a sub-threshold film; some drops stay levitated as needles by the far field of
   lit coils.
 * Measuring: `dev/bench.sh drop|hop|draw|seq|col|probe|group|lift|start|change|run` (deterministic, no renderer).
+  A lone colon dot over 1.8 magnets' fluid is still let down whatever the total (`fatDot`): at 31x15 it stood at 370 mm^3 for 130.
 
 ## Tank depth (`config.DEPTH`, Settings > Tank; `?depth=`)
 * 4..20 mm between the glasses, default 10. Read once at module load (URL, then `localStorage['ferrofluid.tank']`); the
