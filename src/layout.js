@@ -1,5 +1,5 @@
 // Where the digits go on the magnet grid in use. Pure data: no DOM, no GPU.
-import { COLS, GRID, SCALE } from './config.js';
+import { COLS, GRID, SCALE, TANK } from './config.js';
 
 const FONT35 = [
   '111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001',
@@ -24,13 +24,15 @@ const LAYOUTS = {
   '31x15': { w: 5, h: 9, cols: [3, 9, 17, 23], colon: 15, colonRows: [3, 7] },
 };
 export const CLOCKABLE = Object.hasOwn(LAYOUTS, GRID);      // digits need 17 columns
-const L = LAYOUTS[GRID] ?? LAYOUTS['19x9'];
+const FULL = LAYOUTS[GRID] ?? LAYOUTS['19x9'];
+// the one-digit tank has the one digit, a column in from the wall, and no colon
+const L = TANK === 'digit' ? { ...FULL, cols: [1], colon: null } : FULL;
 
 export const FONT = L.w === 3 ? FONT35 : stretch(L.w, L.h), FONT_W = L.w, DIGIT_TOP = 1;
 export const DIGIT_COL = L.cols, DIGIT_MID = DIGIT_TOP + (L.h - 1) / 2;
-export const COLON = L.colonRows.map(r => r * COLS + L.colon), COLON_GAP = L.colonRows[1] - L.colonRows[0];
+export const COLON = L.colon === null ? [] : L.colonRows.map(r => r * COLS + L.colon), COLON_GAP = L.colonRows[1] - L.colonRows[0];
 // the digits and the colon, as column spans
-export const BOXES = CLOCKABLE ? [0, 1, -1, 2, 3].map(d => d < 0 ? [L.colon, L.colon] : [L.cols[d], L.cols[d] + L.w - 1]) : [];
+export const BOXES = !CLOCKABLE ? [] : (TANK === 'digit' ? [0] : [0, 1, -1, 2, 3]).map(d => d < 0 ? [L.colon, L.colon] : [L.cols[d], L.cols[d] + L.w - 1]);
 // Rows from here down are too near the pool to work in: a strong coil there pumps fluid up out of it.
 export const POOLSIDE = DIGIT_TOP + L.h;
 // rows (or columns) that span the distance one does on the 14 mm grid

@@ -1,5 +1,3 @@
-export const NX = 640, NY = 320, DX = 0.42;           // sim grid, mm per cell
-export const W = NX * DX, H = NY * DX;                // panel size, mm
 const QUERY = new URLSearchParams(globalThis.location?.search ?? '');
 // The tank build is read once, when this module loads (URL, then storage); changing it reloads the page. Anything bad
 // falls back to the default. (Node has no location: the tests get the defaults.)
@@ -27,7 +25,16 @@ export const GRIDS = {
 export const DEFAULT_GRID = '19x9';
 export const gridOk = g => typeof g === 'string' && Object.hasOwn(GRIDS, g);
 export const GRID = [QUERY.get('grid'), stored.grid].find(gridOk) ?? DEFAULT_GRID;
-export const { cols: COLS, rows: ROWS, pitch: PITCH } = GRIDS[GRID];
+// ?tank=digit: the one-digit test tank (dev/README.md, "The one-digit tank"): one digit and a column of magnets either
+// side of it, over the same cells, magnets, depth and resting pool level. For experiments; the app does not offer it. It
+// needs a grid with digits. Its width, 192 cells, is a multiple of 64 like the full tank's, so that the 8 cell tiles (and
+// their 2 x 2 groups) and all six levels of the self-field's pyramid come out in whole cells.
+export const TANK = QUERY.get('tank') === 'digit' && GRID !== '13x6' ? 'digit' : 'full';
+export const NX = TANK === 'digit' ? 192 : 640, NY = 320, DX = 0.42;     // sim grid, mm per cell
+export const W = NX * DX, H = NY * DX;                // panel size, mm
+const DIGIT_COLS = { '19x9': 5, '25x12': 6, '31x15': 7 };       // the digit's width in magnets, plus 2
+export const COLS = TANK === 'digit' ? DIGIT_COLS[GRID] : GRIDS[GRID].cols;
+export const { rows: ROWS, pitch: PITCH } = GRIDS[GRID];
 export const NMAG = COLS * ROWS, SCALE = PITCH / 14;     // magnet size relative to the 14 mm grid
 // Fluid per magnet goes with the magnet's area, times `fill`: surface tension does not shrink with the magnets, and on the
 // finer grids thinner strokes beaded and broke (within half a minute), so they are given fatter ones.

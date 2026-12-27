@@ -1,7 +1,7 @@
 // WGSL for the ferrofluid solver. Internal units are SI (h in metres). Texel (i,j): j=0 is the top row, v is +j (downward).
 import { NX, NY, DEPTH, COLS, ROWS, PITCH, SCALE, POLE_Z_NOM, POLE_BACK_NOM } from '../config.js';
 import { RECT } from '../magnets.js';
-export const COARSE = 4, CNX = 160, CNY = 80;
+export const COARSE = 4, CNX = NX / COARSE, CNY = NY / COARSE;
 export const ZS = [0, 2, 4, 7]; // mm: heights at which the applied field is sampled, then fitted by a cubic in h
 
 export const UNIFORMS = ['nx','ny','dx','dt', 'rho','sigma','drhog','selfK', 'hstar','contactC','glassH','glassA',

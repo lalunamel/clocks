@@ -3,7 +3,7 @@ import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath }
 
 const PAGE_JS = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'page.js'), 'utf8');
 export const DEFAULT_STYLE = 'ferrolic';
-const QUERY_KEYS = ['depth', 'grid', 'style', 'mode', 'p', 'c', 'vol', 'hop', 'time', 'h', 'yaw', 'pitch', 'zoom', 'xray', 'field', 'rest'];
+const QUERY_KEYS = ['depth', 'grid', 'tank', 'style', 'mode', 'p', 'c', 'vol', 'hop', 'time', 'h', 'yaw', 'pitch', 'zoom', 'xray', 'field', 'rest'];
 
 /** 'depth=20&grid=31x15&magShape=pot' -> object */
 export const parseSet = s => Object.fromEntries(new URLSearchParams(s ?? ''));
@@ -36,7 +36,7 @@ export async function openApp(cdp, server, { set = {}, time = '12:34', width = 9
       const got = await page.eval(`app.settings.get(${JSON.stringify(k)}) ?? null`);
       if (got !== v && !(typeof v === 'number' && Math.abs(got - v) < 1e-6)) throw new Error(`setting ${k}=${v} was not taken (the app has ${got}): unknown name or out of range`);
     }
-    for (const k of ['depth', 'grid']) {
+    for (const k of ['depth', 'grid', 'tank']) {
       if (!(k in query)) continue;
       const got = await page.eval(`(async () => String((await import('/src/config.js')).${k.toUpperCase()}))()`);
       if (got !== query[k]) throw new Error(`${k}=${query[k]} was not taken (the app has ${got})`);

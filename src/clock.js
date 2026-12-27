@@ -39,10 +39,11 @@ export function drawCurrent(level) {
 export function timeCells(str) {
   const m = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(str);
   if (!m) throw new Error(`bad time "${str}"`);
-  const digits = m[1].padStart(2, ' ') + m[2];
+  // (the one-digit tank has one place for a digit: it shows the last of the four, the minutes' units)
+  const digits = (m[1].padStart(2, ' ') + m[2]).slice(4 - DIGIT_COL.length);
   if (!CLOCKABLE) throw new Error('this magnet grid is too narrow for digits');
   const out = new Set(COLON);
-  for (let d = 0; d < 4; d++) {
+  for (let d = 0; d < DIGIT_COL.length; d++) {
     if (digits[d] === ' ') continue;
     const g = FONT[+digits[d]];
     for (let k = 0; k < g.length; k++) if (g[k] === '1') out.add((DIGIT_TOP + ((k / FONT_W) | 0)) * COLS + DIGIT_COL[d] + (k % FONT_W));

@@ -47,8 +47,8 @@ async function runScenario(cdp, name, fn, jitterSeed) {
       await page.eval('__ff.timing = true');
       return page;
     },
-    async settled(set, { silent = false } = {}) {
-      const opts = { set: { ...set, ...overrides }, jitterSeed };
+    async settled(set, { silent = false, time } = {}) {
+      const opts = { set: { ...set, ...overrides }, jitterSeed, ...(time && { time }) };
       const { page, start, cached } = await openSettled(cdp, server, root, opts, { fresh: flag('fresh') });
       if (jitterSeed) jittered.add(path.join(root, 'dev/snapshots', keyFor(root, opts) + '.snap'));
       pages.push(page); page.vol0 = start.vol0;

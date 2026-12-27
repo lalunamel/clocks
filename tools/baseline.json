@@ -3990,6 +3990,303 @@
      4.14
     ]
    }
+  },
+  "tank1/start": {
+   "m": {
+    "vol0": 5554.470189571381,
+    "settle": 5.75,
+    "simulated": 9.75,
+    "settled": true,
+    "roughMoving": 11.729500672464003,
+    "lit": 8,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "blobMin": 144.25775146484375,
+    "blobMed": 206.09768676757812,
+    "blobMax": 264.3040466308594,
+    "roughness": 7.853187702624659,
+    "volume": 5554.473874747404,
+    "maxH": 8.879088796675205,
+    "nan": false,
+    "stepMs": 1.880887,
+    "drift": 0.00006634613018974278,
+    "renderMs": 2.0750000004967055,
+    "problems": []
+   },
+   "tol": {
+    "missing": 0,
+    "bad": 0,
+    "strays": 0,
+    "strayVolume": 0,
+    "blobMin": 0.476,
+    "blobMed": 0.213,
+    "blobMax": 0.658,
+    "drift": 0,
+    "roughness": 0.171,
+    "roughMoving": 0,
+    "settle": 0,
+    "stepMs": 0.063,
+    "renderMs": 1.012
+   },
+   "spread": {
+    "missing": [
+     0,
+     0
+    ],
+    "bad": [
+     0,
+     0
+    ],
+    "strays": [
+     0,
+     0
+    ],
+    "strayVolume": [
+     0,
+     0
+    ],
+    "blobMin": [
+     144.26,
+     144.57
+    ],
+    "blobMed": [
+     205.96,
+     206.19
+    ],
+    "blobMax": [
+     263.87,
+     264.3
+    ],
+    "drift": [
+     0,
+     0
+    ],
+    "roughness": [
+     7.74,
+     7.85
+    ],
+    "roughMoving": [
+     11.73,
+     11.73
+    ],
+    "settle": [
+     5.75,
+     5.75
+    ],
+    "stepMs": [
+     1.87,
+     1.92
+    ],
+    "renderMs": [
+     1.4,
+     2.08
+    ]
+   }
+  },
+  "tank1/2": {
+   "m": {
+    "settle": 19.25,
+    "simulated": 23.25,
+    "settled": true,
+    "roughMoving": 8.960969442646942,
+    "lit": 11,
+    "target": 230,
+    "missing": [
+     "1.1"
+    ],
+    "thin": [
+     "1.2",
+     "1.3",
+     "2.3",
+     "3.2"
+    ],
+    "strays": 1,
+    "strayVolume": 8.33488662586212,
+    "blobMin": 89.29722595214844,
+    "blobMed": 144.73719787597656,
+    "blobMax": 197.5773162841797,
+    "roughness": 8.571504735377404,
+    "volume": 5554.469335128658,
+    "maxH": 8.882633410394192,
+    "nan": false,
+    "stepMs": 2.28859,
+    "drift": -0.00001538297431658009,
+    "renderMs": 1.4333333348234494,
+    "problems": []
+   },
+   "tol": {
+    "missing": 0,
+    "bad": 0,
+    "strays": 1.5,
+    "strayVolume": 10.503,
+    "blobMin": 1.671,
+    "blobMed": 0.638,
+    "blobMax": 1.131,
+    "drift": 0,
+    "roughness": 0.194,
+    "roughMoving": 0.526,
+    "settle": 0,
+    "stepMs": 0.059,
+    "renderMs": 0.05
+   },
+   "spread": {
+    "missing": [
+     1,
+     1
+    ],
+    "bad": [
+     5,
+     5
+    ],
+    "strays": [
+     1,
+     2
+    ],
+    "strayVolume": [
+     7.88,
+     15.34
+    ],
+    "blobMin": [
+     88.18,
+     89.3
+    ],
+    "blobMed": [
+     144.31,
+     145
+    ],
+    "blobMax": [
+     196.82,
+     197.58
+    ],
+    "drift": [
+     0,
+     0
+    ],
+    "roughness": [
+     8.44,
+     8.57
+    ],
+    "roughMoving": [
+     8.61,
+     8.96
+    ],
+    "settle": [
+     19.25,
+     19.25
+    ],
+    "stepMs": [
+     2.29,
+     2.33
+    ],
+    "renderMs": [
+     1.4,
+     1.43
+    ]
+   }
+  },
+  "tank1/8": {
+   "m": {
+    "settle": 21.75,
+    "simulated": 25.75,
+    "settled": true,
+    "roughMoving": 10.954136107425487,
+    "lit": 13,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.1",
+     "1.2",
+     "1.3",
+     "2.1",
+     "2.3",
+     "3.2"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "blobMin": 113.53451538085938,
+    "blobMed": 161.6181182861328,
+    "blobMax": 201.82151794433594,
+    "roughness": 9.76292684388933,
+    "volume": 5554.4688947773075,
+    "maxH": 8.811119943857193,
+    "nan": false,
+    "stepMs": 2.364214,
+    "drift": -0.000023310847463431372,
+    "renderMs": 1.4666666661699612,
+    "problems": []
+   },
+   "tol": {
+    "missing": 0,
+    "bad": 9,
+    "strays": 0,
+    "strayVolume": 0,
+    "blobMin": 132.234,
+    "blobMed": 145.785,
+    "blobMax": 155.873,
+    "drift": 0,
+    "roughness": 0.166,
+    "roughMoving": 4.186,
+    "settle": 2.25,
+    "stepMs": 0.094,
+    "renderMs": 0.063
+   },
+   "spread": {
+    "missing": [
+     0,
+     0
+    ],
+    "bad": [
+     0,
+     6
+    ],
+    "strays": [
+     0,
+     0
+    ],
+    "strayVolume": [
+     0,
+     0
+    ],
+    "blobMin": [
+     113.53,
+     201.69
+    ],
+    "blobMed": [
+     161.62,
+     258.81
+    ],
+    "blobMax": [
+     201.82,
+     305.74
+    ],
+    "drift": [
+     0,
+     0
+    ],
+    "roughness": [
+     9.76,
+     9.87
+    ],
+    "roughMoving": [
+     10.06,
+     13.75
+    ],
+    "settle": [
+     21,
+     23.25
+    ],
+    "stepMs": [
+     2.36,
+     2.43
+    ],
+    "renderMs": [
+     1.47,
+     1.51
+    ]
+   }
   }
  },
  "tests": {

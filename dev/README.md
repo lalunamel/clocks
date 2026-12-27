@@ -35,6 +35,36 @@ solver-test cases c, f and g fail today. They are listed as KNOWN FAILURE, never
   page or checkout needs nothing special: each job serves its own checkout on a port in 8900-8999.
 - To use the harness from another script: `tools/harness/` `connect()`, `serve()`, `openSettled()`.
 
+## The one-digit tank
+
+`?tank=digit` builds a small tank: one digit, a column of magnets either side of it (5 x 9 on the 19x9 grid), 192 x 320
+cells (80.6 mm wide). Cells, time step, magnets, depth and resting pool level are the full tank's, and the wall is 26 mm
+from the digit's outer magnets (the full tank's end digits: 22 mm). It is a build option like depth and grid (19x9,
+25x12, 31x15), not offered in the app. It shows the last digit of the time: `00:08` is an 8, through the slug controller.
+It runs about 3.4 times as fast as the full tank (6.7 against 2 simulated s per wall s): it is 3.3 times narrower.
+
+    node tools/check.mjs --only tank1                     # forms 1, changes to 2, then 8
+    node tools/ff.mjs --set tank=digit --digits 1,2,8 --sets 'drag=15;drag=25;p.indSat=4;c.settleTime=2'
+    node dev/remnants.mjs name 'tank=digit' 40            # stuck fluid
+    node dev/tank-compare.mjs 3                           # is it still like the full tank? (about 3 minutes)
+
+Use it for: stuck fluid, the sway after a change, slug transport within a digit, the fluid recipe, magnet shapes, solver
+changes. Then confirm what you found in the full tank.
+
+Do **not** use it for: anything between digits (a neighbour's far field, the colon, fluid wandering between digits,
+freeform patterns wider than one digit), pool-wide flow and sloshing, how four digits share the pool, the controller's
+learning over many draws, or the full clock's frame rate and GPU time.
+
+How alike (3 runs each, 1 -> 2 -> 8): blob volumes, thin cells, roughness, fluid left in unlit cells, slug times and the
+sway from 2 s on are mostly within the spread of the full tank's own digit places. Differences:
+- After forming, the pool stands a little higher (one digit takes less than four per mm of width; up to 0.4 mm of mean
+  height after a 2). `--set poolHeight=7.9` for this tank alone matches the full face's level better.
+- In the first second after a change to 2, the frozen sway is outside the full spread in some runs (sideways often less,
+  up and down up to twice as much).
+- A small tank's run is one sample: it has one digit place where the full tank has four, and jittered runs of it often
+  come out almost alike. Thin and missing cells in particular flip with timing. Compare parameter sets over several
+  changes, not one.
+
 ## Looking at particular things
 
     node dev/remnants.mjs name 'conc=1' 8     # fluid left standing where no coil is lit, over many changes

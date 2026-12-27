@@ -19,6 +19,13 @@ const extreme = set => async t => {
 };
 const build = set => async t => { const page = await t.settled(set); await t.change(page, 'change', '12:35'); };
 
+// the one-digit tank (?tank=digit): 1, then 2, then 8, through the slug controller
+const oneDigit = async t => {
+  const page = await t.settled({ tank: 'digit' }, { time: '00:01' });
+  await t.change(page, '2', '00:02', { max: 40 });
+  await t.change(page, '8', '00:08', { max: 40 });
+};
+
 const SHAPES = ['style', 'rod', 'pot', 'wide', 'tip', 'ring', 'barH', 'barV'];
 
 export const QUICK = {
@@ -28,6 +35,7 @@ export const QUICK = {
 };
 export const FULL = {
   default: QUICK.default,
+  tank1: oneDigit,
   'grid-25x12': build({ grid: '25x12' }),
   'grid-31x15': build({ grid: '31x15' }),
   'grid-13x6': async t => {
