@@ -87,7 +87,7 @@ function readStore() {
  * onClock(key, value) applies a controller option; onStyle(name) a change of style; onRefill() refills the tank;
  * onTank({depth} or {grid}) rebuilds the tank (the page reloads).
  */
-export function createSettings({ root, button, style: urlStyle, overrides = {}, onClock, onStyle, onRefill, onTank, onToggle, intensity, onIntensity }) {
+export function createSettings({ root, button, style: urlStyle, overrides = {}, onClock, onStyle, onRefill, onTank, onToggle, intensity, onIntensity, quality, onQuality }) {
   const stored = readStore();
   // the Spiky transport (a blob per magnet) fails on the finer grids: there the clock runs Ferrolic, whatever is stored
   const styleOk = name => name === DEFAULT_STYLE || GRID === DEFAULT_GRID || !CLOCKABLE;
@@ -257,8 +257,22 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
   const viewIn = el('input', { type: 'range', id: 'set-field', min: 0.2, max: 1.2, step: 0.05, value: intensity });
   const viewOut = el('output', { htmlFor: 'set-field', textContent: `${Math.round(intensity * 100)}%` });
   viewIn.oninput = () => { viewOut.textContent = `${Math.round(viewIn.value * 100)}%`; onIntensity(+viewIn.value); };
+  const qualityButtons = {}, resolution = el('p', { id: 'resolution' });
+  const qualitySet = el('div', { className: 'choice' }, el('span', { textContent: 'Render quality' }));
+  for (const [name, label, tip] of [
+    ['auto', 'Auto', 'Keeps 60 frames a second: lowers effects and then, while things move, resolution. A still picture is always refined.'],
+    ['high', 'High', 'Always the display\u2019s resolution. Effects may be reduced; frames may drop.'],
+    ['max', 'Maximum', 'Display resolution and every effect, whatever the frame rate.']]) {
+    qualitySet.append(qualityButtons[name] = el('button', { type: 'button', id: `quality-${name}`, textContent: label, title: tip, onclick: () => {
+      onQuality(name);
+      for (const k in qualityButtons) qualityButtons[k].setAttribute('aria-pressed', String(k === name));
+    } }));
+    qualityButtons[name].setAttribute('aria-pressed', String(name === quality));
+  }
+  qualitySet.append(resolution);
   body.append(el('fieldset', { className: 'view' }, el('legend', { textContent: 'View' }),
-    el('div', { className: 'row', title: 'Strength of the magnetic field view (G)' }, el('label', { htmlFor: 'set-field', textContent: 'Field view intensity' }), viewOut, viewIn)));
+    el('div', { className: 'row', title: 'Strength of the magnetic field view (G)' }, el('label', { htmlFor: 'set-field', textContent: 'Field view intensity' }), viewOut, viewIn),
+    qualitySet));
   const lambda = el('output', { id: 'lambdaC' }), mc = el('output', { id: 'critM' });
   const derived = el('dl', { title: 'Rosensweig instability threshold of a deep layer, with buoyancy-reduced gravity' },
     el('dt', {}, 'Critical spike spacing ', el('span', { textContent: 'λc' })), el('dd', {}, lambda),
@@ -279,6 +293,7 @@ export function createSettings({ root, button, style: urlStyle, overrides = {}, 
 
   return {
     specs: SPECS, set, get, reset, toggle, refresh, setStyle,
+    setResolution(text) { resolution.textContent = `Rendering at ${text}`; },
     get style() { return style; },
     get open() { return !root.hidden; },
     get options() { return opts; },

@@ -1,14 +1,19 @@
 // Photoreal WebGPU renderer for the ferrofluid clock (see SPEC.md).
 //   const r = await createRenderer(device, canvas, format)
 //   r.resize(w, h)                      // backing-store pixels
-//   r.render(encoder, targetView, {stateTexture, fieldBuffer, currents, camera:{yaw,pitch,dist,fov}, xray, time, quality, field})
+//   r.render(encoder, targetView, {stateTexture, fieldBuffer, currents, camera:{yaw,pitch,dist,fov}, xray, time, quality, field,
+//            scale, still})
+//     quality: 2 all effects, 1 fewer reflection steps, 0 fewer still and no bloom
+//     scale:   resolution of the picture as a share of the canvas's; under 1 it is enlarged here with a sharp filter
+//     still:   nothing has moved for a while: successive frames are sampled at different places within the pixel and
+//              averaged (supersampling over time). Any frame without it starts the average over.
 //   r.pick(px, py, camera, z=0) -> {x,y} mm | null      (px,py in backing-store pixels, origin top left)
 //   r.project(x, y, z, camera) -> {x,y} px | null      (the inverse of pick)
 //   r.defaultCamera() / fitDistance(aspect, fov)
 // camera: yaw>0 moves the eye right, pitch>0 up (radians); fov is vertical (radians, or degrees if > 3.2);
 // dist is from the panel centre in mm (omitted/0 = fit the frame); optional target [x,y,z] moves the orbit centre.
 import { NX, NY, DX, W, H, DEPTH, NMAG } from './config.js';
-import { cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL, fieldWGSL, FIELD_PX } from './render/shaders.js';
+import { cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL, presentWGSL, fieldWGSL, FIELD_PX } from './render/shaders.js';
 
 export const DEFAULT_FOV = 26 * Math.PI / 180;
 const MAX_SUB = 4, CELLS = (NX + 1) * (NY + 1);
@@ -44,7 +49,8 @@ function frameMesh() {
     }
   };
   const inR = 0.9, outR = 2.0;
-  seg([0, -1], [0, FRONT_Z - inR], [-1, 0]);                  // tank wall
+  // (from the back panel: a wall reaching behind it is cut off by a per-pixel discard, which leaves that edge jagged)
+  seg([0, 0], [0, FRONT_Z - inR], [-1, 0]);                   // tank wall
   arc(inR, FRONT_Z - inR, inR, Math.PI, Math.PI / 2, 4);       // inner bevel
   seg([inR, FRONT_Z], [BORDER - outR, FRONT_Z], [0, 1]);       // face
   arc(BORDER - outR, FRONT_Z - outR, outR, Math.PI / 2, 0, 6); // outer bevel
@@ -66,8 +72,8 @@ function frameMesh() {
 
 export async function createRenderer(device, canvas, format) {
   const module = code => device.createShaderModule({ code });
-  const [cullM, geomM, blurM, shadeM, postM, fieldM] = [cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL, fieldWGSL].map(module);
-  for (const m of [cullM, geomM, blurM, shadeM, postM, fieldM]) {
+  const [cullM, geomM, blurM, shadeM, postM, fieldM, presentM] = [cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL, fieldWGSL, presentWGSL].map(module);
+  for (const m of [cullM, geomM, blurM, shadeM, postM, fieldM, presentM]) {
     const info = await m.getCompilationInfo();
     const errs = info.messages.filter(x => x.type === 'error');
     if (errs.length) throw new Error('WGSL: ' + errs.map(e => `${e.lineNum}:${e.linePos} ${e.message}`).join('; '));
@@ -118,10 +124,15 @@ export async function createRenderer(device, canvas, format) {
   const full = (m, vs, fs, fmt, blend) => device.createRenderPipelineAsync({
     layout: 'auto', vertex: { module: m, entryPoint: vs }, fragment: { module: m, entryPoint: fs, targets: [{ format: fmt, blend }] } });
   const addBlend = { color: { operation: 'add', srcFactor: 'one', dstFactor: 'one' }, alpha: { operation: 'add', srcFactor: 'one', dstFactor: 'one' } };
-  const [shadeP, downP, upP, finalP] = await Promise.all([
+  // the finished picture is kept, so that still frames can be averaged into it: new = frame * w + old * (1 - w)
+  const meanBlend = { color: { operation: 'add', srcFactor: 'constant', dstFactor: 'one-minus-constant' },
+    alpha: { operation: 'add', srcFactor: 'one', dstFactor: 'zero' } };
+  const [shadeP, downP, upP, finalP, presentP] = await Promise.all([
     full(shadeM, 'vs', 'fs', 'rgba16float'), full(postM, 'vs', 'down', 'rgba16float'),
-    full(postM, 'vs', 'up', 'rgba16float', addBlend), full(postM, 'vs', 'final_', format),
+    full(postM, 'vs', 'up', 'rgba16float', addBlend), full(postM, 'vs', 'final_', 'rgba16float', meanBlend),
+    full(presentM, 'vs', 'fs', format),
   ]);
+  const presentBuf = device.createBuffer({ size: 16, usage: B.UNIFORM | B.COPY_DST });
 
   // the field view's picture of the back panel
   const fieldP = await full(fieldM, 'vs', 'fs', 'rgba16float');
@@ -159,10 +170,19 @@ export async function createRenderer(device, canvas, format) {
     return s;
   }
 
-  let width = 0, height = 0, targets = null;
-  function destroyTargets() { if (targets) for (const t of targets.all) t.destroy(); targets = null; }
+  let width = 0, height = 0, targets = null, samples = 0;
+  // (two sizes are kept: the picture goes to full resolution when it comes to rest and back when something moves)
+  let kept = [];
+  const freeTargets = t => { for (const x of t.all) x.destroy(); };
+  function destroyTargets() { kept.forEach(freeTargets); kept = []; targets = null; }
+  function useTargets(w, h) {
+    if (targets?.w === w && targets.h === h) return;
+    targets = kept.find(t => t.w === w && t.h === h) ?? makeTargets(w, h);
+    kept = [targets, ...kept.filter(t => t !== targets)];
+    kept.splice(2).forEach(freeTargets);
+    samples = 0;
+  }
   function makeTargets(w, h) {
-    destroyTargets();
     const RT = T.RENDER_ATTACHMENT | T.TEXTURE_BINDING;
     const g = tex(w, h, 'rgba16float', RT, 4), d = tex(w, h, 'depth32float', RT, 4), hdr = tex(w, h, 'rgba16float', RT);
     const mips = [];
@@ -171,13 +191,16 @@ export async function createRenderer(device, canvas, format) {
     const downBG = mips.map((_, k) => bind(downP.getBindGroupLayout(0), [chain[k], lin]));
     const upBG = mips.slice(1).map(m => bind(upP.getBindGroupLayout(0), [m, lin]));
     const finalBG = bind(finalP.getBindGroupLayout(0), [hdr, lin, mips[0], { buffer: postBuf }]);
-    targets = { w, h, g, d, hdr, mips, downBG, upBG, finalBG, all: [g, d, hdr, ...mips] };
+    const ldr = tex(w, h, 'rgba16float', RT);
+    const presentBG = bind(presentP.getBindGroupLayout(0), [ldr, lin, { buffer: presentBuf }]);
+    return { w, h, g, d, hdr, ldr, mips, downBG, upBG, finalBG, presentBG, all: [g, d, hdr, ldr, ...mips] };
   }
+  const halton = (i, b) => { let f = 1, r = 0; for (; i > 0; i = (i / b) | 0) { f /= b; r += f * (i % b); } return r; };
 
   const u = new Float32Array(52);
   const cur = new Float32Array(NMAG);
 
-  function writeUniforms(cam, o, w, h) {
+  function writeUniforms(cam, o, w, h, jx, jy) {
     const { eye, right, up, fwd, tan, aspect } = cam;
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const sx = 1 / (tan * aspect), sy = 1 / tan, za = FAR / (FAR - NEAR), zb = -NEAR * za;
@@ -188,6 +211,8 @@ export async function createRenderer(device, canvas, format) {
       right[2] * sx, up[2] * sy, fwd[2] * za, fwd[2],
       -dot(right, eye) * sx, -dot(up, eye) * sy, -dot(fwd, eye) * za + zb, -dot(fwd, eye),
     ], 0);
+    // shift the whole picture by (jx, jy) in normalised device coordinates
+    for (let c = 0; c < 4; c++) { u[c * 4] += jx * u[c * 4 + 3]; u[c * 4 + 1] += jy * u[c * 4 + 3]; }
     u.set([...eye, o.time ?? 0], 16);
     u.set([...right.map(v => v * tan * aspect), 0], 20);
     u.set([...up.map(v => v * tan), 0], 24);
@@ -197,7 +222,7 @@ export async function createRenderer(device, canvas, format) {
     // subdivide wet cells to about 2.5 px per triangle edge at the panel
     const pxPerCell = DX * h / (2 * tan * Math.max(1, Math.hypot(...eye) - 4));
     const sub = Math.max((o.quality ?? 2) < 1.5 ? 1 : 2, Math.min(MAX_SUB, Math.round(pxPerCell / 2.5)));
-    u.set([sub, 0, 0, 0], 40);
+    u.set([sub, jx, jy, 0], 40);
     const f = o.fieldBuffer && o.field;       // field view: {intensity (0 = off), muR, Ms, sigma, drhog}
     u.set(f && f.intensity > 0 ? [f.intensity, 3 * (f.muR - 1) / f.Ms, f.Ms, 2 / (4e-7 * Math.PI) * (1 + 1 / f.muR)] : [0, 0, 0, 0], 44);
     u.set(f && f.intensity > 0 ? [f.sigma, f.drhog, 0, 0] : [0, 0, 0, 0], 48);
@@ -216,12 +241,17 @@ export async function createRenderer(device, canvas, format) {
     render(encoder, targetView, o) {
       if (!width) api.resize(canvas.width, canvas.height);
       const q = o.quality ?? 2;
-      const scale = q < 0.5 ? 0.75 : 1;
+      const scale = Math.max(0.25, Math.min(1, o.scale ?? 1));
       const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
-      if (!targets || targets.w !== w || targets.h !== h) makeTargets(w, h);
-      const sub = writeUniforms(basis(o.camera, width / height), o, w, h);
+      useTargets(w, h);
+      if (!o.still) samples = 0;
+      const n = samples, s = n % 16;       // the first sample of an average is the pixel's centre
+      const jx = s ? (halton(s, 2) - 0.5) * 2 / w : 0, jy = s ? (halton(s, 3) - 0.5) * 2 / h : 0;
+      if (o.still) samples++;
+      const sub = writeUniforms(basis(o.camera, width / height), o, w, h, jx, jy);
       if (o.currents) { cur.set(o.currents.subarray ? o.currents.subarray(0, NMAG) : o.currents); device.queue.writeBuffer(curBuf, 0, cur); }
-      device.queue.writeBuffer(postBuf, 0, new Float32Array([q < 0.5 ? 0 : 0.012, (o.time ?? 0) % 64, format.endsWith('-srgb') ? 0 : 1, 0]));
+      device.queue.writeBuffer(postBuf, 0, new Float32Array([q < 0.5 ? 0 : 0.012, 0, format.endsWith('-srgb') ? 0 : 1, 0]));
+      device.queue.writeBuffer(presentBuf, 0, new Float32Array([(o.time ?? 0) % 64, w === width && h === height ? 0 : 1, 1 / width, 1 / height]));
 
       // redraw the field picture when it is out of date (o.fieldVersion changes with the field), at most every other frame
       fieldAge++;
@@ -270,8 +300,14 @@ export async function createRenderer(device, canvas, format) {
         m.forEach((t, k) => pass(encoder, t.createView(), downP, targets.downBG[k]));
         for (let k = m.length - 2; k >= 0; k--) pass(encoder, m[k].createView(), upP, targets.upBG[k], 'load');
       }
-      pass(encoder, targetView, finalP, targets.finalBG);
+      // a plain average of the first 16 samples, then a running one, which lets slow creeping show
+      const weight = Math.max(1 / (n + 1), 1 / 16);
+      const fin = encoder.beginRenderPass({ colorAttachments: [{ view: targets.ldr.createView(), loadOp: weight < 1 ? 'load' : 'clear', storeOp: 'store' }] });
+      fin.setPipeline(finalP); fin.setBindGroup(0, targets.finalBG); fin.setBlendConstant([weight, weight, weight, weight]); fin.draw(3); fin.end();
+      pass(encoder, targetView, presentP, targets.presentBG);
     },
+    /** size of the picture last rendered, before any enlarging */
+    get pictureSize() { return targets ? [targets.w, targets.h] : [width, height]; },
 
     /** Screen pixel -> point on the plane z (default the rear panel). Null if the ray misses it. */
     pick(px, py, camera, z = 0) {
@@ -296,7 +332,7 @@ export async function createRenderer(device, canvas, format) {
     defaultCamera(aspect) {
       return { yaw: 0, pitch: 0.06, fov: DEFAULT_FOV, dist: fitDistance(aspect ?? (width || canvas.width) / (height || canvas.height), DEFAULT_FOV) };
     },
-    destroy() { destroyTargets(); for (const t of [fieldTex, zmap, zb1, zb2, zb3]) t.destroy(); for (const b of [ubuf, curBuf, postBuf, allBuf, visBuf, argBuf, fbuf, ...grids.slice(1).map(g => g.buffer)]) b.destroy(); },
+    destroy() { destroyTargets(); for (const t of [fieldTex, zmap, zb1, zb2, zb3]) t.destroy(); for (const b of [ubuf, curBuf, postBuf, presentBuf, allBuf, visBuf, argBuf, fbuf, ...grids.slice(1).map(g => g.buffer)]) b.destroy(); },
   };
   return api;
 }

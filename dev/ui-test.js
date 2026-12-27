@@ -466,6 +466,34 @@ for (const bad of ['{"user":{"ferrolic":{"conc":99,"surfactant":-1}}}', '{"user"
 }
 await run('localStorage.clear(); sessionStorage.clear()');
 
+// ---------------------------------------------------------------- render quality
+await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+await open('?instant&time=12:34');
+const res = `(() => { const c = document.getElementById('view'); return { ...app.quality, canvas: c.width, pressed: [...document.querySelectorAll('[id^=quality-]')].filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.id), text: document.getElementById('resolution').textContent }; })()`;
+const stillSoon = async () => { for (let i = 0; i < 80; i++) { if (await run('app.quality.still')) return true; await sleep(250); } return false; };
+await run('app.settings.toggle(true)');
+const rested = await stillSoon();
+await run('T.sleep(1200)');
+r = await run(res);
+check('auto on a 2x display: the canvas has the full resolution, and a still picture is rendered at it', rested && r.mode === 'auto' && r.canvas === 2880 && r.width === 2880 && `${r.pressed}` === 'quality-auto' && /2880 . 1800 \(2\.00.\), refined/.test(r.text), JSON.stringify(r));
+r = await run(`(async () => { app.setTime('20:08'); await T.sleep(1500); return { still: app.quality.still, width: app.quality.width, scale: app.quality.scale }; })()`);
+check('a change of time ends the refinement; auto never goes under 1.5x while keeping up', !r.still && r.width >= 2159 && r.scale >= 0.74, JSON.stringify(r));
+await run(`document.getElementById('quality-max').click()`);
+await run('T.sleep(1500)');
+r = await run(res);
+check('Maximum keeps the full resolution while things move', r.mode === 'max' && r.width === 2880 && r.quality === 2 && `${r.pressed}` === 'quality-max', JSON.stringify(r));
+await run(`app.settings.toggle(false); document.getElementById('settingsBtn').click(); document.getElementById('quality-high').click()`);
+await open('?instant&time=12:34');
+r = await run(res);
+check('the quality choice persists; High never lowers the resolution', r.mode === 'high' && r.scale === 1 && `${r.pressed}` === 'quality-high', JSON.stringify(r));
+r = await run(`(async () => { await T.sleep(2500); const y = app.goal.yaw; T.drag([200, 120], [260, 120]); await T.sleep(100); return { still: app.quality.still }; })()`);
+check('turning the view ends the refinement', !r.still, JSON.stringify(r));
+await run(`localStorage.setItem('ferrofluid.quality', 'ultra')`);
+await open('?instant&time=12:34');
+r = await run('app.quality.mode');
+check('bad stored quality ignored', r === 'auto', r);
+await run('localStorage.clear(); sessionStorage.clear()');
+
 // ---------------------------------------------------------------- phone
 await size(375, 812, true);
 await open('?instant&time=12:34');

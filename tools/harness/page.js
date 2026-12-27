@@ -281,7 +281,7 @@
   ff.picture = async () => {
     await ff.drain();
     const canvas = document.getElementById('view'), enc = device.createCommandEncoder();
-    ff.orig.render(enc, canvas.getContext('webgpu').getCurrentTexture().createView(), ff.renderArgs);
+    ff.orig.render(enc, canvas.getContext('webgpu').getCurrentTexture().createView(), { ...ff.renderArgs, still: false });
     device.queue.submit([enc.finish()]);
     return canvas.toDataURL('image/png');
   };
@@ -289,7 +289,7 @@
   ff.renderMs = async (n = 12) => {
     await ff.drain();
     const canvas = document.getElementById('view');
-    const once = async () => { const enc = device.createCommandEncoder(); ff.orig.render(enc, canvas.getContext('webgpu').getCurrentTexture().createView(), ff.renderArgs); device.queue.submit([enc.finish()]); };
+    const once = async () => { const enc = device.createCommandEncoder(); ff.orig.render(enc, canvas.getContext('webgpu').getCurrentTexture().createView(), { ...ff.renderArgs, still: false }); device.queue.submit([enc.finish()]); };
     await once(); await device.queue.onSubmittedWorkDone();
     const t0 = performance.now();
     for (let i = 0; i < n; i++) await once();

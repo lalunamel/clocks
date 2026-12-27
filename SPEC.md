@@ -88,6 +88,14 @@ It changes only dynamics, so equilibria and volume are untouched.
 runs real WebGPU in headless Chrome and prints console output. Use your own port. Kill what you start. Look at your screenshots with Read.
 The machine is a shared M1: keep GPU runs short. No package installs, no downloads. Put dev pages in `dev/`, scratch images in `dev/out/`.
 
+## Render quality (`src/main.js`, Settings > View; `?quality=auto|high|max`, `localStorage 'ferrofluid.quality'`)
+The canvas always has the display's own resolution (up to 2x, at most 8.3 Mpx; 15 for Maximum). The ladder lowers the
+resolution the picture is rendered at, as a share of that, and the renderer enlarges it (Catmull-Rom); effects go first
+and last. Auto does not go under 1.5 device pixels per CSS pixel on a 2x display (its last rung, for under 35 fps,
+excepted); High and Maximum never lower the resolution. Once coils, fluid per magnet, view and settings have not changed
+for 1.2 s, the picture is rendered at full resolution with a sub-pixel jitter and averaged over 16 frames, then renewed
+every fourth frame. Frames of a still picture do not count towards the ladder.
+
 ## Styles (`src/styles.js`)
 Chosen in the settings panel (`?style=ferrolic|spiky`). Each sets physical parameters, controller options and the transport.
 `config.PARAMS` holds the Spiky values, so dev pages that do not ask for a style are unchanged.

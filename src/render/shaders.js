@@ -478,7 +478,7 @@ fn aluminium(P: vec3f, N: vec3f, V: vec3f, px: f32) -> vec3f {
   let B = cross(N, T);
   // brushing: long streaks along the bar, filtered by pixel footprint
   let s = select(vec2f(P.x, P.y + P.z * 1.7), vec2f(P.y, P.x + P.z * 1.7), vertical);
-  var streak = (vnoise(vec2f(s.x * 0.06, s.y * 7.0)) - 0.5) * clamp(1.4 - px * 2.2, 0.15, 1.0);
+  var streak = (vnoise(vec2f(s.x * 0.06, s.y * 7.0)) - 0.5) * clamp(2.0 - px * 14.0, 0.15, 1.0);
   streak += (vnoise(vec2f(s.x * 0.025 + 7.0, s.y * 2.2)) - 0.5) * 0.8 * clamp(1.5 - px * 0.7, 0.0, 1.0);
   streak += (vnoise(vec2f(s.x * 0.012, s.y * 0.55)) - 0.5) * 0.35;
   var sum = vec3f(0.0);
@@ -564,7 +564,7 @@ fn throughGlass(col: vec3f, ro: vec3f, rd: vec3f) -> vec3f {
 
 @fragment fn fs(@builtin(position) fc: vec4f) -> @location(0) vec4f {
   let px = vec2i(fc.xy);
-  let ndc = vec2f(fc.x * u.res.z * 2.0 - 1.0, 1.0 - fc.y * u.res.w * 2.0);
+  let ndc = vec2f(fc.x * u.res.z * 2.0 - 1.0, 1.0 - fc.y * u.res.w * 2.0) - u.sub.yz;   // (less the sub-pixel jitter)
   let dir = u.fwd.xyz + u.right.xyz * ndc.x + u.up.xyz * ndc.y;    // fwd component = 1, so t = view depth
   let rd = normalize(dir); let ro = u.eye.xyz; let V = -rd;
 
@@ -579,7 +579,9 @@ fn throughGlass(col: vec3f, ro: vec3f, rd: vec3f) -> vec3f {
       fd += u.opt.z * u.opt.w / (u.opt.w - d * (u.opt.w - u.opt.z));
     } else { nbg++; }
   }
-  var col = vec3f(0.0);
+  // Edges are resolved between bright and dark in linear light, then tone mapped: weighting each surface by
+  // 1 / (1 + its brightness) keeps a highlight from swallowing its whole pixel, so the steps along it come out even.
+  var col = vec3f(0.0); var wsum = 0.0;
 
   if (nbg > 0) {
     var c: vec3f; var inside = false;
@@ -601,7 +603,8 @@ fn throughGlass(col: vec3f, ro: vec3f, rd: vec3f) -> vec3f {
       }
     }
     if (!inside) { c = backdrop(ro, rd); }
-    col += c * f32(nbg);
+    let k = f32(nbg) / (1.0 + max(c.x, max(c.y, c.z)));
+    col += c * k; wsum += k;
   }
 
   if (nfr > 0) {
@@ -618,7 +621,8 @@ fn throughGlass(col: vec3f, ro: vec3f, rd: vec3f) -> vec3f {
       c = aluminium(P, N, V, pxmm);
       c *= 1.0 - 0.35 * exp(-(P.y + H * 0.5 + 11.5) / 2.5);
     }
-    col += c * f32(nfr);
+    let k = f32(nfr) / (1.0 + max(c.x, max(c.y, c.z)));
+    col += c * k; wsum += k;
   }
 
   if (nf > 0) {
@@ -637,9 +641,11 @@ fn throughGlass(col: vec3f, ro: vec3f, rd: vec3f) -> vec3f {
       for (var s = 0; s < nf; s++) { a += fg[s]; }
       c = shadeFluid(a / f32(nf), V);
     }
-    col += throughGlass(c, ro, rd) * f32(nf);
+    c = throughGlass(c, ro, rd);
+    let k = f32(nf) / (1.0 + max(c.x, max(c.y, c.z)));
+    col += c * k; wsum += k;
   }
-  return vec4f(col * 0.25, 1.0);
+  return vec4f(col / max(wsum, 1e-4), 1.0);
 }
 `;
 
@@ -735,7 +741,7 @@ fn fieldOverlay(p: vec2f, px: f32) -> vec4f {
 `;
 
 export const postWGSL = /* wgsl */`
-struct P { a: vec4f }    // x bloom strength, y time, z encode sRGB
+struct P { a: vec4f }    // x bloom strength, z encode sRGB
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var bloom: texture_2d<f32>;
@@ -769,17 +775,49 @@ fn aces(x: vec3f) -> vec3f {   // Hill fit of ACES RRT+ODT
   let b = v * (0.983729 * v + 0.4329510) + 0.238081;
   return clamp(o * (a / b), vec3f(0.0), vec3f(1.0));
 }
-fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 @fragment fn final_(v: V) -> @location(0) vec4f {
-  var c = textureLoad(src, vec2i(v.pos.xy * vec2f(textureDimensions(src)) / vec2f(textureDimensions(src))), 0).rgb;
-  c = textureSampleLevel(src, smp, v.uv, 0.0).rgb;
+  var c = textureSampleLevel(src, smp, v.uv, 0.0).rgb;
   c += textureSampleLevel(bloom, smp, v.uv, 0.0).rgb * pu.a.x;
   c /= 1.0 + pu.a.x * 0.9;
   let d = v.uv - 0.5;
   c *= 1.0 - 0.28 * smoothstep(0.15, 0.62, dot(d, d));
   c = aces(c * 1.22);
   if (pu.a.z > 0.5) { c = select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }
-  let n = hash(v.pos.xy + fract(pu.a.y) * 371.0) - hash(v.pos.yx * 1.37 + fract(pu.a.y * 1.3) * 113.0);   // triangular
+  return vec4f(c, 1.0);
+}
+`;
+
+// ---- the kept picture to the canvas: enlarged if it was rendered smaller, then dithered ----
+export const presentWGSL = /* wgsl */`
+struct P { a: vec4f }    // x time, y enlarging, zw 1 / canvas size
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var smp: sampler;
+@group(0) @binding(2) var<uniform> pu: P;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0);
+}
+fn tap(uv: vec2f) -> vec3f { return textureSampleLevel(src, smp, uv, 0.0).rgb; }
+// Catmull-Rom in five bilinear taps (the four corner ones, of little weight, are left out). Sharper than the browser's
+// bilinear stretch, which turns edges into soft stairs.
+fn catmull(uv: vec2f) -> vec3f {
+  let size = vec2f(textureDimensions(src));
+  let p = uv * size; let c = floor(p - 0.5) + 0.5; let f = p - c;
+  let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f);
+  let w12 = w1 + w2;
+  let t0 = (c - 1.0) / size; let t3 = (c + 2.0) / size; let t12 = (c + w2 / w12) / size;
+  var sum = tap(vec2f(t12.x, t0.y)) * (w12.x * w0.y) + tap(vec2f(t0.x, t12.y)) * (w0.x * w12.y) + tap(t12) * (w12.x * w12.y)
+    + tap(vec2f(t3.x, t12.y)) * (w3.x * w12.y) + tap(vec2f(t12.x, t3.y)) * (w12.x * w3.y);
+  let n = w12.x * (w0.y + w3.y) + w12.y * (w0.x + w3.x) + w12.x * w12.y;
+  return clamp(sum / n, vec3f(0.0), vec3f(1.0));
+}
+fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  var c: vec3f;
+  if (pu.a.y > 0.5) {
+    c = catmull(pos.xy * pu.a.zw);
+  } else { c = textureLoad(src, vec2i(pos.xy), 0).rgb; }
+  let n = hash(pos.xy + fract(pu.a.x) * 371.0) - hash(pos.yx * 1.37 + fract(pu.a.x * 1.3) * 113.0);   // triangular
   c += n * (1.3 / 255.0);
   return vec4f(c, 1.0);
 }

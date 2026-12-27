@@ -18,9 +18,16 @@ if (Number.isFinite(num('vol', NaN))) URL_CLOCK.volumePerBlob = num('vol');
 if (Number.isFinite(num('hop', NaN))) URL_CLOCK.hopTime = clamp(num('hop'), 0.15, 4);
 const FALL = 1.5, REFILL_WAIT = 0.6;      // s of simulated time with the coils off before the clock starts over
 const HAND_STRENGTH = 0.9;
-const MAX_PIXELS = 3.6e6;
-// quality ladder: device pixel ratio cap and renderer quality
-const LEVELS = [[2, 2], [1.6, 2], [1.3, 2], [1, 1], [0.8, 1], [0.8, 0]];
+// Render quality. The canvas always has the display's own resolution (up to 2x); what the ladder lowers is the resolution
+// the picture is rendered at, as a share of that, which the renderer enlarges itself. [share, renderer quality]
+const LADDERS = {
+  auto: [[1, 2], [0.85, 2], [0.85, 1], [0.75, 1], [0.75, 0], [0.6, 0]],     // the last only if frames stay under 35 a second
+  high: [[1, 2], [1, 1], [1, 0]],
+  max: [[1, 2]],
+};
+const MAX_PIXELS = { auto: 8.3e6, high: 8.3e6, max: 15e6 };     // of the canvas (8.3e6 is 4K)
+const START_PIXELS = 4.5e6;        // auto starts at the first rung that renders no more than this
+const STILL_AFTER = 1.2;           // s with nothing moving before the picture is refined
 
 const DEF = { yaw: num('yaw', 0), pitch: num('pitch', 0.06), zoom: clamp(num('zoom', 1), 0.8, 5) };
 const camera = { ...DEF, fov: 26 * Math.PI / 180, dist: 0, target: [0, 0, 0] };
@@ -47,7 +54,7 @@ let clock;
 let view = 'clock';          // 'clock' | 'freeform'
 let resume = null;           // {t, coils}: all coils off, a fresh clock in t seconds (coils: what freeform had lit)
 let xrayBefore = null;       // X-ray to go back to when freeform raised it
-let ready = false, raf = 0, lastT = 0, simTime = 0, startAt = 0, fps = 0, frameMs = 16.7;
+let settledAt = -1e9, ready = false, raf = 0, lastT = 0, simTime = 0, startAt = 0, fps = 0, frameMs = 16.7;
 let volumes = null, volumesBusy = false, volumesAt = 0, healthAt = 0, inFlight = 0, lost = 0;
 const scaled = new Float32Array(NMAG);
 
@@ -267,24 +274,81 @@ const fieldOptions = () => fieldView.on ? { intensity: fieldView.intensity, muR:
   drhog: (PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g } : null;
 
 // ---------------------------------------------------------------- size and adaptive quality
-let level = 0, slowFor = 0, fastFor = 0, patience = 8, raisedAt = -1e9;
+const QUALITY_KEY = 'ferrofluid.quality';
+let qualityMode = (() => {
+  let v = q.get('quality');
+  try { v ??= localStorage.getItem(QUALITY_KEY); } catch { /* unavailable */ }
+  return Object.hasOwn(LADDERS, v) ? v : 'auto';
+})();
+let level = 0, slowFor = 0, fastFor = 0, patience = 3, raisedAt = -1e9, started = false;
 function resize() {
-  const cap = LEVELS[level][0], cw = canvas.clientWidth || innerWidth, ch = canvas.clientHeight || innerHeight;
-  let s = Math.min(devicePixelRatio || 1, cap);
-  s *= Math.min(1, Math.sqrt(MAX_PIXELS / (cw * ch * s * s)));
+  const cw = canvas.clientWidth || innerWidth, ch = canvas.clientHeight || innerHeight;
+  let s = Math.min(devicePixelRatio || 1, 2);
+  s *= Math.min(1, Math.sqrt(MAX_PIXELS[qualityMode] / (cw * ch * s * s)));
   const w = Math.max(1, Math.round(cw * s)), h = Math.max(1, Math.round(ch * s));
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   renderer?.resize(w, h);
+  if (!started && qualityMode === 'auto') {
+    const rungs = LADDERS.auto;
+    for (level = 0; level < 3 && w * h * rungs[level][0] ** 2 > START_PIXELS; level++);
+  }
+  started = true;
+}
+/** share of the canvas's resolution and renderer quality now, before any refinement of a still picture */
+function rung() {
+  const ladder = LADDERS[qualityMode];
+  level = Math.min(level, ladder.length - 1);
+  let [scale, quality] = ladder[level];
+  // never under 1.5 device pixels per CSS pixel on a sharp display, nor under 1 on a plain one; the last rung of auto
+  // (for a machine that cannot keep up at all) may
+  if (level < 5) scale = Math.max(scale, Math.min(1, (devicePixelRatio >= 1.5 ? 1.5 : 1) * canvas.clientWidth / canvas.width));
+  return { scale, quality };
 }
 function adapt(dt) {
   if (simTime < 3) return;
-  if (frameMs > 20.5) { slowFor += dt; fastFor = 0; } else if (frameMs < 17.6) { fastFor += dt; slowFor = 0; } else { slowFor = fastFor = 0; }
-  if (slowFor > 1.5 && level < LEVELS.length - 1) {
-    if (simTime - raisedAt < 6) patience = Math.min(patience * 2, 120);   // that upgrade was a mistake
-    level++; slowFor = 0; resize();
+  if (frameMs > 19) { slowFor += dt; fastFor = 0; } else if (frameMs < 17.6) { fastFor += dt; slowFor = 0; } else { slowFor = fastFor = 0; }
+  const ladder = LADDERS[qualityMode];
+  // (the emergency rung is for under 35 frames a second only)
+  const lowest = qualityMode === 'auto' && frameMs < 28.5 ? ladder.length - 2 : ladder.length - 1;
+  if (slowFor > 2 && level < lowest) {
+    if (simTime - raisedAt < 6) patience = Math.min(patience * 2, 48);   // that upgrade was a mistake
+    level++; slowFor = 0;
   } else if (fastFor > patience && level > 0) {
-    level--; fastFor = 0; raisedAt = simTime; resize();
+    level--; fastFor = 0; raisedAt = simTime;
   }
+}
+function setQuality(mode) {
+  if (!Object.hasOwn(LADDERS, mode)) return;
+  qualityMode = mode;
+  level = 0; slowFor = fastFor = 0; patience = 3; started = false;
+  try { if (mode === 'auto') localStorage.removeItem(QUALITY_KEY); else localStorage.setItem(QUALITY_KEY, mode); } catch { /* not kept */ }
+  resize();
+}
+
+// Is the picture at rest? The coils have stopped changing, the fluid's distribution over the magnets too, and nothing
+// about the view or the settings has moved for a while. Then it is rendered at the canvas's full resolution and refined.
+const rest = { for: 0, frames: 0, currents: new Float32Array(NMAG), volumes: null, seen: null, view: '' };
+function stillness(dt) {
+  let moved = hand.pointer !== null || drag !== null || pan !== null || pointers.size > 0;
+  for (let i = 0; i < NMAG; i++) { if (Math.abs(scaled[i] - rest.currents[i]) > 2e-3) moved = true; rest.currents[i] = scaled[i]; }
+  if (volumes && volumes !== rest.volumes) {
+    if (!rest.seen) moved = true;
+    else for (let i = 0; i < NMAG; i++) if (Math.abs(volumes[i] - rest.seen[i]) > 3) { moved = true; break; }
+    rest.volumes = rest.seen = volumes;
+  }
+  const view = [canvas.width, canvas.height, camera.yaw.toFixed(4), camera.pitch.toFixed(4), camera.zoom.toFixed(4), camera.target[0].toFixed(2),
+    camera.target[1].toFixed(2), xray, qualityMode, fieldView.on, fieldView.intensity, solver.field.version,
+    PARAMS.sigma, PARAMS.Ms, PARAMS.rho, PARAMS.rhoCarrier, PARAMS.g, PARAMS.muR].join();
+  if (view !== rest.view) { rest.view = view; moved = true; }
+  rest.for = moved ? 0 : rest.for + dt;
+  rest.frames = rest.for > STILL_AFTER ? rest.frames + 1 : 0;
+  return rest.frames > 0;
+}
+let resolution = null;           // what the last frame was rendered at, for the settings panel
+function showResolution() {
+  if (!settings.open || !resolution) return;
+  const [w, h] = renderer.pictureSize, x = w / (canvas.clientWidth || innerWidth);
+  settings.setResolution(`${w} × ${h} (${x.toFixed(2)}×)${resolution.still ? ', refined' : ''}`);
 }
 
 // ---------------------------------------------------------------- camera
@@ -568,17 +632,23 @@ function frame(now) {
   solver.setCurrents(scaled);
   const encoder = device.createCommandEncoder();
   solver.step(encoder, dt);
-  renderer.render(encoder, context.getCurrentTexture().createView(), {
-    stateTexture: solver.stateTexture, fieldBuffer: solver.field.buffer, fieldVersion: solver.field.version, currents: scaled, camera, xray, time: simTime, quality: LEVELS[level][1],
-    field: fieldOptions(),
-  });
+  const still = stillness(dt), now_ = rung();
+  // once refined, the picture only needs looking after: every fourth frame (the canvas keeps what it shows)
+  if (!still || rest.frames < 32 || rest.frames % 4 === 0) {
+    resolution = { still };
+    renderer.render(encoder, context.getCurrentTexture().createView(), {
+      stateTexture: solver.stateTexture, fieldBuffer: solver.field.buffer, fieldVersion: solver.field.version, currents: scaled, camera, xray, time: simTime,
+      quality: still ? 2 : now_.quality, scale: still ? 1 : now_.scale, still, field: fieldOptions(),
+    });
+  }
   device.queue.submit([encoder.finish()]);
   inFlight++;
   const d = device;
   d.queue.onSubmittedWorkDone().then(() => { if (d === device) { inFlight--; ready = true; } });
 
   readBack(now);
-  adapt(dt);
+  // (a still picture's extra cost says nothing about how fast a moving one will be)
+  if (still) { slowFor = 0; settledAt = simTime; } else if (simTime - settledAt > 0.5) adapt(dt); else frameMs = Math.min(frameMs, 16.7);
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -589,13 +659,14 @@ document.addEventListener('visibilitychange', () => {
 });
 new ResizeObserver(() => resize()).observe(canvas);
 addEventListener('resize', resize);                // also catches a change of pixel ratio
-setInterval(() => { if (!document.hidden && fps) $('fps').textContent = `${fps.toFixed(0)} fps`; }, 500);
+setInterval(() => { if (!document.hidden && fps) $('fps').textContent = `${fps.toFixed(0)} fps`; showResolution(); }, 500);
 
 window.app = {
   get solver() { return solver; }, get renderer() { return renderer; }, get clock() { return clock; }, get device() { return device; },
   get ready() { return ready; }, get xray() { return xray; }, set xray(v) { setXray(v); },
   get power() { return power; }, set power(v) { setPower(v); },
-  get quality() { return { level, dprCap: LEVELS[level][0], quality: LEVELS[level][1] }; },
+  get quality() { const [w, h] = renderer?.pictureSize ?? [0, 0]; return { mode: qualityMode, level, ...rung(), width: w, height: h, still: rest.frames > 0 }; },
+  setQuality,
   setTime, goLive, camera, goal, fps: () => fps, setMode, get settings() { return settings; },
   get mode() { return view; }, get field() { return fieldView; }, get coils() { return freeform.coils; }, get freeform() { return freeform; },
 };
@@ -609,6 +680,7 @@ function setStyle() {
 const settings = createSettings({
   root: $('settings'), button: $('settingsBtn'), style: q.get('style'), overrides: URL_CLOCK,
   onClock: setClockOption, onStyle: setStyle, onRefill: refill, onTank: rebuild, onToggle: wake, intensity: fieldView.intensity, onIntensity: v => setField({ intensity: v }),
+  quality: qualityMode, onQuality: setQuality,
 });
 ({ volumePerBlob: VOLUME, hopTime: HOP } = settings.options);
 clock = newClock();

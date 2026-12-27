@@ -31,6 +31,12 @@ solver-test cases c, f and g fail today. They are listed as KNOWN FAILURE, never
   page or checkout needs nothing special: each job serves its own checkout on a port in 8900-8999.
 - To use the harness from another script: `tools/harness/` `connect()`, `serve()`, `openSettled()`.
 
+## Looking at particular things
+
+    node dev/remnants.mjs name 'conc=1' 8     # fluid left standing where no coil is lit, over many changes
+    node dev/wobble.mjs 'only=frozen' 14      # how motion dies out after a change (live and/or frozen currents)
+    node dev/render-quality.mjs 3             # the picture at each quality rung against a supersampled reference
+
 ## Limits
 
 - One run is one timing. A frame of difference in when a readback arrives moves which cells come out thin (by a few, on
