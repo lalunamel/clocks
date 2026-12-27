@@ -1,7 +1,7 @@
 // Slug transport: the clock moves a few cells' worth of fluid at a time, held by two neighbouring
 // coils. The slug advances by switching on the coil ahead and then letting go of the tail; coils of the digit that it
 // passes stay on, so the fluid strings out over them. Coil currents only. No GPU, no DOM.
-import { COLS, ROWS, NMAG, W, SCALE, BLOB_SCALE, DEPTH, POOL_FILL, DRAW_PRIOR, DRAW_GAIN, PARAMS } from './config.js';
+import { COLS, ROWS, NMAG, W, SCALE, BLOB_SCALE, DEPTH, POOL_FILL, DRAW_PRIOR, DRAW_GAIN, OLD_WETTING, PARAMS } from './config.js';
 import { BOXES, POOLSIDE, DIGIT_MID, COLON, COLON_GAP, cells } from './layout.js';
 import { timeCells } from './clock.js';
 
@@ -79,7 +79,10 @@ export function createSlugClock(opts = {}) {
     maxClaim: cells(5),           // cells' worth of fluid in one slug (the same length of stroke on every grid)
     span: 2,                      // coils holding a travelling slug: the one ahead and span - 1 behind
     launchGap: 0,                 // s, least time between two slugs leaving the pool
-    drawTime: 0.5, drawGain: DRAW_GAIN, drawYield: DRAW_PRIOR, fetchCurrent: 0.65, maxExcess: 0.12, drainRounds: 2, drainTakes: 2, drainHeads: [1, 0.65, 0.08], reuse: 0.7, minReuse: 0.55,
+    // (the wetted floor holds the pool a little: a draw brings up less, so it is asked for with more current, and a digit
+    // needs a fuller share before it is given nothing from the pool; ?wetting=old: as before)
+    drawTime: 0.5, drawGain: DRAW_GAIN * (OLD_WETTING ? 1 : 1.03), drawYield: DRAW_PRIOR, fetchCurrent: 0.65, maxExcess: 0.12, drainRounds: 2, drainTakes: 2, drainHeads: [1, 0.65, 0.08],
+    reuse: OLD_WETTING ? 0.7 : 0.75, minReuse: OLD_WETTING ? 0.55 : 0.6,
     fallFrom: 0.75, fallBy: 1.15,  // tail release, as fractions of a hop
     level: 0.45, levelLow: 0.62, levelHigh: 1.2,   // coil trim that evens out the fluid along a stroke
     // how fast the coil trim follows (1/s) once the slugs are done; while they move it is 5

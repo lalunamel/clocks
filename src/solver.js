@@ -54,14 +54,15 @@ export async function createSolver(device, opts = {}) {
     return true;
   };
 
+  const floor = PARAMS.floorBand > 0 ? { band: PARAMS.floorBand, k: PARAMS.floorWet, range: PARAMS.floorRange } : null;
   device.pushErrorScope('validation');
   // opts.mirror (benchmark only): the self-field sees the panel mirrored in its walls, as a tile of an endless layer,
   // instead of nothing beyond them
   const walls = c => opts.mirror ? c.replace(/if \(all\(q >= vec2i\(0\)\) && all\(q < n\)\) (\{[^}]*?textureLoad\(\w+, )q,/g, '$1min(max(q, -1 - q), 2*n - 1 - q),') : c;
   const mk = async (code, label) => device.createComputePipelineAsync({ label, layout: 'auto', compute: { module: device.createShaderModule({ code: walls(code), label }), entryPoint: 'main' } });
   const code = { fieldCoarse: W.fieldCoarse, fieldCoarseOther: W.fieldCoarseOther, fieldCoarseRect: W.fieldCoarseRect, fieldCoefSigned: W.fieldCoefSigned, fieldCoef: W.fieldCoef, fieldFull: W.fieldFull, classify: W.classify, argsReset: W.argsReset,
-    compact: W.compact, retire: W.retire, fpass: W.fpass, down: W.down, selfField: W.selfField, midField: W.midField, bandField: W.bandField, compactCoarse: W.compactCoarse, pressure: W.pressure, accel: W.accel,
-    blurX: W.blur('x'), blurY: W.blur('y'), velocity: W.velocity, flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: W.energy, moved: W.moved };
+    compact: W.compact, retire: W.retire, fpass: W.fpass, down: W.down, selfField: W.selfField, midField: W.midField, bandField: W.bandField, compactCoarse: W.compactCoarse, pressure: floor ? W.pressureWet(floor) : W.pressure, accel: W.accel,
+    blurX: W.blur('x'), blurY: W.blur('y'), velocity: W.velocity, flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: floor ? W.energyWet(floor) : W.energy, moved: W.moved };
   [1, 2, 3, 4, 5, 6].forEach(l => code['collapse' + l] = W.collapse(W.FARW[l - 1], l < 6));
   [1, 2, 3, 4, 5].forEach(l => code['band' + l] = W.collapse(W.BAND.w[l - 1], l < 5));
   // for the demos page: the smoother with the floor it used to have (moving fluid came out dotted with it)

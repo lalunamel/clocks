@@ -73,6 +73,9 @@ export const PARAMS = {
   hFilm: 3e-4,         // m, immobile precursor film (subtracted from stateTexture.r)
   contactAngle: 65,    // degrees, non-wetting
   contactM: 8e-5,      // m, range of the disjoining pressure above the precursor film
+  // the wetted floor (solver/shaders.wgsl.js pressureWet): band height (mm, 0 = none), energy gained per area wetted in
+  // units of sigma (1 - cos theta), range of the disjoining pressure there (m). Read when the solver is made.
+  floorBand: 3, floorWet: 1, floorRange: 4e-4,
   deepH: 3e-3,         // m, depth beyond which wave speed stops growing (finite-depth correction, dynamics only)
   wetRef: 2e-4,        // m, mobile thickness above which a face is fully wet
   glassA: 200,          // Pa per mm^2, front-glass penalty
@@ -89,5 +92,8 @@ export const PARAMS = {
   fluxSteps: 1,        // transport sub-steps per momentum step
   timeScale: 1,        // simulated seconds per wall second
 };
+// ?wetting=old: the contact line as it was, the same on all of the glass (bit for bit), for comparisons
+export const OLD_WETTING = QUERY.get('wetting') === 'old';
+if (OLD_WETTING) PARAMS.floorBand = 0;
 export const DEFAULTS = { ...PARAMS };
 for (const k in OV) if (k in PARAMS) PARAMS[k] = OV[k];

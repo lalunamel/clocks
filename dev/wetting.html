@@ -1,0 +1,85 @@
+<!doctype html><meta charset="utf-8"><title>contact line: pinning and levelling</title><pre id=o></pre>
+<!-- Is the contact line free? Drops on the glass under a share of gravity, and a pool with a hole in it, coils off, the
+     clock's own fluid. Run with dev/wetting.mjs. ?jobs=slide,level  &contactM=4e-4 (any solver parameter by name) &wetting=old -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { NX, NY, DX, H as PH, PARAMS, OV, POOL_FILL } from '../src/config.js';
+import { STYLE } from '../src/styles.js';
+const Q = new URLSearchParams(location.search), jobs = (Q.get('jobs') || 'slide,level').split(',');
+const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
+for (const [k, v] of Object.entries(STYLE.params)) if (!(k in OV) && k !== 'poolHeight') PARAMS[k] = v;
+for (const [k, v] of Q) if (k in PARAMS) PARAMS[k] = +v;      // (parameters by name)
+const s = await createSolver(dev);
+const log = m => { o.textContent += m + '\n'; };
+async function advance(t) { const n = Math.round(t * 60); for (let k = 0; k < n; k++) { const e = dev.createCommandEncoder(); s.step(e, 1 / 60); dev.queue.submit([e.finish()]); if (k % 6 === 5) await dev.queue.onSubmittedWorkDone(); } await dev.queue.onSubmittedWorkDone(); }
+const X = i => (i + .5 - NX / 2) * DX, Y = j => (NY / 2 - j - .5) * DX;
+const g0 = PARAMS.g;
+// bodies of h > 0.35 mm
+function bodies(h) {
+  const seen = new Uint8Array(NX * NY), st = [], out = [];
+  for (let k0 = 0; k0 < NX * NY; k0++) {
+    if (seen[k0] || !(h[k0] > 0.35)) continue;
+    let v = 0, mx = 0, my = 0, top = 0; st.push(k0); seen[k0] = 1;
+    while (st.length) { const k = st.pop(), i = k % NX, j = (k / NX) | 0, z = h[k]; v += z; mx += z * X(i); my += z * Y(j); top = Math.max(top, z);
+      for (const m of [i > 0 ? k - 1 : -1, i < NX - 1 ? k + 1 : -1, k - NX, k + NX]) if (m >= 0 && m < NX * NY && !seen[m] && h[m] > 0.35) { seen[m] = 1; st.push(m); } }
+    out.push({ x: mx / v, y: my / v, vol: v * DX * DX, top });
+  }
+  return out;
+}
+const total = h => h.reduce((a, b) => a + Math.max(b, 0), 0) * DX * DX;
+const cap = (h, x0, y0, V) => {      // a spherical cap at 65 degrees
+  const t = Math.tan(65 * Math.PI / 360), a = Math.cbrt(6 * V / (Math.PI * t * (3 + t * t))), h0 = a * t, R = (a * a + h0 * h0) / (2 * h0);
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const r2 = (X(i) - x0) ** 2 + (Y(j) - y0) ** 2; if (r2 < a * a) h[j * NX + i] = Math.sqrt(R * R - r2) - (R - h0); }
+};
+const VOLS = [1, 3, 10, 50, 200], XS = [-100, -60, -20, 30, 95];
+const results = {};
+if (jobs.includes('slide')) {
+  results.slide = [];
+  for (const share of [0.03, 0.1, 0.3, 1]) {
+    PARAMS.g = 0; PARAMS.poolHeight = 0; s.reset(null);
+    const h = new Float32Array(NX * NY); VOLS.forEach((V, k) => cap(h, XS[k], 40, V)); s.writeHeight(h);
+    await advance(1.5);
+    PARAMS.g = g0 * share;
+    await advance(0.5); const h1 = await s.readHeight(), a = bodies(h1);
+    await advance(1); const h2 = await s.readHeight(), b = bodies(h2);
+    const rows = VOLS.map((V, k) => {
+      const near = l => l.filter(q => Math.abs(q.x - XS[k]) < 14).sort((p, q) => q.vol - p.vol)[0];
+      const p = near(a), q = near(b);
+      return { V, speed: p && q ? +(p.y - q.y).toFixed(2) : null, vol: q ? +q.vol.toFixed(1) : 0, top: q ? +q.top.toFixed(2) : 0 };
+    });
+    results.slide.push({ g: share, rows, film: +(total(h2) - b.reduce((z, q) => z + q.vol, 0)).toFixed(1), total: +total(h2).toFixed(1) });
+  }
+}
+if (jobs.includes('level')) {
+  PARAMS.g = g0;
+  results.level = {};
+  // a pool of the clock's own depth (and one of 4 mm, as after the digits have taken theirs) with a 30 mm hole drawn
+  // from it, and the same fluid as a single heap
+  for (const [name, mm, hole] of [['full-hole', 8.5, 30], ['low-hole', 4, 30], ['low-heap', 4, -1]]) {
+    PARAMS.poolHeight = 0; s.reset(null);
+    const h = new Float32Array(NX * NY), W = NX * DX;
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+      const x = X(i), up = Y(j) + PH / 2;
+      if (hole < 0 ? Math.abs(x) < 30 && up < mm * W / 60 : up < mm && Math.abs(x) > hole / 2) h[j * NX + i] = POOL_FILL;
+    }
+    s.writeHeight(h);
+    const series = []; let was = null;
+    for (const t of [0.05, 0.5, 1, 2, 3, 5, 8, 12, 20]) {
+      await advance(t - (was ?? 0)); was = t;
+      const a = await s.readHeight(), tops = [];
+      let bare = 0, pieces = 0, on = false;
+      for (let i = 0; i < NX; i++) {
+        let top = 0, wet = false;
+        for (let j = NY - 1; j >= 0; j--) if (a[j * NX + i] > 1) { top = Y(j) + PH / 2 + DX / 2; }
+        for (let j = NY - 1; j >= NY - 4; j--) if (a[j * NX + i] > 1) wet = true;
+        if (!wet) bare += DX; if (wet && !on) pieces++; on = wet; tops.push(top);
+      }
+      const mean = tops.reduce((x, y) => x + y) / NX, sd = Math.sqrt(tops.reduce((x, y) => x + (y - mean) ** 2, 0) / NX);
+      series.push({ t, bare: +bare.toFixed(1), pieces, sd: +sd.toFixed(2), film: +(total(a) - bodies(a).reduce((z, q) => z + q.vol, 0)).toFixed(0), vol: +total(a).toFixed(0) });
+    }
+    results.level[name] = series;
+  }
+}
+window.results = results; window.done = true;
+log(JSON.stringify(results));
+</script>

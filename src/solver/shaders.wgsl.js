@@ -434,6 +434,24 @@ ${SPARSE_MAIN}
   textureStore(oP, p, vec4f(P, 0.0, 0.0, 0.0));
 }`;
 
+// ---------------- the wetted floor (SPEC.md, "Contact line"; ?wetting=old leaves it out) ----------------
+// The glass along the bottom of a real tank has stood under the pool for years and stays wet. Within `band` mm of the floor
+// (fading over its upper half) the energy of wetting a unit of glass goes from the clock's S = sigma (1 - cos theta) to
+// -k S, and the range of the disjoining pressure from contactM to `range`. There the pool's edge finds no barrier, is drawn
+// over bare glass and leaves a layer behind when pulled from. Both energies keep their gradient: (S, range) depend only on
+// the height of the cell above the floor. `o` = {band (mm), k, range (m)}, written into the shader.
+const floorFn = o => `fn floorAt(j: i32) -> vec2f {   // (energy of wetting per area over contactC e contactM, range)
+  let up = (u.ny - f32(j) - 0.5)*u.dx*1000.0;
+  let w = 1.0 - smoothstep(${(o.band / 2).toFixed(4)}, ${o.band.toFixed(4)}, up);
+  return vec2f(mix(1.0, ${(-o.k).toFixed(6)}, w), mix(u.contactM, ${o.range.toExponential(6)}, w));
+}
+`;
+const put = (code, was, is) => { if (!code.includes(was)) throw new Error('shader text changed: ' + was); return code.replace(was, is); };
+export const pressureWet = o => put(put(put(pressure,
+  '// one of the four 2x2 blocks', floorFn(o) + '// one of the four 2x2 blocks'),
+  'let x = max(h - u.hstar, 0.0)/u.contactM;', `let fl = floorAt(p.y); let x = max(h - u.hstar, 0.0)/fl.y;`),
+  'u.contactC*x*exp(1.0 - x)', 'u.contactC*(fl.x*u.contactM/fl.y)*x*exp(1.0 - x)');
+
 // diagnostic: the free energy (J) per row, whose gradient is the pressure above, plus the kinetic energy
 export const energy = `${U}${clampFn}
 @group(0) @binding(1) var S: texture_2d<f32>;
@@ -624,6 +642,11 @@ export const stats = `${U}
   }
   r[g.x] = vec4f(s, mh, mv, bad);
 }`;
+
+export const energyWet = o => put(put(put(energy,
+  'fn h_(p: vec2i)', floorFn(o) + 'fn h_(p: vec2i)'),
+  'let x = max(m, 0.0)/u.contactM;', 'let fl = floorAt(p.y); let x = max(m, 0.0)/fl.y;'),
+  'u.contactC*u.contactM*2.7182818*', 'u.contactC*u.contactM*fl.x*2.7182818*');
 
 // resting (solver.js, option rest): how far the height has moved anywhere since this was last run, per row (m)
 export const moved = `
