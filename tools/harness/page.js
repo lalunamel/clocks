@@ -14,7 +14,9 @@
       ['createBuffer', 'buf', () => GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST]]) {
       const orig = GPUDevice.prototype[name];
       GPUDevice.prototype[name] = function (d) {
-        const solver = /\/src\/solver\.js/.test(new Error().stack) && !(kind === 'buf' && (d.usage & (GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE)));
+        const stack = new Error().stack;
+        // (not the free drops' buffers: that state is given back to the grid before a snapshot)
+        const solver = /\/src\/solver\.js/.test(stack) && !/\/src\/drops\.js/.test(stack) && !(kind === 'buf' && (d.usage & (GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE)));
         const r = orig.call(this, solver ? { ...d, usage: d.usage | copy() } : d);
         if (solver) resources.push({ kind, r });
         return r;
@@ -175,6 +177,7 @@
   ff.save = async (name, meta) => {
     await ff.drain();
     while (pending.length && ff.replay) pending.shift();
+    solver.flushDrops?.();
     const blobs = [];
     for (const res of resources) blobs.push(await readResource(res));
     const head = new TextEncoder().encode(JSON.stringify({ frame: ff.frame, currents: Array.from(ff.currents), record: ff.record, sizes: blobs.map(b => b.length), meta }));

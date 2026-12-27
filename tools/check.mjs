@@ -56,12 +56,12 @@ for (const g of askedUi ?? []) if (!UI_GROUPS.includes(g)) { console.error(`no u
 // (--only ui-test without --ui means all of it)
 const ui = askedUi ?? (mode === 'full' || only ? UI_GROUPS : uiGroups());
 
-const TESTS = { quick: ['clock-test', ...(ui.length ? ['ui-test'] : [])], full: ['clock-test', 'ui-test', 'solver-test', 'rosensweig', 'fps'] }[mode];
+const TESTS = { quick: ['clock-test', ...(ui.length ? ['ui-test'] : [])], full: ['clock-test', 'ui-test', 'solver-test', 'drops-test', 'rosensweig', 'fps'] }[mode];
 const table = mode === 'full' || only ? { ...QUICK, ...FULL } : QUICK;
-if (flag('list')) { console.log('quick:', Object.keys(QUICK).join(' '), '\nfull: ', Object.keys(FULL).join(' '), '\ntests: clock-test ui-test solver-test rosensweig fps', '\nui groups:', UI_GROUPS.join(' '), '(quick would run:', ui.join(' ') || 'none', ')'); process.exit(0); }
+if (flag('list')) { console.log('quick:', Object.keys(QUICK).join(' '), '\nfull: ', Object.keys(FULL).join(' '), '\ntests: clock-test ui-test solver-test drops-test rosensweig fps', '\nui groups:', UI_GROUPS.join(' '), '(quick would run:', ui.join(' ') || 'none', ')'); process.exit(0); }
 const wanted = n => !only || only.includes(n);
 const scenarios = Object.entries(table).filter(([n]) => wanted(n));
-const tests = flag('no-tests') ? [] : only ? ['clock-test', 'ui-test', 'solver-test', 'rosensweig', 'fps'].filter(wanted) : TESTS;
+const tests = flag('no-tests') ? [] : only ? ['clock-test', 'ui-test', 'solver-test', 'drops-test', 'rosensweig', 'fps'].filter(wanted) : TESTS;
 if (!scenarios.length && !tests.length) { console.error(`nothing is called ${only}; see --list`); process.exit(2); }
 
 const outDir = path.join(root, 'dev/out/check');
@@ -151,6 +151,19 @@ async function solverTest(cdp) {
   await page.close();
   return { name: 'solver-test', seconds: (Date.now() - began) / 1000, failed, notes };
 }
+/** free drops (src/drops.js, dev/drops-test.html): a planted sliver rounds, slides into the pool, volume kept */
+async function dropsTest(cdp) {
+  const began = Date.now(), failed = [], notes = [];
+  const page = await cdp.newPage({ width: 600, height: 400 });
+  try {
+    await page.goto(server.url + 'dev/drops-test.html');
+    await page.until('window.done', 120000);
+    failed.push(...await page.eval('window.results.fails'));
+    failed.push(...page.problems.filter(p => !p.includes('404')));
+  } catch (e) { failed.push(e.message); }
+  await page.close();
+  return { name: 'drops-test', seconds: (Date.now() - began) / 1000, failed, notes };
+}
 /** the solver against a published Rosensweig experiment (dev/rosensweig.html): threshold, height, volume */
 async function rosensweigTest(cdp) {
   const began = Date.now(), page = await cdp.newPage(), failed = [], notes = [];
@@ -227,9 +240,10 @@ if (scenarios.length) {
 }
 if (nodeTests) testResults.push(await nodeTests);
 if (tests.includes('ui-test')) { console.log('ui-test ...'); testResults.push(await uiTest()); }
-if (tests.includes('solver-test') || tests.includes('rosensweig') || tests.includes('fps')) {
+if (['solver-test', 'drops-test', 'rosensweig', 'fps'].some(t => tests.includes(t))) {
   const cdp = await connect(`check ${mode} tests`);
   if (tests.includes('solver-test')) { console.log('solver-test ...'); testResults.push(await solverTest(cdp)); }
+  if (tests.includes('drops-test')) { console.log('drops-test ...'); testResults.push(await dropsTest(cdp)); }
   if (tests.includes('rosensweig')) { console.log('rosensweig ...'); testResults.push(await rosensweigTest(cdp)); }
   // (last, with everything else finished)
   if (tests.includes('fps')) { console.log('frame rate ...'); testResults.push(await fpsTest(cdp)); }

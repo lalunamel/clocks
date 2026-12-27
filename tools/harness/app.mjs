@@ -2,7 +2,7 @@
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 
 const PAGE_JS = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'page.js'), 'utf8');
-const QUERY_KEYS = ['wetting', 'depth', 'grid', 'tank', 'mode', 'p', 'c', 'vol', 'hop', 'time', 'h', 'yaw', 'pitch', 'zoom', 'xray', 'field', 'rest', 'feedback', 'preset'];
+const QUERY_KEYS = ['drops', 'wetting', 'depth', 'grid', 'tank', 'mode', 'p', 'c', 'vol', 'hop', 'time', 'h', 'yaw', 'pitch', 'zoom', 'xray', 'field', 'rest', 'feedback', 'preset'];
 
 /** 'depth=20&grid=31x15&magShape=pot' -> object */
 export const parseSet = s => Object.fromEntries(new URLSearchParams(s ?? ''));

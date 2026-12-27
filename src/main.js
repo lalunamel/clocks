@@ -1,5 +1,5 @@
 // App shell: device, frame loop, camera, input and UI. The physics lives in solver.js, the look in renderer.js.
-import { COLS, NMAG, DEPTH, DEPTH_SPEC, GRID, DEFAULT_GRID, SCALE, BLOB_SCALE, TANK_KEY, W, H, PARAMS, POLE_Z, magX, magY } from './config.js';
+import { COLS, NMAG, DEPTH, DEPTH_SPEC, GRID, DEFAULT_GRID, SCALE, BLOB_SCALE, TANK_KEY, W, H, PARAMS, POLE_Z, magX, magY, FREE_DROPS } from './config.js';
 import { CLOCKABLE } from './layout.js';
 import { createClock } from './clock.js';
 import { createFreeform, magnetAt } from './freeform.js';
@@ -227,7 +227,7 @@ async function init() {
 
   const [{ createSolver }, { createRenderer }] = await Promise.all([import('./solver.js'), import('./renderer.js')]);
   // ?rest=1: still fluid is left alone (no solver work, and no redraw while the picture would be the same)
-  solver = await createSolver(device, { rest: q.get('rest') === '1' });
+  solver = await createSolver(device, { rest: q.get('rest') === '1', drops: FREE_DROPS });
   renderer = await createRenderer(device, canvas, format);
   resize();
 

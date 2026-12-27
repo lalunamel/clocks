@@ -70,6 +70,7 @@ try {
   const start = await page.eval('__ff.orig.stats().then(s => s.volume)');
   const series = [], ends = [], tracks = [], done = [];
   let live = [], thinLive = [], frame = 0, T = 0; const thinDone = [];
+  let stillMax = 0;
   const dt = 0.5;
   for (const time of times) {
     await page.eval(`app.setTime('${time}')`);
@@ -86,8 +87,9 @@ try {
       const next = [];
       for (const b of loose) {
         const w = live.find(o => !o.taken && Math.hypot(o.x - b.x, o.y - b.y) < 5);
-        if (w) { w.taken = true; next.push({ ...b, since: w.since, path: w.path + Math.hypot(w.x - b.x, w.y - b.y), peak: Math.max(w.peak, b.vol) }); }
-        else next.push({ ...b, since: T, path: 0, peak: b.vol });
+        const moved = w ? Math.hypot(w.x - b.x, w.y - b.y) : 9, still = moved < 0.5 ? w.still + dt : 0; stillMax = Math.max(stillMax, still);
+        if (w) { w.taken = true; next.push({ ...b, still, since: w.since, path: w.path + Math.hypot(w.x - b.x, w.y - b.y), peak: Math.max(w.peak, b.vol) }); }
+        else next.push({ ...b, still: 0, since: T, path: 0, peak: b.vol });
       }
       for (const o of live) if (!o.taken) done.push({ at: o.since, x: +o.x.toFixed(0), y: +o.y.toFixed(0), now: +o.vol.toFixed(1), life: T - o.since, vol: +o.peak.toFixed(1), speed: +(o.path / Math.max(dt, T - dt - o.since)).toFixed(2), sliver: o.sliver });
       live = next;
@@ -127,7 +129,7 @@ try {
     briefDrops: short.length, looseRest: r(avg(after.map(q => q.loose)), 2), looseVolRest: r(avg(after.map(q => q.looseVol))), sliversRest: r(avg(after.map(q => q.slivers)), 2),
     thinRest: r(avg(after.map(q => q.thin)), 2), thinMoving: r(avg(moving.map(q => q.thin)), 2), thin3s: thinDone.filter(a => a >= 3).length,
     film: r(avg(series.map(q => q.film))), miss: ends.reduce((a, e) => a + e.miss, 0), dirtyCells: ends.reduce((a, e) => a + e.dirty.length, 0), thinCells: ends.reduce((a, e) => a + e.thin, 0), nan: ends.some(e => e.nan), drift: r(Math.max(...ends.map(e => Math.abs(e.drift))), 3),
-    slugs: r(avg(ends.map(e => e.slugsDone))), stepMs: await page.eval('__ff.stepMs()') };
+    stillMax, drops: await page.eval('app.solver.drops?.stats ?? null'), slugs: r(avg(ends.map(e => e.slugsDone))), stepMs: await page.eval('__ff.stepMs()') };
   console.log(`SUMMARY ${JSON.stringify(SUM)}`);
   fs.writeFileSync(path.join(out, `lq-${name}.json`), JSON.stringify({ SUM, ends, done, series }));
   if (page.problems.length) console.log('problems:', page.problems);

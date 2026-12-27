@@ -3,6 +3,7 @@
 import { NX, NY, DX, DEPTH, POOL_FILL, GLASS_GAP, GLASS_ZONE, H as PANEL_H, NMAG, PARAMS, FEEDBACK } from './config.js';
 import { geometry, radialTable, rectTable, RADIAL, RECT } from './magnets.js';
 import * as W from './solver/shaders.wgsl.js';
+import { createDrops, stampOutput } from './drops.js';
 
 const MU0 = 4e-7 * Math.PI;
 export async function createSolver(device, opts = {}) {
@@ -68,12 +69,16 @@ export async function createSolver(device, opts = {}) {
   // for the demos page: the smoother with the floor it used to have (moving fluid came out dotted with it)
   if (opts.demo) code.blurYfloor = W.blur('y', 0.03);
   Object.assign(code, { midFieldFar: W.midFieldFar, farCorr: W.farCorr });
+  // opts.drops (the clock): small bodies off the pool are carried as free drops (drops.js)
+  const free = opts.drops ? await createDrops(device, { S, Pc }) : null;
+  if (free) code.output = stampOutput(W.output);
   const pl = Object.fromEntries(await Promise.all(Object.entries(code).map(async ([n, c]) =>
     [n, await mk(c, n)])));
   const bg = (p, res) => device.createBindGroup({ layout: pl[p].getBindGroupLayout(0),
     entries: res.map((r, i) => r && ({ binding: i, resource: r instanceof GPUBuffer ? { buffer: r } : r instanceof GPUTexture ? r.createView() : r })).filter(Boolean) });
   const U = ubo;
   const two = f => [0, 1].map(f);
+  const dropsB = free?.buffers;
   const G = {
     fieldCoarse: bg('fieldCoarse', [U, discB, curB, hB]), fieldCoarseRect: bg('fieldCoarseRect', [U, discB, curB, hB, rectB]), fieldCoef: bg('fieldCoef', [U, hB, cB]), fieldCoarseOther: bg('fieldCoarseOther', [U, discB, curB, hB]), fieldCoefSigned: bg('fieldCoefSigned', [U, hB, cB]), fieldFull: bg('fieldFull', [null, cB, Pc, Mc]),
     classify: two(i => bg('classify', [U, S[i], flagB])), argsReset: bg('argsReset', [argB]),
@@ -94,7 +99,7 @@ export async function createSolver(device, opts = {}) {
     blurX: bg('blurX', [A[0], A[1], null, listB]), blurY: bg('blurY', [A[1], A[2], A[0], listB]),
     velocity: two(i => bg('velocity', [U, S[i], A[2], S[1 - i], listB])),
     flux: two(i => bg('flux', [U, S[i], S[1 - i], listB, prevB])),
-    output: two(i => bg('output', [U, S[i], Mc, cB, out])),
+    output: two(i => bg('output', [U, S[i], Mc, cB, out, ...(opts.drops ? [dropsB.dropB, dropsB.nearB] : [])])),
     volumes: two(i => bg('volumes', [U, S[i], volB])),
     stats: two(i => bg('stats', [U, S[i], statB])),
     energy: two(i => bg('energy', [U, S[i], Lf, Pc, prevB, enB])),
@@ -233,6 +238,7 @@ export async function createSolver(device, opts = {}) {
       let same = true; for (let i = 0; i < NMAG; i++) { const v = c[i] || 0; if (v !== currents[i]) { same = false; currents[i] = v; } }
       if (!same) {
         fieldDirty = true; device.queue.writeBuffer(curB, 0, currents);
+        free?.setCurrents(currents);
         if (still.resting || currents.some((v, i) => Math.abs(v - atWake[i]) > 1e-3)) wake('coils');
       }
     },
@@ -254,6 +260,10 @@ export async function createSolver(device, opts = {}) {
         uWas.set(uArr);
       }
       if (!options.rest && still.resting) wake('option');
+      if (free) {
+        if (free.count) wake('drops');
+        free.update(cur, n * dt);
+      }
       if (still.resting) { api.simTime += n * dt; return 0; }
       if (options.rest) watch(n * dt);      // (looks at the state as the frames already submitted leave it)
       const key = [p.Ms, p.muR, p.H0].join();
@@ -284,26 +294,34 @@ export async function createSolver(device, opts = {}) {
         }
       }
       for (const s of S) device.queue.writeTexture({ texture: s }, d, { bytesPerRow: NX * 16 }, [NX, NY]);
-      cur = 0; fieldDirty = true; api.simTime = 0; clearT(); wake('reset');
+      cur = 0; fieldDirty = true; api.simTime = 0; clearT(); wake('reset'); free?.clear();
       writeUniforms(PARAMS.dtSub);
     },
-    async readVolumes() { return reduce('volumes', volB, NMAG * 4, NMAG); },
+    /** the free drops (drops.js), or null */
+    drops: free,
+    flushDrops() { free?.flush(cur); },
+    async readVolumes() {
+      const list = free?.snapshot();
+      const v = await reduce('volumes', volB, NMAG * 4, NMAG);
+      return free ? free.addVolumes(v, list) : v;
+    },
     async stats() {
+      const list = free?.snapshot();
       const d = await reduce('stats', statB, NY * 16, NY);
       let v = 0, mh = 0, mv = 0, bad = 0;
       for (let j = 0; j < NY; j++) { v += d[4 * j]; mh = Math.max(mh, d[4 * j + 1]); mv = Math.max(mv, d[4 * j + 2]); bad += d[4 * j + 3]; }
-      return { volume: v * 1000 * cell * cell, maxH: mh * 1000, maxSpeed: mv * 1000, nan: bad > 0 };  // mm^3, mm, mm/s
+      return { volume: v * 1000 * cell * cell + (free ? free.volume(list) : 0), maxH: mh * 1000, maxSpeed: mv * 1000, nan: bad > 0 };  // mm^3, mm, mm/s
     },
     // ---- diagnostics used by dev/ pages ----
     async readHeight() {   // Float32Array NX*NY of h - h* in mm
       const d = await readback((enc, dst) => enc.copyTextureToBuffer({ texture: S[cur] }, { buffer: dst, bytesPerRow: NX * 16 }, [NX, NY]), NX * NY * 16);
       const h = new Float32Array(NX * NY); for (let k = 0; k < h.length; k++) h[k] = (d[4 * k] - PARAMS.hFilm) * 1000;
-      return h;
+      return free ? free.addHeight(h) : h;
     },
     writeHeight(hmm) {
       const d = new Float32Array(NX * NY * 4); for (let k = 0; k < NX * NY; k++) d[4 * k] = PARAMS.hFilm + Math.max(hmm[k], 0) * 1e-3;
       for (const s of S) device.queue.writeTexture({ texture: s }, d, { bytesPerRow: NX * 16 }, [NX, NY]);
-      cur = 0; clearT(); wake('height');
+      cur = 0; clearT(); wake('height'); free?.clear();
     },
     // artificially uniform applied field: magnetisation M (A/m), restoring gradient G (Pa/m). null restores the magnets.
     setUniformField(f) {

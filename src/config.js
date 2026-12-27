@@ -95,5 +95,7 @@ export const PARAMS = {
 // ?wetting=old: the contact line as it was, the same on all of the glass (bit for bit), for comparisons
 export const OLD_WETTING = QUERY.get('wetting') === 'old';
 if (OLD_WETTING) PARAMS.floorBand = 0;
+// small bodies off the pool are carried as free drops (drops.js); ?drops=old leaves them on the grid
+export const FREE_DROPS = QUERY.get('drops') !== 'old';
 export const DEFAULTS = { ...PARAMS };
 for (const k in OV) if (k in PARAMS) PARAMS[k] = OV[k];
