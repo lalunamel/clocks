@@ -340,17 +340,19 @@ check('stores from before there were versions are discarded and removed', discar
 await run('localStorage.clear()');
 await open('?instant&time=12:34');
 r = await run(`(async () => { const s = app.settings, o = () => app.clock.options;
-  const all = () => ['conc', 'sigma', 'nu', 'drag', 'timeScale', 'hopTime', 'slew', 'launchGap', 'span', 'maxClaim'].map(k => s.get(k));
+  const names = ['conc', 'sigma', 'nu', 'drag', 'timeScale', 'hopTime', 'slew', 'launchGap', 'span', 'maxClaim'];
+  const all = () => names.map(k => s.get(k));
   const shown = () => [...document.querySelectorAll('#settings .rows input, #settings .rows select')].map(x => x.id.slice(4));
   const look = all(), ends = {};
   for (const k of ['magnetism', 'tension', 'thickness', 'speed', 'slug']) for (const end of ['min', 'max']) {
-    s.set(k, +document.getElementById('set-' + k)[end]); ends[k + '-' + end] = all().map((v, i) => v === look[i] ? '' : v > look[i] ? '+' : '-').join(); s.reset(k);
+    s.set(k, +document.getElementById('set-' + k)[end]); ends[k + '-' + end] = all().flatMap((v, i) => v === look[i] ? [] : [names[i] + (v > look[i] ? '+' : '-')]).join(' '); s.reset(k);
   }
   return { look, back: all(), ends, shown: shown() }; })()`);
 check('the panel has the few sliders, and no more', `${r.shown}` === 'magnetism,tension,thickness,speed,slug,volumePerBlob,depth,magShape,poolHeight', `${r.shown}`);
-check('each combined slider moves its values both ways and back to the look', `${r.look}` === `${r.back}` && r.ends['magnetism-min'] === '-,,-,,,,,,' && r.ends['magnetism-max'] === '+,,+,,,,,,'
-  && r.ends['tension-max'] === ',+,,,,,,,,' && r.ends['thickness-min'] === ',,-,-,,,,,,' && r.ends['speed-max'] === ',,,,+,-,-,,,' && r.ends['speed-min'] === ',,,,-,+,+,+,,'
-  && r.ends['slug-min'] === ',,,,,,,,,' && r.ends['slug-max'] === ',,,,,,,,+,+', JSON.stringify(r));
+const ENDS = { 'magnetism-min': 'conc- nu-', 'magnetism-max': 'conc+ nu+', 'tension-min': 'sigma-', 'tension-max': 'sigma+',
+  'thickness-min': 'nu- drag-', 'thickness-max': 'nu+ drag+', 'speed-min': 'timeScale- hopTime+ slew+ launchGap+', 'speed-max': 'timeScale+ hopTime- slew-',
+  'slug-min': '', 'slug-max': 'span+ maxClaim+' };
+check('each combined slider moves its values both ways and back to the look', `${r.look}` === `${r.back}` && Object.entries(ENDS).every(([k, v]) => r.ends[k] === v), JSON.stringify(r));
 // 12 / 24 hour button: the display changes, and the choice is kept
 await run('localStorage.clear()');
 const HOURS = `({ time: app.clock.state.time, button: document.getElementById('hours').textContent, stored: localStorage.getItem('hours') })`;

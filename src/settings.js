@@ -57,8 +57,8 @@ const NU_MAX = 27;            // mm2/s
 const within = (v, key) => Math.min(SPECS[key].max, Math.max(SPECS[key].min, v));
 const KNOBS = {
   // from the look's concentration (in the middle) to the same two ends under every look: much over 2 vol % the fluid
-  // turns spiky and leaves the digits thin, and at the front glass (the standard look, the strongest, goes a tenth up)
-  magnetism: { neutral: 0, of: { conc: (base, x) => base + (x > 0 ? Math.max(CONC_HIGH, 1.1 * base) - base : base - CONC_LOW) * x / 100 } },
+  // turns spiky and leaves the digits thin, and at the front glass (the standard look, the strongest, goes only a twentieth up)
+  magnetism: { neutral: 0, of: { conc: (base, x) => base + (x > 0 ? Math.max(CONC_HIGH, 1.05 * base) - base : base - CONC_LOW) * x / 100 } },
   // (the wetting angle stays: raised with the tension it left the colon's dots and whole digits without fluid)
   tension: { neutral: 100, of: { sigma: (base, x) => within(base * x / 100, 'sigma') } },
   // (the in-plane viscosity goes less far: above about 27 mm2/s the solver's surface breaks up)

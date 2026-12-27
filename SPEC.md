@@ -275,7 +275,7 @@ exactly as it comes (the values are not recomputed).
 
 | slider | moves | range |
 |---|---|---|
-| Magnetism | particle concentration, and with it Ms, muR, density, film viscosity (`src/fluid.js`) | -100..100: from the look's to 0.85 or 2 vol % (standard: a tenth up) |
+| Magnetism | particle concentration, and with it Ms, muR, density, film viscosity (`src/fluid.js`) | -100..100: from the look's to 0.85 or 2 vol % (standard: a twentieth up) |
 | Surface tension | sigma (not the wetting angle: raised with it, the colon's dots got no fluid) | 80..130 % |
 | Thickness | drag in proportion, viscosity with its square root, at most 27 mm2/s | 70..150 % |
 | Speed | time speed and travel time per magnet (half each), current ramp, delay between slugs when slow | 50..120 % |
