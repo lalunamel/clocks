@@ -159,6 +159,19 @@ An earlier second look ("Spiky", one blob per magnet with its own transport) was
 * Contact term: a disjoining pressure on the mobile film, p = A (m/mc) exp(1-m/mc), m = h - h*, A = sigma(1-cos theta)/(e mc),
   mc = `contactM` 80 um, theta 65 deg. The earlier x^2(1-x) form on h*/h peaked below a droplet's Laplace pressure, so drops
   drained into the precursor film.
+* **Pinning.** A range of 80 um on a 420 um grid makes the edge a step in one cell, and a step is held by the grid: with
+  the coils off, a drop of 200 mm^3 does not move under a tenth of the buoyant gravity and a 30 mm hole in the pool is
+  still 16..24 mm after 20 s (`dev/wetting.html`). A free edge would slide at about 60 mm/s times the share of gravity.
+  A wider range frees it (200 um: within 20 % of free for drops of 50 mm^3 and more) but lets small drops drain into the
+  film (10 mm^3 at 200 um), and in the clock doubles the film and the coils do not come to rest. So the glass above the
+  pool keeps 80 um: **small drops there, under about 5 mm^3, can still stick.**
+* **The wetted floor** (`pressureWet`; `floorBand`, `floorWet`, `floorRange`). Within 3 mm of the floor, fading out over
+  the upper half, the energy of wetting a unit of glass goes from S = sigma (1 - cos theta) to -S, and the range from
+  80 to 400 um. There the pool's edge is free: a hole closes within a second, a heap spreads across the floor in 12..20 s,
+  and the pool stays one level body through the draws instead of several lumps with bare floor. The band depends only on
+  the cell's height, so the pressure is still the gradient of an energy. It holds the pool a little, so draws are asked
+  with 3 % more current and a digit needs 0.75 (not 0.7) of its share to be given nothing from the pool (`slug.js`).
+  `?wetting=old` is the contact line and the controller as they were, bit for bit.
 * The induced-magnetisation term is gated to where the applied M/Ms at the glass exceeds 0.6..0.85 (a holding coil). Ungated, it
   froze columns into needles in weak far fields and stopped blobs following the next coil.
 * Known limits: 2 mm^3 droplets thin away into a sub-threshold film; some drops stay levitated as needles by the far field of
