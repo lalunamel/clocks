@@ -32,7 +32,7 @@ const UI_FILES = [          // first match wins; a source file that is not liste
   [/^(dev|tools)\//, []],
   [/^(src\/demos\/|demos\.html)/, ['demos']],
   [/^src\/freeform\.js/, ['freeform', 'mouse']],
-  [/^src\/settings\.js/, ['settings', 'tank', 'field', 'quality']],
+  [/^src\/(settings|presets)\.js/, ['settings', 'tank', 'field', 'quality']],
   [/^src\/(renderer\.js|render\/)/, ['freeform', 'mouse', 'field', 'quality', 'demos']],
   [/^src\/(clock|slug)\.js/, ['freeform', 'settings', 'tank']],
   [/^src\/(magnets|fluid|styles)\.js/, ['freeform', 'settings', 'demos']],

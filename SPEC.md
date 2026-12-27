@@ -225,6 +225,22 @@ uses |H| and treats M as normal to the glass, so where the field lies in the pla
 Slug length `span`, fluid per slug `maxClaim`, crossfade `fallFrom` (`fallBy` = +0.4), `launchGap`, current ramp (`slew`,
 shown as ms for a full coil). Extreme values are allowed to spoil the digits; the defaults recover them.
 
+## Presets (`src/presets.js`, Settings > Look; `?preset=name`)
+A preset is a set of panel values over the clock's own; `standard` is the empty one and the default. Choosing applies live.
+What the user changes while a preset is chosen is stored under that preset's name (the standard one's stays at
+`user.ferrolic`, where settings were before presets), so switching loses nothing; reset goes back to the preset as it
+comes. Total fluid is the tank's and is shared. A changed row is marked against the preset's value. No preset needs a
+rebuild or a refill. Judge new values with `node dev/preset-eval.mjs name 'preset=smooth'` and by eye: viscosity near the
+top of its slider (35) is numerically unstable, bar, ring, pot and tip poles do not form digits, and fast hops with a
+thin fluid bring grid-scale grain while it moves.
+
+**Colon dots in weak fluid** (`slug.js`, `evenDots`). The colon is formed by one slug that drops the lower dot in passing.
+Below the clock's magnetic strength that slug comes out several times too big (surface tension holds it together) and
+nearly all of it ended in the upper dot (up to 975 mm^3 for 230), which no drain could reach. Metering at the pool does
+not work (a lone column comes up big or not at all). Instead, once the slugs are done, the coil between the dots draws a
+bridge, which parts in the middle, and an overfull lower dot drains to the pool. Only under 9.5 kA/m: the default is
+untouched.
+
 ## Fluid recipe (`src/fluid.js`)
 Concentration (nominal 2.1 vol %) moves Ms, muR, density and viscosity; surfactant (1 = usual dose)
 moves surface tension and wetting angle. Both are exact at the clock's defaults. The rows they set can then be changed by

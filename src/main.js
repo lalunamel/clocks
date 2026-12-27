@@ -685,7 +685,7 @@ window.app = {
 };
 
 const settings = createSettings({
-  root: $('settings'), button: $('settingsBtn'), overrides: URL_CLOCK,
+  root: $('settings'), button: $('settingsBtn'), overrides: URL_CLOCK, preset: q.get('preset'),
   onClock: setClockOption, onRefill: refill, onTank: rebuild, onToggle: wake, intensity: fieldView.intensity, onIntensity: v => setField({ intensity: v }),
   quality: qualityMode, onQuality: setQuality,
 });

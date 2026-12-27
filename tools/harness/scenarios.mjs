@@ -3,6 +3,8 @@
 //                             records the metrics of that start as the reading "start"
 //   t.change(page, label, t)  sets the time, runs until settled, records the reading
 //   t.hold(page, label, s)    runs s seconds as it is, records the reading
+import { PRESETS, DEFAULT_PRESET } from '../../src/presets.js';
+
 const freeform = (name, set) => async t => {
   const page = await t.settled({}, { silent: true });
   await page.eval(`app.setMode('freeform')`);           // the magnets that hold the digits stay on
@@ -18,6 +20,13 @@ const extreme = set => async t => {
   await t.change(page, 'recovery', '12:36', { max: 40 });
 };
 const build = set => async t => { const page = await t.settled(set); await t.change(page, 'change', '12:35'); };
+
+// a preset from the pool, then two changes of time
+const preset = name => async t => {
+  const page = await t.settled({ preset: name });
+  await t.change(page, '12:35', '12:35');
+  await t.change(page, '20:08', '20:08');
+};
 
 // the one-digit tank (?tank=digit): 1, then 2, then 8, through the slug controller
 const oneDigit = async t => {
@@ -57,5 +66,7 @@ export const FULL = {
   'fluid-surfactant-5': extreme({ surfactant: 5 }),
   'fluid-little': build({ poolHeight: '4' }),
   'fluid-much': build({ poolHeight: '24' }),
+  // the presets (the standard one is `default`)
+  ...Object.fromEntries(Object.keys(PRESETS).filter(p => p !== DEFAULT_PRESET).map(p => [`preset-${p}`, preset(p)])),
 };
 export const SOLVER_KNOWN_FAIL = ['c', 'f', 'g'];

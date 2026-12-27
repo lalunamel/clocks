@@ -2,7 +2,7 @@
 // coils. The slug advances by switching on the coil ahead and then letting go of the tail; coils of the digit that it
 // passes stay on, so the fluid strings out over them. Coil currents only. No GPU, no DOM.
 import { COLS, ROWS, NMAG, W, SCALE, BLOB_SCALE, DEPTH, POOL_FILL, DRAW_PRIOR, DRAW_GAIN, PARAMS } from './config.js';
-import { BOXES, POOLSIDE, DIGIT_MID, COLON_GAP, cells } from './layout.js';
+import { BOXES, POOLSIDE, DIGIT_MID, COLON, COLON_GAP, cells } from './layout.js';
 import { timeCells } from './clock.js';
 
 const BOTTOM = ROWS - 1;      // the bottom row sits in the pool; rows from POOLSIDE down are only passed through
@@ -87,6 +87,9 @@ export function createSlugClock(opts = {}) {
     settleTime: 1.0, trimFor: 6, dropVolume: 3 * SCALE * SCALE, tapCurrent: 0.07, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
     // fluid standing just above the pool (rows from POOLSIDE down): taken down after lowAge s, again after lowAgain s
     remnantVolume: 12 * SCALE * SCALE, lowAge: 1.5, lowAgain: 2.5, lowTries: 5,
+    // a colon dot over this share of a magnet's fluid is evened out (see evenDots), in fluid weaker than dotsBelow (A/m,
+    // the clock's own magnetic strength), at most dotTries times after each change
+    dotOver: 1.8, dotsBelow: 9500, dotTries: 4,
     ...opts,
   };
   const currents = new Float32Array(NMAG), want = new Float32Array(NMAG), trim = new Float32Array(NMAG);
@@ -94,11 +97,12 @@ export function createSlugClock(opts = {}) {
   const lowSince = new Float64Array(NMAG).fill(-1), lowTried = new Uint8Array(NMAG), lowNext = new Float64Array(NMAG);
   let target = new Set(), held = new Set(), jobs = [], T = 0, hop = o.hopTime, now = 0, quietSince = 0, seen = null, taps = [];
   let landed = 0;               // when the last slug came to rest (repair taps do not count)
+  let evened = 0;               // how often the colon has been evened out since the last change
   const drawn = new Set();      // pool columns drawn from, still to be tidied
   let boxes = [], rounds = 0;
   let gain = o.drawYield;       // mm^3 a draw brings up per mm^3 looked up in DRAW, learnt from the draws so far
   const state = { time: null, moving: false, repairing: false, carriers: [] };
-  const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0], repairs: { total: 0, sweep: 0, lift: 0, drain: 0, tap: 0 }, events: [] };
+  const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0], repairs: { total: 0, sweep: 0, lift: 0, drain: 0, tap: 0, dots: 0 }, events: [] };
 
   // groups of cells that are planned together: digit boxes for a time, connected strokes for any other pattern
   function groupsOf(set, clockFace) {
@@ -300,7 +304,7 @@ export function createSlugClock(opts = {}) {
   function retarget(next, instant, clockFace) {
     target = next;
     boxes = groupsOf(next, clockFace);
-    tries.fill(0); lowTried.fill(0);
+    tries.fill(0); lowTried.fill(0); evened = 0;
     state.repairing = false;
     rounds = 0;
     abort();
@@ -386,9 +390,28 @@ export function createSlugClock(opts = {}) {
     }
   }
 
+  // The slug that forms the colon carries both dots' fluid and drops the lower one in passing. A fluid weaker than the
+  // clock's own holds together too well for that: the slug is several times what was asked, and nearly all of it ends up in
+  // the upper dot, which has no stroke to share it with. The coil between the two draws a bridge, which parts in the middle
+  // when it lets go and leaves about half in each; what is then too much in the lower dot goes down to the pool.
+  function evenDots(v) {
+    if (PARAMS.Ms >= o.dotsBelow || COLON_GAP !== 2 || COLON.length !== 2 || evened >= o.dotTries) return false;
+    const [top, bottom] = COLON, over = o.dotOver * o.volumePerBlob;
+    if (!held.has(top) || !held.has(bottom)) return false;
+    if (v[top] > over && v[top] > v[bottom]) taps.push({ c: top + COLS, t: 0.6, I: 1 });
+    else if (v[bottom] > over) {
+      const path = [bottom];
+      while (rowOf(path[path.length - 1]) < BOTTOM) path.push(path[path.length - 1] + COLS);
+      state.repairing = true;
+      start([{ lift: false, drain: true, path, claim: new Set([bottom]), dark: new Set([bottom]), vol: v[bottom] }]);
+    } else return false;
+    evened++; quietSince = now; stats.repairs.total++; stats.repairs.dots++;
+    return true;
+  }
+
   // nothing moving: fetch what a stroke is short of, and clear away what lies where it should not
   function closedLoop(v) {
-    if (now - quietSince < o.settleTime) return;
+    if (now - quietSince < o.settleTime || evenDots(v)) return;
     const V = o.volumePerBlob, lists = [];
     for (const g of boxes) {
       const short = g.filter(c => v[c] < o.shortFraction * V && tries[c] < o.maxTries);

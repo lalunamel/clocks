@@ -541,6 +541,111 @@ for (const bad of ['{"user":{"ferrolic":{"conc":99,"surfactant":-1}}}', '{"user"
 await run('localStorage.clear(); sessionStorage.clear()');
 }
 
+async function presets(E) {
+  const { send, run, size, shot, check, open, clean } = E;
+  let r;
+  await size(1280, 720);
+  await clean();
+await open('?instant&time=12:34');
+const STATE = `(async () => { const P = (await import('/src/config.js')).PARAMS, o = app.clock.options, looks = [...document.querySelectorAll('#settings .looks button')];
+  return { preset: app.settings.preset, pressed: looks.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.id), marked: looks.filter(b => b.classList.contains('changed')).map(b => b.id),
+    rows: document.querySelectorAll('#settings .row.changed').length, button: document.getElementById('defaults').textContent,
+    conc: P.conc, Ms: P.Ms, nu: P.nu, drag: P.drag, sigma: P.sigma, time: P.timeScale, vol: o.volumePerBlob, hop: o.hopTime, span: o.span,
+    shown: ['conc', 'drag', 'volumePerBlob'].map(k => document.getElementById('set-' + k).value).join(),
+    stored: localStorage.getItem('ferrofluid.settings.v2') }; })()`;
+const click = id => run(`document.getElementById('${id}').click()`);
+const fluid = `(async () => { const P = (await import('/src/config.js')).PARAMS; return [P.conc, P.Ms, P.muR, P.rho, P.nu, P.filmNu, P.sigma, P.contactAngle, P.drag, P.timeScale].join(); })()`;
+const dflt = await run(fluid);
+r = await run(`(() => { const first = document.querySelector('#settings .rows').firstElementChild, b = [...first.querySelectorAll('button')];
+  return { first: first.className, names: b.map(x => x.querySelector('strong').textContent), lines: b.every(x => x.querySelector('span').textContent.length > 20) }; })()`);
+const start = await run(STATE);
+check('the looks are at the top of Settings, each with a line; standard is chosen and nothing stored', r.first === 'looks' && r.names.length >= 5 && r.names[0] === 'Standard' && r.lines
+  && `${start.pressed}` === 'preset-standard' && start.stored === null && start.button === 'Reset to defaults', JSON.stringify({ r, start }));
+await click('preset-honey');
+r = await run(STATE);
+check('choosing a preset applies it live, moves its sliders and is saved; nothing is marked changed', r.preset === 'honey' && `${r.pressed}` === 'preset-honey' && r.conc === 1.2 && r.drag === 35 && r.time === 0.65
+  && r.vol === 250 && Math.abs(r.nu - 25e-6) < 1e-12 && r.shown === '1.2,35,250' && !r.marked.length && !r.rows && r.button === 'Reset to Honey' && JSON.parse(r.stored).preset === 'honey', JSON.stringify(r));
+r = await run(`(() => { const d = document.getElementById('set-drag'); d.value = 20; d.dispatchEvent(new Event('input')); return 1; })()`);
+r = await run(STATE);
+check('a slider moved afterwards marks the preset as changed', r.drag === 20 && `${r.marked}` === 'preset-honey' && r.rows === 1, JSON.stringify(r));
+await open('?instant&time=12:34');
+r = await run(STATE);
+check('the preset and its change persist', r.preset === 'honey' && r.drag === 20 && r.conc === 1.2 && r.vol === 250, JSON.stringify(r));
+await click('defaults');
+r = await run(STATE);
+check('reset returns to the chosen preset', r.preset === 'honey' && r.drag === 35 && !r.marked.length && !r.rows, JSON.stringify(r));
+r = await run(`(async () => { app.settings.set('conc', 3); const a = app.settings.get('nu');
+  document.querySelector('output[for="set-conc"]').dispatchEvent(new MouseEvent('dblclick')); return { a, b: app.settings.get('nu'), c: app.settings.get('conc') }; })()`);
+check('under a preset the recipe slider still moves its rows, and resetting it gives the preset\u2019s', r.a !== 25 && r.b === 25 && r.c === 1.2, JSON.stringify(r));
+await run(`app.settings.set('drag', 22)`);
+await click('preset-standard');
+r = await run(STATE);
+const std = await run(fluid);
+check('standard is the clock as it was, bit for bit in its parameters', std === dflt && r.vol === 230 && r.hop === 0.48 && r.span === 2 && !r.rows && !r.marked.length, `${std} | ${JSON.stringify(r)}`);
+await click('preset-honey');
+r = await run(STATE);
+check('a preset\u2019s own changes are still there on return', r.drag === 22 && `${r.marked}` === 'preset-honey', JSON.stringify(r));
+// settings saved before there were presets
+await run(`localStorage.setItem('ferrofluid.settings.v2', '{"user":{"ferrolic":{"sigma":17,"poolHeight":9}}}')`);
+await open('?instant&time=12:34');
+r = await run(STATE);
+const pool = () => run(`app.settings.get('poolHeight')`);
+check('settings saved before presets survive, shown as the standard look changed', r.preset === 'standard' && r.sigma === 0.017 && `${r.marked}` === 'preset-standard' && await pool() === 9, JSON.stringify(r));
+await click('preset-smooth');
+const inSmooth = [await run(`app.settings.get('sigma')`), await pool()];
+await click('preset-standard');
+check('and after a visit to a preset (total fluid is the same under every look)', `${inSmooth}` === '19,9' && await run(`app.settings.get('sigma')`) === 17 && await pool() === 9, `${inSmooth}`);
+// a link
+await run('localStorage.clear()');
+await open('?instant&time=12:34&preset=jelly');
+r = await run(STATE);
+await open('?instant&time=12:34');
+const after = await run(STATE);
+check('?preset=name chooses it, and it stays chosen', r.preset === 'jelly' && r.drag === 10 && r.vol === 200 && after.preset === 'jelly', JSON.stringify([r.preset, after.preset]));
+for (const bad of ['?instant&preset=__proto__', '?instant&preset=nope']) {
+  await run('localStorage.clear()');
+  await open(bad);
+  r = await run(STATE);
+  check(`unknown preset in the address ignored: ${bad.slice(16)}`, r.preset === 'standard' && r.stored === null && r.conc === 2.1, JSON.stringify(r));
+}
+await run(`localStorage.setItem('ferrofluid.settings.v2', '{"preset":"toString","user":{"honey":{"drag":1e9},"nope":{"drag":20}}}')`);
+await open('?instant&time=12:34');
+r = await run(STATE);
+await click('preset-honey');
+check('bad stored preset ignored', r.preset === 'standard' && r.drag === 15 && await run(`app.settings.get('drag')`) === 35, JSON.stringify(r));
+// keyboard: real key presses on the focused button
+const press = async (key, code, vk, text) => {
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, text });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
+};
+await run(`app.settings.toggle(true); document.getElementById('preset-flow').focus()`);
+await press('Enter', 'Enter', 13, '\r');
+const entered = await run('app.settings.preset');
+await run(`document.getElementById('preset-smooth').focus()`);
+await press(' ', 'Space', 32, ' ');
+const spaced = await run('app.settings.preset');
+check('the looks work from the keyboard', entered === 'flow' && spaced === 'smooth', `${entered} ${spaced}`);
+await shot('ui-presets.png');
+await size(375, 812, true);
+r = await run(`(async () => { await T.sleep(300); const s = document.getElementById('settings').getBoundingClientRect(), b = [...document.querySelectorAll('#settings .looks button')].map(x => x.getBoundingClientRect());
+  return { inside: b.every(x => x.left >= s.left && x.right <= s.right && x.height >= 30), wide: document.documentElement.scrollWidth, over: [...document.querySelectorAll('#settings .looks span')].some(x => x.scrollWidth > x.clientWidth + 1) }; })()`);
+check('375 px: the looks fit', r.inside && r.wide <= 375 && !r.over, JSON.stringify(r));
+await shot('ui-phone-presets.png');
+await size(1280, 720);
+// the fluid follows: every look in turn on the standing clock, then a new time
+await run(`localStorage.clear()`);
+await open('?instant&time=12:34');
+await run(`(async () => { for (const name of ['smooth', 'honey', 'jelly', 'flow', 'standard', 'jelly']) { app.settings.choose(name); await T.warp(2); } app.setTime('20:08'); await T.warp(3); })()`);
+r = await run(FORMED);
+check('switching looks live keeps the clock going', r.formed === r.of && !r.stats.nan, `${r.formed}/${r.of}`);
+// a weak fluid from the pool: the colon's two dots are evened out (slug.js)
+await run(`localStorage.clear()`);
+await open('?time=12:34&preset=smooth');
+r = await run(`(async () => { await T.warp(30); const v = await app.solver.readVolumes(); return { top: v[2 * 19 + 9], bottom: v[4 * 19 + 9], evened: app.clock.stats.repairs.dots }; })()`);
+check('weak fluid: neither colon dot is far too big', r.top > 90 && r.top < 450 && r.bottom > 90 && r.bottom < 450, JSON.stringify(r));
+await run('localStorage.clear(); sessionStorage.clear()');
+}
+
 // Loading on a 2x display and coming to rest are not about speed: done beside the lanes.
 async function qualityPrepare(E) {
   const { send, run, open, clean } = E;
@@ -695,7 +800,7 @@ await shot('ui-field.png');
 // side by side, in lanes; then, with every other page closed or stopped, the frame rate checks and the render quality.
 const LANES = [
   [['settings', settings], ['settings', phone], ['field', field]],
-  [['settings', saved]],
+  [['settings', saved], ['settings', presets]],
   [['tank', tank]],
   [['freeform', freeform], ['quality', qualityChoice]],
   [['settings', magnets], ['mouse', mouse]],

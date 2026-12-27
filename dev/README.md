@@ -78,6 +78,7 @@ that depends on real frames going by (something happening, or not, during a real
 
 ## Looking at particular things
 
+    node dev/preset-eval.mjs name 'preset=smooth'   # settling, thin cells, colon and grain over many changes, with pictures
     node dev/remnants.mjs name 'conc=1' 8     # fluid left standing where no coil is lit, over many changes
     node dev/wobble.mjs 'only=frozen' 14      # how motion dies out after a change (live and/or frozen currents)
     node dev/render-quality.mjs 3             # the picture at each quality rung against a supersampled reference

@@ -108,6 +108,14 @@ button:disabled { opacity: .35; cursor: default; }
 }
 #settings .note { grid-column: 1 / -1; margin: 3px 0 4px; color: var(--dim); font-size: 10px; line-height: 1.4; }
 #refill { clear: both; margin-top: 6px; border: 1px solid var(--rule); }
+#settings .looks button {
+  clear: both; display: block; width: 100%; height: auto; margin-top: 3px; padding: 5px 8px; text-align: left; white-space: normal;
+  border: 1px solid var(--rule); border-left: 3px solid transparent;
+}
+#settings .looks button[aria-pressed="true"] { background: rgba(217, 215, 209, .14); border-left-color: var(--ink); }
+#settings .looks strong { display: block; font-weight: 600; }
+#settings .looks button.changed strong::after { content: " \00b7 changed"; font-weight: 400; color: var(--dim); }
+#settings .looks span { display: block; margin-top: 2px; font-size: 10px; line-height: 1.35; letter-spacing: 0; text-transform: none; color: var(--dim); }
 #settings footer { padding: 8px 12px; border-top: 1px solid var(--rule); }
 #settings dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin: 0 0 8px; color: var(--dim); font-size: 10px; }
 #settings dt { letter-spacing: .08em; text-transform: uppercase; }

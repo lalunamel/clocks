@@ -5,6 +5,7 @@ import { CLOCKABLE } from './layout.js';
 import { STYLE } from './styles.js';
 import { SHAPES, POLARITIES } from './magnets.js';
 import { CONCENTRATION, atConcentration, withSurfactant } from './fluid.js';
+import { PRESETS, DEFAULT_PRESET, presetName } from './presets.js';
 
 // (v2 is {user: {ferrolic: {...}}}. Its other entries, and the v1 store, held settings of a second style that is gone)
 const STORE = 'ferrofluid.settings.v2', OLD_STORE = 'ferrofluid.settings';
@@ -73,16 +74,33 @@ const sane = data => {
 };
 /** The critical magnetisation of the instability with gravity alone as the restoring force, A/m. */
 export const criticalM = () => Math.sqrt(2 / MU0 * (1 + 1 / PARAMS.muR) * Math.sqrt((PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g * PARAMS.sigma));
-/** only what the user set is stored */
-const readStore = () => sane(readJSON(STORE)?.user?.ferrolic);
+// Only what the user set is stored: the preset chosen, and under each preset's name what was changed while it was chosen
+// (the standard one keeps the name its settings had before there were presets). Total fluid is the tank's, not a look's:
+// it is kept with the standard settings whichever is chosen.
+const entry = name => name === DEFAULT_PRESET ? 'ferrolic' : name;
+function readStore() {
+  const d = readJSON(STORE);
+  return { preset: presetName(d?.preset) ?? DEFAULT_PRESET,
+    changes: Object.fromEntries(Object.keys(PRESETS).map(n => [n, sane(d?.user?.[entry(n)])])) };
+}
 
 /**
  * overrides: controller options from the URL (they win and are not stored).
  * onClock(key, value) applies a controller option; onRefill() refills the tank;
  * onTank({depth} or {grid}) rebuilds the tank (the page reloads).
  */
-export function createSettings({ root, button, overrides = {}, onClock, onRefill, onTank, onToggle, intensity, onIntensity, quality, onQuality }) {
-  const user = readStore();
+export function createSettings({ root, button, overrides = {}, preset: asked, onClock, onRefill, onTank, onToggle, intensity, onIntensity, quality, onQuality }) {
+  const store = readStore();
+  let preset, user;             // the look chosen, and what the user has changed of it
+  const shared = store.changes[DEFAULT_PRESET];
+  function pick(name) {
+    preset = name;
+    user = store.changes[name];
+    if (name === DEFAULT_PRESET) return;
+    delete user.poolHeight;
+    if ('poolHeight' in shared) user.poolHeight = shared.poolHeight;
+  }
+  pick(presetName(asked) ?? store.preset);
   const opts = {};
   const rows = {};
   let freeform = false;
@@ -91,20 +109,27 @@ export function createSettings({ root, button, overrides = {}, onClock, onRefill
   const fromSI = (key, v) => SPECS[key].options ? v : SPECS[key].from ? SPECS[key].from(v) : v / SPECS[key].scale;
   const get = key => SPECS[key].options ? si(key) : +fromSI(key, si(key)).toPrecision(10);
   const toSI = (key, shown) => SPECS[key].options ? shown : SPECS[key].to ? SPECS[key].to(shown) : shown * SPECS[key].scale;
-  const defaultOf = key => CLOCK_KEYS.includes(key) ? STYLE.clock[key]
+  const chosen = () => PRESETS[preset].values;
+  const styleDefault = key => CLOCK_KEYS.includes(key) ? STYLE.clock[key]
     : key === 'poolHeight' ? Math.round((STYLE.params.poolHeight + POOL_SHIFT) * 2) / 2 : STYLE.params[key] ?? DEFAULTS[key];
+  const defaultOf = key => key in chosen() ? toSI(key, chosen()[key]) : styleDefault(key);
   const overridden = key => CLOCK_KEYS.includes(key) ? key in overrides : key in OV;
   const styleValue = key => STYLE.params[key] ?? DEFAULTS[key];
-  /** the properties the recipe now in force gives, in SI */
-  function recipe() {
+  /** the properties a recipe gives, in SI (by default the one now in force) */
+  function recipe(conc = PARAMS.conc, surfactant = PARAMS.surfactant) {
     const base = Object.fromEntries(['Ms', 'muR', 'rho', 'nu', 'filmNu', 'sigma', 'contactAngle'].map(k => [k, styleValue(k)]));
-    return { ...atConcentration(base, PARAMS.conc, CONCENTRATION), ...withSurfactant(base, PARAMS.surfactant) };
+    return { ...atConcentration(base, conc, CONCENTRATION), ...withSurfactant(base, surfactant) };
   }
-  // the value of a row nobody has set: the recipe's, or the clock's default
+  const recipeRow = key => Object.keys(DERIVED).find(k => DERIVED[k].includes(key));
+  // the value of a row nobody has set: the preset's (unless the user has moved the recipe row above it since), the
+  // recipe's, or the clock's default
   function unset(key) {
-    if (DERIVED.conc.includes(key) || DERIVED.surfactant.includes(key)) return recipe()[key];
-    return defaultOf(key);
+    const row = recipeRow(key);
+    return row && !(key in chosen() && !(row in user)) ? recipe()[key] : defaultOf(key);
   }
+  // what a row shows with the preset as it comes: the mark of a changed row is against this
+  const asChosen = key => !recipeRow(key) || key in chosen() ? defaultOf(key) : recipe(defaultOf('conc'), defaultOf('surfactant'))[key];
+  const changed = key => SPECS[key].options ? si(key) !== asChosen(key) : Math.abs(si(key) - asChosen(key)) > Math.abs(asChosen(key)) * 1e-9;
   // after the recipe or a reset: rows without a value of their own follow it
   function follow() {
     for (const k of [...DERIVED.conc, ...DERIVED.surfactant, 'rhoCarrier']) if (!overridden(k)) write(k, k in user ? toSI(k, user[k]) : unset(k));
@@ -115,9 +140,18 @@ export function createSettings({ root, button, overrides = {}, onClock, onRefill
     if (CLOCK_KEYS.includes(key)) { opts[key] = value; onClock(key, value); } else PARAMS[key] = value;
   }
   function save() {
+    if (preset !== DEFAULT_PRESET) {
+      if ('poolHeight' in user) shared.poolHeight = user.poolHeight; else delete shared.poolHeight;
+    }
+    const kept = {};
+    for (const [name, c] of Object.entries(store.changes)) {
+      const own = name === DEFAULT_PRESET ? c : Object.fromEntries(Object.entries(c).filter(([k]) => k !== 'poolHeight'));
+      if (Object.keys(own).length) kept[entry(name)] = own;
+    }
+    const data = { ...preset !== DEFAULT_PRESET && { preset }, user: kept };
     try {
       localStorage.removeItem(OLD_STORE);
-      if (Object.keys(user).length) localStorage.setItem(STORE, JSON.stringify({ user: { ferrolic: user } }));
+      if (data.preset || Object.keys(kept).length) localStorage.setItem(STORE, JSON.stringify(data));
       else localStorage.removeItem(STORE);
     } catch { /* storage may be unavailable */ }
   }
@@ -136,14 +170,14 @@ export function createSettings({ root, button, overrides = {}, onClock, onRefill
         const v = si(key), shown = Object.hasOwn(s.options, v) ? v : defaultOf(key);
         r.input.value = shown;
         r.note.textContent = r.row.title = s.options[shown].tip;
-        r.row.classList.toggle('changed', v !== defaultOf(key));
+        r.row.classList.toggle('changed', changed(key));
         continue;
       }
       const v = get(key), digits = (String(s.step).split('.')[1] || '').length;
       r.input.value = v;
       const [f, places] = ON_GRID[key] ?? [1, digits];
       r.output.textContent = `${(v * f).toFixed(places)}${s.unit ? ' ' + s.unit : ''}`;
-      r.row.classList.toggle('changed', Math.abs(si(key) - defaultOf(key)) > Math.abs(defaultOf(key)) * 1e-9);
+      r.row.classList.toggle('changed', changed(key));
       if (CLOCK_KEYS.includes(key)) r.input.disabled = freeform;
     }
     const dg = (PARAMS.rho - PARAMS.rhoCarrier) * PARAMS.g;
@@ -151,6 +185,12 @@ export function createSettings({ root, button, overrides = {}, onClock, onRefill
     rows.poolHeight.output.textContent = `${(PARAMS.poolHeight * W * POOL_FILL / 1000).toFixed(1)} mL (${PARAMS.poolHeight.toFixed(1)} mm)`;
     lambda.textContent = `${(2e3 * Math.PI * Math.sqrt(PARAMS.sigma / dg)).toFixed(1)} mm`;
     mc.textContent = `${(criticalM() / 1e3).toFixed(2)} kA/m`;
+    const moved = Object.keys(SPECS).some(k => k !== 'poolHeight' && !overridden(k) && changed(k));
+    for (const name in looks) {
+      looks[name].setAttribute('aria-pressed', String(name === preset));
+      looks[name].classList.toggle('changed', name === preset && moved);
+    }
+    defaults.textContent = preset === DEFAULT_PRESET ? 'Reset to defaults' : `Reset to ${PRESETS[preset].name}`;
   }
   function set(key, shown) {
     const s = SPECS[key];
@@ -171,6 +211,14 @@ export function createSettings({ root, button, overrides = {}, onClock, onRefill
     follow();
     buoyancy();
   }
+  /** another look: its values, and whatever the user had changed of it before */
+  function choose(name) {
+    if (!presetName(name)) return;
+    if (preset !== DEFAULT_PRESET && 'poolHeight' in user) shared.poolHeight = user.poolHeight;
+    pick(name);
+    apply(); save(); refresh();
+  }
+  // back to the chosen preset as it comes
   function reset(key) {
     for (const k of key ? [key] : Object.keys(SPECS)) { delete user[k]; write(k, defaultOf(k)); if (DERIVED[k]) for (const d of DERIVED[k]) delete user[d]; }
     if (key && !DERIVED[key]) write(key, unset(key));       // one row goes back to what the recipe says
@@ -199,6 +247,15 @@ export function createSettings({ root, button, overrides = {}, onClock, onRefill
     gridSet.append(b);
   }
   if (!CLOCKABLE) gridSet.append(el('p', { textContent: 'Digits need 17 columns: freeform only on this grid.' }));
+  // the looks come first
+  const looks = {};
+  const lookSet = el('fieldset', { className: 'looks' }, el('legend', { textContent: 'Look' }));
+  for (const [name, look] of Object.entries(PRESETS)) {
+    looks[name] = el('button', { type: 'button', id: `preset-${name}`, onclick: () => choose(name) },
+      el('strong', { textContent: look.name }), el('span', { textContent: look.tip }));
+    lookSet.append(looks[name]);
+  }
+  body.append(lookSet);
   for (const [group, list] of GROUPS) {
     const section = el('fieldset', { className: group.toLowerCase() }, el('legend', { textContent: group }));
     for (const [key] of list) {
@@ -262,9 +319,11 @@ export function createSettings({ root, button, overrides = {}, onClock, onRefill
   button.onclick = () => toggle();
 
   apply(); refresh();
+  if (presetName(asked)) save();          // (a link to a preset chooses it)
 
   return {
-    specs: SPECS, set, get, reset, toggle, refresh,
+    specs: SPECS, set, get, reset, choose, toggle, refresh,
+    get preset() { return preset; },
     setResolution(text) { resolution.textContent = `Rendering at ${text}`; },
     get open() { return !root.hidden; },
     get options() { return opts; },
