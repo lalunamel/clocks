@@ -93,3 +93,8 @@ that depends on real frames going by (something happening, or not, during a real
   again in a new browser and the summary says so.
 - GPU times and frame rates move with whatever else uses the GPU, including the app open in another window.
 - `tools/shot.mjs` and the older `dev/*.sh` scripts start their own Chrome and do not take the lock.
+
+## On a Windows PC
+The harness also runs there (Node and Chrome, nothing else; over SSH too). The browser's lock is a named pipe; jobs given different
+`FERRO_SOCKET` names (`\\.\pipe\anything`) get a browser each and run side by side, which a large GPU has room for. Results are close to, but not
+bit-identical with, another GPU's: compare before and after on one machine.

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { launchChrome } from './cdp.mjs';
 import { SOCKET, PIDFILE, lines } from './daemon-client.mjs';
 
+const WINDOWS = process.platform === 'win32';
 const IDLE = +(process.env.FERRO_IDLE_S || 600) * 1000;
 let chrome = null, holder = null, idle = null, inode = 0, stopping = false;
 const queue = [];
@@ -51,7 +52,7 @@ async function stop(code) {
   if (stopping) return;
   stopping = true;
   server.close();
-  try { if (fs.statSync(SOCKET).ino === inode) { fs.rmSync(SOCKET, { force: true }); fs.rmSync(PIDFILE, { force: true }); } } catch {}
+  try { if (WINDOWS) fs.rmSync(PIDFILE, { force: true }); else if (fs.statSync(SOCKET).ino === inode) { fs.rmSync(SOCKET, { force: true }); fs.rmSync(PIDFILE, { force: true }); } } catch {}
   holder?.socket.destroy(); for (const c of queue) c.socket.destroy();
   if (chrome) await chrome.kill();
   process.exit(code);
@@ -101,10 +102,13 @@ async function main() {
     fs.rmSync(SOCKET, { force: true });
     await listen();
   }
-  inode = fs.statSync(SOCKET).ino;
   fs.writeFileSync(PIDFILE, String(process.pid));
+  if (!WINDOWS) watch();
+  idle = setTimeout(() => stop(0), IDLE);
+}
+function watch() {
+  inode = fs.statSync(SOCKET).ino;
   // (someone removed or replaced the socket: nobody can reach this one any more)
   setInterval(() => { let now = 0; try { now = fs.statSync(SOCKET).ino; } catch {} if (now !== inode && !holder) stop(0); }, 5000);
-  idle = setTimeout(() => stop(0), IDLE);
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();

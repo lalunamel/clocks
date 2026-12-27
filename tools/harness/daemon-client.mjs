@@ -4,8 +4,9 @@ import net from 'node:net'; import os from 'node:os'; import path from 'node:pat
 import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { connectCDP } from './cdp.mjs';
 
-export const SOCKET = process.env.FERRO_SOCKET || path.join(os.tmpdir(), `ferro-harness-${process.getuid?.() ?? 0}.sock`);
-export const PIDFILE = SOCKET + '.pid';
+const WINDOWS = process.platform === 'win32';      // (named pipes there: not files)
+export const SOCKET = process.env.FERRO_SOCKET || (WINDOWS ? `\\\\.\\pipe\\ferro-harness-${os.userInfo().username}` : path.join(os.tmpdir(), `ferro-harness-${process.getuid?.() ?? 0}.sock`));
+export const PIDFILE = WINDOWS ? path.join(os.tmpdir(), 'ferro-harness.pid') : SOCKET + '.pid';
 
 /** data handler calling f once per newline-terminated message */
 export function lines(f) {
@@ -24,7 +25,7 @@ async function lock(who = path.basename(process.argv[1] ?? 'job')) {
   for (let attempt = 0; !socket; attempt++) {
     socket = await open().catch(() => null);
     if (socket) break;
-    if (attempt % 50 === 0) spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'daemon.mjs')], { detached: true, stdio: 'ignore' }).unref();
+    if (attempt % 50 === 0) spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'daemon.mjs')], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     if (attempt > 150) throw new Error('the harness daemon does not start: try node tools/harness/daemon.mjs in a terminal');
     await new Promise(r => setTimeout(r, 100));
   }
@@ -53,7 +54,9 @@ async function healthy(cdp) {
     await page.goto('chrome://version');       // a secure page that needs no server
     await page.until('location.protocol === "chrome:"', 5000);
     const ok = await page.eval(`(async () => {
-      const a = await navigator.gpu?.requestAdapter(); if (!a) return false;
+      let a = null;      // (a browser that has just started may not have found the GPU yet)
+      for (let n = 0; n < 20 && !(a = await navigator.gpu?.requestAdapter()); n++) await new Promise(r => setTimeout(r, 250));
+      if (!a) return false;
       const d = await a.requestDevice(), b = d.createBuffer({ size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       d.queue.submit([]); await b.mapAsync(GPUMapMode.READ); d.destroy(); return true;
     })()`);
