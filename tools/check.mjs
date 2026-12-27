@@ -22,12 +22,12 @@ const overrides = parseSet(opt('set'));
 const setTag = new URLSearchParams(Object.entries(overrides).sort()).toString();
 const calibrate = +(opt('calibrate') ?? 0);
 
-const TESTS = { quick: ['clock-test'], full: ['clock-test', 'ui-test', 'solver-test', 'fps'] }[mode];
+const TESTS = { quick: ['clock-test'], full: ['clock-test', 'ui-test', 'solver-test', 'rosensweig', 'fps'] }[mode];
 const table = mode === 'full' || only ? { ...QUICK, ...FULL } : QUICK;
-if (flag('list')) { console.log('quick:', Object.keys(QUICK).join(' '), '\nfull: ', Object.keys(FULL).join(' '), '\ntests: clock-test ui-test solver-test fps'); process.exit(0); }
+if (flag('list')) { console.log('quick:', Object.keys(QUICK).join(' '), '\nfull: ', Object.keys(FULL).join(' '), '\ntests: clock-test ui-test solver-test rosensweig fps'); process.exit(0); }
 const wanted = n => !only || only.includes(n);
 const scenarios = Object.entries(table).filter(([n]) => wanted(n));
-const tests = flag('no-tests') ? [] : only ? ['clock-test', 'ui-test', 'solver-test', 'fps'].filter(wanted) : TESTS;
+const tests = flag('no-tests') ? [] : only ? ['clock-test', 'ui-test', 'solver-test', 'rosensweig', 'fps'].filter(wanted) : TESTS;
 if (!scenarios.length && !tests.length) { console.error(`nothing is called ${only}; see --list`); process.exit(2); }
 
 const outDir = path.join(root, 'dev/out/check');
@@ -117,6 +117,28 @@ async function solverTest(cdp) {
   await page.close();
   return { name: 'solver-test', seconds: (Date.now() - began) / 1000, failed, notes };
 }
+/** the solver against a published Rosensweig experiment (dev/rosensweig.html): threshold, height, volume */
+async function rosensweigTest(cdp) {
+  const began = Date.now(), page = await cdp.newPage(), failed = [], notes = [];
+  let values = {};
+  try {
+    await page.goto(server.url + 'dev/rosensweig.html?depth=20&job=check');
+    await page.until('window.done', 600000);
+    const r = await page.eval('window.results');
+    values = { Bc: r.Bc, amp176: r.at17_6?.amp ?? r['at17.6'].amp, amp18: r.at18.amp };
+    const was = baseline.tests.rosensweig;
+    if (!(Math.abs(r.Bc / r.theory.effective.Bc - 1) < 0.01)) failed.push(`critical field ${r.Bc.toFixed(3)} mT, over 1 % from linear theory`);
+    for (const [name, v] of Object.entries({ 'amp176': values.amp176, 'amp18': values.amp18 })) {
+      if (!(v > 1 && v < 8)) failed.push(`no steady peaks: ${name} ${v?.toFixed(2)} mm`);
+      else if (was?.[name] && Math.abs(v / was[name] - 1) > 0.15) failed.push(`${name} ${v.toFixed(2)} mm, over 15 % from the baseline ${was[name].toFixed(2)}`);
+    }
+    if (!(Math.abs(r.drift) < 0.01) || r.gpuErrors) failed.push(`volume drift ${r.drift} %, ${r.gpuErrors} GPU errors`);
+    notes.push(`Bc ${r.Bc.toFixed(3)} mT (theory ${r.theory.effective.Bc.toFixed(3)}, experiment 16.747); amplitude ${values.amp176.toFixed(2)} mm at 17.6 mT, ${values.amp18.toFixed(2)} at 18`);
+  } catch (e) { failed.push(e.message.split('\n')[0]); }
+  await page.close();
+  return { name: 'rosensweig', seconds: (Date.now() - began) / 1000, failed, notes, values };
+}
+
 /** real time, the app as it is: frames stepped per second while the digits form and while they stand */
 async function fpsTest(cdp) {
   const began = Date.now(), failed = [], notes = [], values = {};
@@ -171,9 +193,10 @@ if (scenarios.length) {
 }
 if (nodeTests) testResults.push(await nodeTests);
 if (tests.includes('ui-test')) { console.log('ui-test ...'); testResults.push(await uiTest()); }
-if (tests.includes('solver-test') || tests.includes('fps')) {
+if (tests.includes('solver-test') || tests.includes('rosensweig') || tests.includes('fps')) {
   const cdp = await connect(`check ${mode} tests`);
   if (tests.includes('solver-test')) { console.log('solver-test ...'); testResults.push(await solverTest(cdp)); }
+  if (tests.includes('rosensweig')) { console.log('rosensweig ...'); testResults.push(await rosensweigTest(cdp)); }
   // (last, with everything else finished)
   if (tests.includes('fps')) { console.log('frame rate ...'); testResults.push(await fpsTest(cdp)); }
   cdp.close();
@@ -250,7 +273,7 @@ if (flag('baseline') || calibrate) {
     })) : baseline.readings[k]?.spread;
     baseline.readings[k] = { m, tol, spread };
   }
-  for (const t of testResults) baseline.tests[t.name] = t.name === 'fps' ? { failed: t.failed, ...t.values } : { failed: t.failed };
+  for (const t of testResults) baseline.tests[t.name] = t.values ? { failed: t.failed, ...t.values } : { failed: t.failed };
   fs.writeFileSync(BASE, JSON.stringify(baseline, null, 1) + '\n');
   console.log(`baseline written: ${BASE}`);
 }
