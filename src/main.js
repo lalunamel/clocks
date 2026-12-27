@@ -26,7 +26,7 @@ const LADDERS = {
   max: [[1, 2]],
 };
 const MAX_PIXELS = { auto: 8.3e6, high: 8.3e6, max: 15e6 };     // of the canvas (8.3e6 is 4K)
-const START_PIXELS = 4.5e6;        // auto starts at the first rung that renders no more than this
+const START_PIXELS = 3.0e6;        // auto starts at the first rung that renders no more than this
 const STILL_AFTER = 1.2;           // s with nothing moving before the picture is refined
 
 const DEF = { yaw: num('yaw', 0), pitch: num('pitch', 0.06), zoom: clamp(num('zoom', 1), 0.8, 5) };
@@ -307,7 +307,7 @@ function rung() {
 }
 function adapt(dt) {
   if (simTime < 3) return;
-  if (frameMs > 19) { slowFor += dt; fastFor = 0; } else if (frameMs < 17.6) { fastFor += dt; slowFor = 0; } else { slowFor = fastFor = 0; }
+  if (frameMs > 17.9) { slowFor += dt; fastFor = 0; } else if (frameMs < 17.2) { fastFor += dt; slowFor = 0; } else { slowFor = Math.max(0, slowFor - dt); fastFor = 0; }
   const ladder = LADDERS[qualityMode];
   // (the emergency rung is for under 35 frames a second only)
   const lowest = qualityMode === 'auto' && frameMs < 28.5 ? ladder.length - 2 : ladder.length - 1;
