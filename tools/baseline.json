@@ -3,26 +3,27 @@
   "default/start": {
    "m": {
     "vol0": 18515.04931755066,
-    "settle": 13.25,
-    "simulated": 17.25,
+    "settle": 10.75,
+    "simulated": 14.75,
     "settled": true,
-    "roughMoving": 6.043496677743924,
+    "roughMoving": 4.351233094417114,
     "lit": 41,
     "target": 230,
     "missing": [],
     "thin": [],
     "strays": 0,
     "strayVolume": 0,
-    "blobMin": 146.10511779785156,
-    "blobMed": 250.30552673339844,
-    "blobMax": 399.7420349121094,
-    "roughness": 0.14062613607102056,
-    "volume": 18514.98941619289,
-    "maxH": 8.734083734452724,
+    "drops": [],
+    "blobMin": 150.84017944335938,
+    "blobMed": 271.8935546875,
+    "blobMax": 474.2384948730469,
+    "roughness": 0.1383800765639548,
+    "volume": 18515.002132671034,
+    "maxH": 8.693584240972996,
     "nan": false,
-    "stepMs": 9.578396,
-    "drift": -0.0003235279406710312,
-    "renderMs": 3.8250000004967055,
+    "stepMs": 6.057448,
+    "drift": -0.0002548460920404061,
+    "renderMs": 3.2583333303531012,
     "problems": []
    },
    "tol": {
@@ -97,31 +98,31 @@
   },
   "default/12:35": {
    "m": {
-    "settle": 0.75,
-    "simulated": 4.75,
+    "settle": 0,
+    "simulated": 4,
     "settled": true,
-    "roughMoving": 0.2864477741707934,
+    "roughMoving": 0.20098472209934048,
     "lit": 43,
     "target": 230,
     "missing": [],
     "thin": [
-     "1.15",
      "1.16",
      "1.17",
      "2.15"
     ],
     "strays": 0,
     "strayVolume": 0,
-    "blobMin": 103.39873504638672,
-    "blobMed": 244.15228271484375,
-    "blobMax": 400.3604736328125,
-    "roughness": 0.13693275095039725,
-    "volume": 18514.9914779683,
-    "maxH": 8.725550957024097,
+    "drops": [],
+    "blobMin": 109.34716796875,
+    "blobMed": 261.1334533691406,
+    "blobMax": 471.26165771484375,
+    "roughness": 0.1322319121660236,
+    "volume": 18515.005126832275,
+    "maxH": 8.662254549562931,
     "nan": false,
-    "stepMs": 11.214246,
-    "drift": -0.00031239226733204006,
-    "renderMs": 3.4583333333333335,
+    "stepMs": 6.185906,
+    "drift": -0.00023867459182369544,
+    "renderMs": 2.774999996026357,
     "problems": []
    },
    "tol": {
@@ -199,23 +200,35 @@
     "settle": 3.25,
     "simulated": 7.25,
     "settled": true,
-    "roughMoving": 3.852473371472283,
+    "roughMoving": 2.0758292380348644,
     "lit": 50,
     "target": 230,
     "missing": [],
     "thin": [],
     "strays": 2,
-    "strayVolume": 5588.608906742727,
-    "blobMin": 148.28709411621094,
-    "blobMed": 223.5724639892578,
-    "blobMax": 336.0229187011719,
-    "roughness": 0.13115482447104754,
-    "volume": 18514.981135274156,
-    "maxH": 8.7425010278821,
+    "strayVolume": 5972.212490516424,
+    "drops": [
+     {
+      "x": -41.6,
+      "y": 9.6,
+      "vol": 2999
+     },
+     {
+      "x": 41.5,
+      "y": 9.6,
+      "vol": 2973
+     }
+    ],
+    "blobMin": 187.1619110107422,
+    "blobMed": 237.81878662109375,
+    "blobMax": 356.51605224609375,
+    "roughness": 0.12509253899103923,
+    "volume": 18515.004028384807,
+    "maxH": 8.605034090578556,
     "nan": false,
-    "stepMs": 11.947859,
-    "drift": -0.0003682532805249217,
-    "renderMs": 3.1750000019868216,
+    "stepMs": 6.63619,
+    "drift": -0.00024460731957720583,
+    "renderMs": 2.9000000009934106,
     "problems": []
    },
    "tol": {
@@ -294,25 +307,24 @@
     "settle": 16.25,
     "simulated": 20.25,
     "settled": true,
-    "roughMoving": 4.264111638597434,
+    "roughMoving": 4.011962202883299,
     "lit": 41,
     "target": 250,
     "missing": [],
-    "thin": [
-     "1.15"
-    ],
-    "strays": 1,
-    "strayVolume": 6.450434434998035,
-    "blobMin": 140.4485626220703,
-    "blobMed": 255.71603393554688,
-    "blobMax": 442.5102233886719,
-    "roughness": 0.3338293484915423,
-    "volume": 18514.995455828855,
-    "maxH": 8.649799041450024,
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 185.73033142089844,
+    "blobMed": 284.6454162597656,
+    "blobMax": 461.2886047363281,
+    "roughness": 0.31321639975588317,
+    "volume": 18514.996329380014,
+    "maxH": 8.610584773123264,
     "nan": false,
-    "stepMs": 8.04271,
-    "drift": -0.00029090779549711954,
-    "renderMs": 3.508333332836628,
+    "stepMs": 5.067757,
+    "drift": -0.00028618973537675174,
+    "renderMs": 2.8166666676600776,
     "problems": []
    },
    "tol": {
@@ -387,26 +399,27 @@
   },
   "preset-honey/12:35": {
    "m": {
-    "settle": 3.5,
-    "simulated": 7.5,
+    "settle": 1.25,
+    "simulated": 5.25,
     "settled": true,
-    "roughMoving": 1.0508200217765256,
+    "roughMoving": 1.3430205787378617,
     "lit": 43,
     "target": 250,
     "missing": [],
     "thin": [],
-    "strays": 1,
-    "strayVolume": 6.439962027668953,
-    "blobMin": 180.9577178955078,
-    "blobMed": 263.0902404785156,
-    "blobMax": 442.3945617675781,
-    "roughness": 0.15914634307548436,
-    "volume": 18515.002569900964,
-    "maxH": 8.720987476408482,
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 160.99490356445312,
+    "blobMed": 264.2121276855469,
+    "blobMax": 460.175048828125,
+    "roughness": 0.1606098174905302,
+    "volume": 18515.012469158275,
+    "maxH": 8.708490990102291,
     "nan": false,
-    "stepMs": 8.540744,
-    "drift": -0.0002524846080320664,
-    "renderMs": 3.4333333323399224,
+    "stepMs": 5.220254,
+    "drift": -0.00019901860239812663,
+    "renderMs": 2.6833333323399224,
     "problems": []
    },
    "tol": {
@@ -484,23 +497,39 @@
     "settle": 2.75,
     "simulated": 6.75,
     "settled": true,
-    "roughMoving": 3.108350847371836,
+    "roughMoving": 3.351402306626348,
     "lit": 50,
     "target": 250,
     "missing": [],
-    "thin": [],
-    "strays": 3,
-    "strayVolume": 5623.109002650725,
-    "blobMin": 153.3311767578125,
-    "blobMed": 213.13502502441406,
-    "blobMax": 350.43109130859375,
-    "roughness": 0.14589046656195376,
-    "volume": 18515.002199406805,
-    "maxH": 8.708554320037365,
+    "thin": [
+     "1.15",
+     "1.16",
+     "2.15"
+    ],
+    "strays": 2,
+    "strayVolume": 5754.635139973282,
+    "drops": [
+     {
+      "x": -41.6,
+      "y": 9.8,
+      "vol": 2883
+     },
+     {
+      "x": 41.5,
+      "y": 9.9,
+      "vol": 2872
+     }
+    ],
+    "blobMin": 130.95474243164062,
+    "blobMed": 218.74078369140625,
+    "blobMax": 360.8754577636719,
+    "roughness": 0.18186068507180658,
+    "volume": 18515.0184890492,
+    "maxH": 8.668637834489346,
     "nan": false,
-    "stepMs": 10.070138,
-    "drift": -0.0002544856513631011,
-    "renderMs": 3.108333334326744,
+    "stepMs": 5.369418,
+    "drift": -0.00016650510042959255,
+    "renderMs": 2.858333334326744,
     "problems": []
    },
    "tol": {
@@ -579,23 +608,24 @@
     "settle": 18.5,
     "simulated": 22.5,
     "settled": true,
-    "roughMoving": 4.823290662508466,
+    "roughMoving": 5.506302330453319,
     "lit": 41,
     "target": 200,
     "missing": [],
     "thin": [],
     "strays": 0,
     "strayVolume": 0,
-    "blobMin": 181.35801696777344,
-    "blobMed": 238.133056640625,
-    "blobMax": 336.10260009765625,
-    "roughness": 0.2368037886534444,
-    "volume": 18514.995585290806,
-    "maxH": 8.75094160437584,
+    "drops": [],
+    "blobMin": 183.38916015625,
+    "blobMed": 246.44125366210938,
+    "blobMax": 341.73828125,
+    "roughness": 0.23887989931775896,
+    "volume": 18514.998102074896,
+    "maxH": 8.736384101212025,
     "nan": false,
-    "stepMs": 9.088404,
-    "drift": -0.0002902085699751922,
-    "renderMs": 3.5,
+    "stepMs": 6.000742,
+    "drift": -0.0002766153893829504,
+    "renderMs": 3.4749999990065894,
     "problems": []
    },
    "tol": {
@@ -670,26 +700,27 @@
   },
   "preset-jelly/12:35": {
    "m": {
-    "settle": 4.75,
-    "simulated": 8.75,
+    "settle": 0,
+    "simulated": 4,
     "settled": true,
-    "roughMoving": 2.322447697188992,
+    "roughMoving": 0.3537861008319251,
     "lit": 43,
     "target": 200,
     "missing": [],
     "thin": [],
     "strays": 0,
     "strayVolume": 0,
-    "blobMin": 147.0491943359375,
-    "blobMed": 219.7940216064453,
-    "blobMax": 336.1854553222656,
-    "roughness": 0.248571880302006,
-    "volume": 18514.997191862447,
-    "maxH": 8.737807162106037,
+    "drops": [],
+    "blobMin": 176.41427612304688,
+    "blobMed": 226.08448791503906,
+    "blobMax": 341.1089782714844,
+    "roughness": 0.23558291951870777,
+    "volume": 18514.99768784491,
+    "maxH": 8.7041724473238,
     "nan": false,
-    "stepMs": 9.296899,
-    "drift": -0.0002815314575688177,
-    "renderMs": 2.9749999990065894,
+    "stepMs": 5.852244,
+    "drift": -0.0002788526504371447,
+    "renderMs": 2.76666667064031,
     "problems": []
    },
    "tol": {
@@ -767,25 +798,35 @@
     "settle": 5.75,
     "simulated": 9.75,
     "settled": true,
-    "roughMoving": 3.3030467954130636,
+    "roughMoving": 2.717630220416716,
     "lit": 50,
     "target": 200,
     "missing": [],
-    "thin": [
-     "2.15"
-    ],
+    "thin": [],
     "strays": 2,
-    "strayVolume": 4980.949837096952,
-    "blobMin": 119.1313247680664,
-    "blobMed": 207.165771484375,
-    "blobMax": 398.11993408203125,
-    "roughness": 0.2861395905176032,
-    "volume": 18515.011232634144,
-    "maxH": 8.730859495699406,
+    "strayVolume": 5332.510160068274,
+    "drops": [
+     {
+      "x": -41.6,
+      "y": 10.6,
+      "vol": 2643
+     },
+     {
+      "x": 41.4,
+      "y": 10.6,
+      "vol": 2689
+     }
+    ],
+    "blobMin": 137.3751220703125,
+    "blobMed": 215.43609619140625,
+    "blobMax": 357.3489990234375,
+    "roughness": 0.24859105162093392,
+    "volume": 18514.991808679744,
+    "maxH": 8.447733707726002,
     "nan": false,
-    "stepMs": 9.886015,
-    "drift": -0.00020569708383266772,
-    "renderMs": 3.399999998509884,
+    "stepMs": 6.517401,
+    "drift": -0.00031060609091415614,
+    "renderMs": 2.8499999990065894,
     "problems": []
    },
    "tol": {
@@ -861,26 +902,27 @@
   "preset-flow/start": {
    "m": {
     "vol0": 18515.04931755066,
-    "settle": 13.25,
-    "simulated": 17.25,
+    "settle": 11,
+    "simulated": 15,
     "settled": true,
-    "roughMoving": 4.345850559908644,
+    "roughMoving": 4.639580808469932,
     "lit": 41,
     "target": 245,
     "missing": [],
     "thin": [],
     "strays": 0,
     "strayVolume": 0,
-    "blobMin": 194.00306701660156,
-    "blobMed": 285.9618835449219,
-    "blobMax": 414.0569763183594,
-    "roughness": 0.2612076115955149,
-    "volume": 18514.99751132035,
-    "maxH": 8.737228810787201,
+    "drops": [],
+    "blobMin": 197.59133911132812,
+    "blobMed": 296.9353332519531,
+    "blobMax": 440.7080993652344,
+    "roughness": 0.25609652241286995,
+    "volume": 18515.006761137327,
+    "maxH": 8.661514148116112,
     "nan": false,
-    "stepMs": 8.983863,
-    "drift": -0.00027980606165378674,
-    "renderMs": 3.866666667163372,
+    "stepMs": 5.555582,
+    "drift": -0.00022984769093570279,
+    "renderMs": 3.4583333333333335,
     "problems": []
    },
    "tol": {
@@ -958,23 +1000,24 @@
     "settle": 0,
     "simulated": 4,
     "settled": true,
-    "roughMoving": 0.3202515631193115,
+    "roughMoving": 0.3742064219123874,
     "lit": 43,
     "target": 245,
     "missing": [],
     "thin": [],
     "strays": 0,
     "strayVolume": 0,
-    "blobMin": 174.84500122070312,
-    "blobMed": 261.1658935546875,
-    "blobMax": 414.07867431640625,
-    "roughness": 0.24778096997583615,
-    "volume": 18515.000880052077,
-    "maxH": 8.737364783883095,
+    "drops": [],
+    "blobMin": 176.31277465820312,
+    "blobMed": 285.919921875,
+    "blobMax": 440.6266174316406,
+    "roughness": 0.2507253332948816,
+    "volume": 18515.00651367232,
+    "maxH": 8.634022437036037,
     "nan": false,
-    "stepMs": 9.226734,
-    "drift": -0.00026161150181724935,
-    "renderMs": 2.883333332836628,
+    "stepMs": 5.883618,
+    "drift": -0.00023118425236390294,
+    "renderMs": 2.7416666646798453,
     "problems": []
    },
    "tol": {
@@ -1049,10 +1092,10 @@
   },
   "preset-flow/20:08": {
    "m": {
-    "settle": 1,
-    "simulated": 5,
+    "settle": 1.25,
+    "simulated": 5.25,
     "settled": true,
-    "roughMoving": 6.602433316728457,
+    "roughMoving": 7.13037522479808,
     "lit": 50,
     "target": 245,
     "missing": [],
@@ -1060,17 +1103,29 @@
      "2.15"
     ],
     "strays": 2,
-    "strayVolume": 5986.891247135352,
-    "blobMin": 141.94715881347656,
-    "blobMed": 222.79269409179688,
-    "blobMax": 405.7236022949219,
-    "roughness": 0.2536091590770808,
-    "volume": 18515.000513921746,
-    "maxH": 8.737282827496529,
+    "strayVolume": 6394.536419212639,
+    "drops": [
+     {
+      "x": -41.6,
+      "y": 10.6,
+      "vol": 3148
+     },
+     {
+      "x": 41.5,
+      "y": 10.7,
+      "vol": 3246
+     }
+    ],
+    "blobMin": 142.87625122070312,
+    "blobMed": 234.9525146484375,
+    "blobMax": 430.3257751464844,
+    "roughness": 0.2642311801850933,
+    "volume": 18515.01264435828,
+    "maxH": 8.611195720732212,
     "nan": false,
-    "stepMs": 9.463814,
-    "drift": -0.0002635889760571608,
-    "renderMs": 3,
+    "stepMs": 6.125739,
+    "drift": -0.00019807234509228167,
+    "renderMs": 2.8333333333333335,
     "problems": []
    },
    "tol": {
@@ -1142,6 +1197,1472 @@
      3.86
     ]
    }
+  },
+  "grid-31x15/start": {
+   "m": {
+    "vol0": 18515.04931755066,
+    "settle": 11.25,
+    "simulated": 15.25,
+    "settled": true,
+    "roughMoving": 9.31551468243089,
+    "lit": 73,
+    "target": 130.18469387755098,
+    "missing": [],
+    "thin": [],
+    "strays": 2,
+    "strayVolume": 6534.205183347129,
+    "drops": [
+     {
+      "x": -35.3,
+      "y": 10.6,
+      "vol": 3295
+     },
+     {
+      "x": 39.5,
+      "y": 10.2,
+      "vol": 3239
+     }
+    ],
+    "blobMin": 82.55242919921875,
+    "blobMed": 141.2958221435547,
+    "blobMax": 284.48980712890625,
+    "roughness": 0.10346679094330921,
+    "volume": 18515.01035320979,
+    "maxH": 8.849403820931911,
+    "nan": false,
+    "stepMs": 5.251295,
+    "drift": -0.00021044686515647726,
+    "renderMs": 3.4499999980131784,
+    "problems": []
+   }
+  },
+  "grid-31x15/change": {
+   "m": {
+    "settle": 0.5,
+    "simulated": 4.5,
+    "settled": true,
+    "roughMoving": 0.8427314446022487,
+    "lit": 77,
+    "target": 130.18469387755098,
+    "missing": [],
+    "thin": [
+     "1.25",
+     "1.27"
+    ],
+    "strays": 3,
+    "strayVolume": 9099.354000633142,
+    "drops": [
+     {
+      "x": -35.3,
+      "y": 10.7,
+      "vol": 3295
+     },
+     {
+      "x": 39.3,
+      "y": 10.4,
+      "vol": 3239
+     },
+     {
+      "x": 87.6,
+      "y": 9.5,
+      "vol": 2565
+     }
+    ],
+    "blobMin": 69.71157836914062,
+    "blobMed": 132.1696014404297,
+    "blobMax": 284.6988525390625,
+    "roughness": 0.10538362736003896,
+    "volume": 18515.022504967474,
+    "maxH": 8.838064968585968,
+    "nan": false,
+    "stepMs": 5.392334,
+    "drift": -0.0001448150784066904,
+    "renderMs": 2.6750000019868216,
+    "problems": []
+   }
+  },
+  "magnet-pot/freeform": {
+   "m": {
+    "settle": null,
+    "simulated": 4,
+    "settled": false,
+    "roughMoving": 0.5444341018207235,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 140.5677947998047,
+    "blobMed": 206.0490264892578,
+    "blobMax": 643.3364868164062,
+    "roughness": 0.16514044909053827,
+    "volume": 18514.986540193855,
+    "maxH": 8.66225641220808,
+    "nan": false,
+    "stepMs": 5.426501,
+    "drift": -0.0003390612454134967,
+    "renderMs": 2.9416666626930237,
+    "problems": []
+   }
+  },
+  "tank1/start": {
+   "m": {
+    "vol0": 5554.470189571381,
+    "settle": 10.75,
+    "simulated": 14.75,
+    "settled": true,
+    "roughMoving": 3.171672285108448,
+    "lit": 8,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 236.02354431152344,
+    "blobMed": 333.7045593261719,
+    "blobMax": 428.5338439941406,
+    "roughness": 0.12981081853358895,
+    "volume": 5554.476223472761,
+    "maxH": 8.698228746652603,
+    "nan": false,
+    "stepMs": 1.673349,
+    "drift": 0.00010863144772610411,
+    "renderMs": 1.3416666686534882,
+    "problems": []
+   }
+  },
+  "tank1/2": {
+   "m": {
+    "settle": 1.75,
+    "simulated": 5.75,
+    "settled": true,
+    "roughMoving": 7.9581289790321295,
+    "lit": 11,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 162.8362579345703,
+    "blobMed": 234.67308044433594,
+    "blobMax": 315.6761779785156,
+    "roughness": 0.1195413910612962,
+    "volume": 5554.472010114358,
+    "maxH": 8.666994981467724,
+    "nan": false,
+    "stepMs": 1.886722,
+    "drift": 0.000032776176950299885,
+    "renderMs": 1.4083333313465118,
+    "problems": []
+   }
+  },
+  "tank1/8": {
+   "m": {
+    "settle": 0,
+    "simulated": 4,
+    "settled": true,
+    "roughMoving": 0.2345531799560158,
+    "lit": 13,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 142.26063537597656,
+    "blobMed": 213.91650390625,
+    "blobMax": 268.405029296875,
+    "roughness": 0.12315080289613227,
+    "volume": 5554.47370789001,
+    "maxH": 8.652464486658573,
+    "nan": false,
+    "stepMs": 1.893846,
+    "drift": 0.00006334211020142533,
+    "renderMs": 1.5416666666666667,
+    "problems": []
+   }
+  },
+  "grid-25x12/start": {
+   "m": {
+    "vol0": 18515.04931755066,
+    "settle": 12.5,
+    "simulated": 16.5,
+    "settled": true,
+    "roughMoving": 5.229792242614282,
+    "lit": 57,
+    "target": 161.71875,
+    "missing": [],
+    "thin": [],
+    "strays": 1,
+    "strayVolume": 2895.694710567176,
+    "drops": [
+     {
+      "x": -37.4,
+      "y": 10.7,
+      "vol": 2896
+     }
+    ],
+    "blobMin": 119.36994934082031,
+    "blobMed": 185.2928924560547,
+    "blobMax": 272.4854431152344,
+    "roughness": 0.09458656891466129,
+    "volume": 18514.98473957047,
+    "maxH": 8.849536068737507,
+    "nan": false,
+    "stepMs": 5.689121,
+    "drift": -0.0003487864335682822,
+    "renderMs": 3.2999999970197678,
+    "problems": []
+   }
+  },
+  "grid-25x12/change": {
+   "m": {
+    "settle": 0.25,
+    "simulated": 4.25,
+    "settled": true,
+    "roughMoving": 0.34326407745963367,
+    "lit": 60,
+    "target": 161.71875,
+    "missing": [],
+    "thin": [
+     "1.22"
+    ],
+    "strays": 2,
+    "strayVolume": 5282.503988355946,
+    "drops": [
+     {
+      "x": -37.4,
+      "y": 10.7,
+      "vol": 2896
+     },
+     {
+      "x": 90.6,
+      "y": 9.2,
+      "vol": 2386
+     }
+    ],
+    "blobMin": 91.89614868164062,
+    "blobMed": 174.09324645996094,
+    "blobMax": 272.5292053222656,
+    "roughness": 0.09684572550891553,
+    "volume": 18514.99066599846,
+    "maxH": 8.849645033478737,
+    "nan": false,
+    "stepMs": 5.85062,
+    "drift": -0.00031677772602822785,
+    "renderMs": 2.766666665673256,
+    "problems": []
+   }
+  },
+  "grid-13x6/painted": {
+   "m": {
+    "settle": null,
+    "simulated": 8,
+    "settled": false,
+    "roughMoving": 0.456134074461195,
+    "lit": 6,
+    "target": 469.38775510204084,
+    "missing": [
+     "2.4"
+    ],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 0,
+    "blobMed": 1297.803466796875,
+    "blobMax": 2078.48046875,
+    "roughness": 0.1644618070515013,
+    "volume": 18514.94712895589,
+    "maxH": 8.949502371251583,
+    "nan": false,
+    "stepMs": 2.776416,
+    "drift": -0.0005519218070570986,
+    "renderMs": 2.0999999990065894,
+    "problems": []
+   }
+  },
+  "depth-4/start": {
+   "m": {
+    "vol0": 11108.967211532592,
+    "settle": 10.75,
+    "simulated": 14.75,
+    "settled": true,
+    "roughMoving": 2.3469357333620877,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.5",
+     "1.6",
+     "1.11",
+     "1.15",
+     "1.17"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 113.56747436523438,
+    "blobMed": 200.7782440185547,
+    "blobMax": 385.063232421875,
+    "roughness": 0.12830830088844286,
+    "volume": 11109.021117005625,
+    "maxH": 3.5628406330943108,
+    "nan": false,
+    "stepMs": 5.538123,
+    "drift": 0.0004852428853840962,
+    "renderMs": 3.266666665673256,
+    "problems": []
+   }
+  },
+  "depth-4/change": {
+   "m": {
+    "settle": 2.25,
+    "simulated": 6.25,
+    "settled": true,
+    "roughMoving": 0.487689764377687,
+    "lit": 43,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.5",
+     "1.6",
+     "1.11",
+     "1.15",
+     "1.16",
+     "1.17",
+     "2.15"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 100.17703247070312,
+    "blobMed": 195.2302703857422,
+    "blobMax": 385.0589904785156,
+    "roughness": 0.13008049816222653,
+    "volume": 11109.02101873221,
+    "maxH": 3.5351947881281376,
+    "nan": false,
+    "stepMs": 5.826244,
+    "drift": 0.0004843582539493241,
+    "renderMs": 2.516666665673256,
+    "problems": []
+   }
+  },
+  "depth-20/start": {
+   "m": {
+    "vol0": 34929.842023086545,
+    "settle": 13.25,
+    "simulated": 17.25,
+    "settled": true,
+    "roughMoving": 8.797938906994085,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 174.159912109375,
+    "blobMed": 283.49951171875,
+    "blobMax": 421.1235656738281,
+    "roughness": 0.13047891211629548,
+    "volume": 34930.049106522194,
+    "maxH": 18.71199905872345,
+    "nan": false,
+    "stepMs": 6.007617,
+    "drift": 0.000592855345615817,
+    "renderMs": 3.4749999990065894,
+    "problems": []
+   }
+  },
+  "depth-20/change": {
+   "m": {
+    "settle": 0,
+    "simulated": 4,
+    "settled": true,
+    "roughMoving": 0.21738621670236324,
+    "lit": 43,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 168.0313262939453,
+    "blobMed": 272.32244873046875,
+    "blobMax": 425.1073913574219,
+    "roughness": 0.13661248248937397,
+    "volume": 34930.04944963718,
+    "maxH": 18.688460811972618,
+    "nan": false,
+    "stepMs": 6.221823,
+    "drift": 0.0005938376431924297,
+    "renderMs": 2.783333331346512,
+    "problems": []
+   }
+  },
+  "magnet-style/freeform": {
+   "m": {
+    "settle": null,
+    "simulated": 4,
+    "settled": false,
+    "roughMoving": 0.33292192578415597,
+    "lit": 41,
+    "target": 230,
+    "missing": [
+     "1.5",
+     "1.11",
+     "1.15",
+     "1.17",
+     "2.15"
+    ],
+    "thin": [
+     "1.2",
+     "1.6",
+     "1.12",
+     "2.13",
+     "3.11"
+    ],
+    "strays": 3,
+    "strayVolume": 7896.15174641279,
+    "drops": [
+     {
+      "x": -43.7,
+      "y": 2.7,
+      "vol": 3001
+     },
+     {
+      "x": 47.1,
+      "y": 0.2,
+      "vol": 2974
+     },
+     {
+      "x": 106.6,
+      "y": 7.2,
+      "vol": 1922
+     }
+    ],
+    "blobMin": 48.79129409790039,
+    "blobMed": 234.5243377685547,
+    "blobMax": 747.6153564453125,
+    "roughness": 0.13547803145944795,
+    "volume": 18514.987709212128,
+    "maxH": 8.662253618240356,
+    "nan": false,
+    "stepMs": 5.653036,
+    "drift": -0.00033274736391808446,
+    "renderMs": 2.9500000029802322,
+    "problems": []
+   }
+  },
+  "magnet-rod/freeform": {
+   "m": {
+    "settle": null,
+    "simulated": 4,
+    "settled": false,
+    "roughMoving": 0.36660430517907383,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 147.58001708984375,
+    "blobMed": 249.35528564453125,
+    "blobMax": 639.9749145507812,
+    "roughness": 0.20786700032949826,
+    "volume": 18515.004085689572,
+    "maxH": 8.662255480885506,
+    "nan": false,
+    "stepMs": 5.765954,
+    "drift": -0.000244297815854555,
+    "renderMs": 2.7916666666666665,
+    "problems": []
+   }
+  },
+  "magnet-wide/freeform": {
+   "m": {
+    "settle": null,
+    "simulated": 4,
+    "settled": false,
+    "roughMoving": 0.22024752884529614,
+    "lit": 41,
+    "target": 230,
+    "missing": [
+     "1.2",
+     "1.5",
+     "1.11",
+     "1.15",
+     "1.17",
+     "2.13",
+     "2.15",
+     "3.11"
+    ],
+    "thin": [
+     "1.6",
+     "1.12"
+    ],
+    "strays": 3,
+    "strayVolume": 7918.178321888923,
+    "drops": [
+     {
+      "x": -43.9,
+      "y": 2.4,
+      "vol": 3003
+     },
+     {
+      "x": 47.9,
+      "y": -0.4,
+      "vol": 2976
+     },
+     {
+      "x": 107.1,
+      "y": 6.8,
+      "vol": 1939
+     }
+    ],
+    "blobMin": 24.412282943725586,
+    "blobMed": 230.36264038085938,
+    "blobMax": 738.5808715820312,
+    "roughness": 0.06394591105059455,
+    "volume": 18514.98907973659,
+    "maxH": 8.662255480885506,
+    "nan": false,
+    "stepMs": 5.56304,
+    "drift": -0.000325345145102407,
+    "renderMs": 2.8083333323399224,
+    "problems": []
+   }
+  },
+  "magnet-tip/freeform": {
+   "m": {
+    "settle": null,
+    "simulated": 4,
+    "settled": false,
+    "roughMoving": 0.8188890177410495,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 147.01205444335938,
+    "blobMed": 237.41592407226562,
+    "blobMax": 677.6035766601562,
+    "roughness": 0.3427862157758449,
+    "volume": 18514.983641667197,
+    "maxH": 8.66225641220808,
+    "nan": false,
+    "stepMs": 5.227965,
+    "drift": -0.0003547162221173572,
+    "renderMs": 2.6333333353201547,
+    "problems": []
+   }
+  },
+  "magnet-ring/freeform": {
+   "m": {
+    "settle": null,
+    "simulated": 4,
+    "settled": false,
+    "roughMoving": 0.44508301225558944,
+    "lit": 41,
+    "target": 230,
+    "missing": [
+     "1.2",
+     "1.5",
+     "1.17",
+     "2.17"
+    ],
+    "thin": [
+     "1.6",
+     "1.11",
+     "1.15",
+     "2.1",
+     "2.13",
+     "2.15",
+     "3.11"
+    ],
+    "strays": 1,
+    "strayVolume": 2859.4544650999187,
+    "drops": [
+     {
+      "x": -41.8,
+      "y": 1.2,
+      "vol": 2859
+     }
+    ],
+    "blobMin": 36.040138244628906,
+    "blobMed": 206.24310302734375,
+    "blobMax": 885.3535766601562,
+    "roughness": 0.31010102633449027,
+    "volume": 18514.98310631787,
+    "maxH": 8.662255480885506,
+    "nan": false,
+    "stepMs": 5.839702,
+    "drift": -0.00035760765014769547,
+    "renderMs": 2.7833333363135657,
+    "problems": []
+   }
+  },
+  "magnet-barH/freeform": {
+   "m": {
+    "settle": null,
+    "simulated": 4,
+    "settled": false,
+    "roughMoving": 0.256620128945975,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 146.7991943359375,
+    "blobMed": 268.3935852050781,
+    "blobMax": 531,
+    "roughness": 0.19245675375676355,
+    "volume": 18514.991196219005,
+    "maxH": 8.66225641220808,
+    "nan": false,
+    "stepMs": 5.831202,
+    "drift": -0.00031391399859526103,
+    "renderMs": 2.7416666696468988,
+    "problems": []
+   }
+  },
+  "magnet-barV/freeform": {
+   "m": {
+    "settle": null,
+    "simulated": 4,
+    "settled": false,
+    "roughMoving": 0.6947906818948251,
+    "lit": 41,
+    "target": 230,
+    "missing": [
+     "1.2",
+     "1.13",
+     "1.15",
+     "1.17",
+     "2.13"
+    ],
+    "thin": [
+     "1.7",
+     "2.17",
+     "3.5"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 20.564115524291992,
+    "blobMed": 248.2853240966797,
+    "blobMax": 797.3275756835938,
+    "roughness": 0.20688198188760779,
+    "volume": 18514.994511024084,
+    "maxH": 8.66225641220808,
+    "nan": false,
+    "stepMs": 5.557373,
+    "drift": -0.00029601069722051676,
+    "renderMs": 2.7583333353201547,
+    "problems": []
+   }
+  },
+  "digits-barH/start": {
+   "m": {
+    "vol0": 18515.04931755066,
+    "settle": 29,
+    "simulated": 30,
+    "settled": false,
+    "roughMoving": 4.035974732000638,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 138.08863830566406,
+    "blobMed": 192.4274444580078,
+    "blobMax": 530.2659301757812,
+    "roughness": 0.23028583881187042,
+    "volume": 18514.948585689068,
+    "maxH": 8.788259699940681,
+    "nan": false,
+    "stepMs": 6.5929,
+    "drift": -0.0005440539739609562,
+    "renderMs": 2.9416666626930237,
+    "problems": []
+   }
+  },
+  "digits-barH/formed": {
+   "m": {
+    "settle": null,
+    "simulated": 30,
+    "settled": false,
+    "roughMoving": 2.0226507835130096,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 150.9933319091797,
+    "blobMed": 227.29917907714844,
+    "blobMax": 342.1785583496094,
+    "roughness": 0.1694771353321074,
+    "volume": 18514.801952637266,
+    "maxH": 8.680744096636772,
+    "nan": false,
+    "stepMs": 6.770647,
+    "drift": -0.0013360208182544575,
+    "renderMs": 2.4249999970197678,
+    "problems": []
+   }
+  },
+  "digits-barH/12:35": {
+   "m": {
+    "settle": 5.25,
+    "simulated": 9.25,
+    "settled": true,
+    "roughMoving": 1.9289799041402176,
+    "lit": 43,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 151.025146484375,
+    "blobMed": 213.86927795410156,
+    "blobMax": 342.2091369628906,
+    "roughness": 0.15947064967368785,
+    "volume": 18514.79585668738,
+    "maxH": 8.664392866194248,
+    "nan": false,
+    "stepMs": 6.930103,
+    "drift": -0.0013689451155873833,
+    "renderMs": 2.483333334326744,
+    "problems": []
+   }
+  },
+  "digits-barH/20:08": {
+   "m": {
+    "settle": 25,
+    "simulated": 29,
+    "settled": true,
+    "roughMoving": 4.190524571054752,
+    "lit": 50,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 140.58700561523438,
+    "blobMed": 245.6984405517578,
+    "blobMax": 354.61083984375,
+    "roughness": 0.17880181485946386,
+    "volume": 18514.727921347087,
+    "maxH": 8.710123598575592,
+    "nan": false,
+    "stepMs": 7.363638,
+    "drift": -0.0017358646907217334,
+    "renderMs": 2.6833333323399224,
+    "problems": []
+   }
+  },
+  "digits-barV/start": {
+   "m": {
+    "vol0": 18515.04931755066,
+    "settle": 29,
+    "simulated": 30,
+    "settled": false,
+    "roughMoving": 3.5343745981296886,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.2",
+     "1.13",
+     "1.15",
+     "1.17",
+     "3.16"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 120.70821380615234,
+    "blobMed": 233.90037536621094,
+    "blobMax": 363.761474609375,
+    "roughness": 0.17530012045518728,
+    "volume": 18514.96179382178,
+    "maxH": 8.714000694453716,
+    "nan": false,
+    "stepMs": 6.21728,
+    "drift": -0.0004727166932005922,
+    "renderMs": 3.608333334326744,
+    "problems": []
+   }
+  },
+  "digits-barV/formed": {
+   "m": {
+    "settle": null,
+    "simulated": 30,
+    "settled": false,
+    "roughMoving": 0.2276909665944643,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.2",
+     "1.13",
+     "1.15",
+     "1.17",
+     "3.16"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 120.175048828125,
+    "blobMed": 233.90895080566406,
+    "blobMax": 363.84930419921875,
+    "roughness": 0.16934741451800372,
+    "volume": 18514.932322927856,
+    "maxH": 8.607646450400352,
+    "nan": false,
+    "stepMs": 2.252757,
+    "drift": -0.0006318893392975866,
+    "renderMs": 2.4916666646798453,
+    "problems": []
+   }
+  },
+  "digits-barV/12:35": {
+   "m": {
+    "settle": 19.25,
+    "simulated": 23.25,
+    "settled": true,
+    "roughMoving": 1.0253550796668407,
+    "lit": 43,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.2",
+     "1.13"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 120.17770385742188,
+    "blobMed": 236.98297119140625,
+    "blobMax": 385.8774719238281,
+    "roughness": 0.18312803926186808,
+    "volume": 18514.952420534133,
+    "maxH": 8.552384562790394,
+    "nan": false,
+    "stepMs": 6.332986,
+    "drift": -0.0005233419304695452,
+    "renderMs": 2.5416666666666665,
+    "problems": []
+   }
+  },
+  "digits-barV/20:08": {
+   "m": {
+    "settle": 43.5,
+    "simulated": 45,
+    "settled": false,
+    "roughMoving": 1.710803652321696,
+    "lit": 50,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.3",
+     "1.5",
+     "1.6",
+     "1.7",
+     "1.11",
+     "1.13",
+     "1.15",
+     "1.17"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 103.54324340820312,
+    "blobMed": 231.1322784423828,
+    "blobMax": 374.66015625,
+    "roughness": 0.22812830574549198,
+    "volume": 18514.94368685024,
+    "maxH": 8.692876435816288,
+    "nan": false,
+    "stepMs": 6.463319,
+    "drift": -0.0005705126603028354,
+    "renderMs": 2.6916666626930237,
+    "problems": []
+   }
+  },
+  "magnet-alternate/freeform": {
+   "m": {
+    "settle": null,
+    "simulated": 4,
+    "settled": false,
+    "roughMoving": 0.14114906882075792,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.12",
+     "1.13"
+    ],
+    "strays": 2,
+    "strayVolume": 5975.892596363425,
+    "drops": [
+     {
+      "x": -42.3,
+      "y": 4.8,
+      "vol": 3000
+     },
+     {
+      "x": 43,
+      "y": 4.7,
+      "vol": 2976
+     }
+    ],
+    "blobMin": 135.3097381591797,
+    "blobMed": 249.3114013671875,
+    "blobMax": 545.7008666992188,
+    "roughness": 0.10634205245056282,
+    "volume": 18515.00009403932,
+    "maxH": 8.662254549562931,
+    "nan": false,
+    "stepMs": 5.643164,
+    "drift": -0.000265856766012984,
+    "renderMs": 3.033333331346512,
+    "problems": []
+   }
+  },
+  "move-sharp/change": {
+   "m": {
+    "settle": 0,
+    "simulated": 4,
+    "settled": true,
+    "roughMoving": 0.20032794265274978,
+    "lit": 43,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.16",
+     "1.17",
+     "2.15"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 109.3694076538086,
+    "blobMed": 261.1341857910156,
+    "blobMax": 471.26171875,
+    "roughness": 0.13211936758188805,
+    "volume": 18515.00364146725,
+    "maxH": 8.662254549562931,
+    "nan": false,
+    "stepMs": 6.084407,
+    "drift": -0.00024669706586433193,
+    "renderMs": 2.9583333333333335,
+    "problems": []
+   }
+  },
+  "move-sharp/recovery": {
+   "m": {
+    "settle": 0,
+    "simulated": 4,
+    "settled": true,
+    "roughMoving": 0.18728634648473932,
+    "lit": 44,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.15",
+     "1.16",
+     "1.17",
+     "2.15",
+     "3.16"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 98.29785919189453,
+    "blobMed": 249.48570251464844,
+    "blobMax": 471.4224853515625,
+    "roughness": 0.13367422709282517,
+    "volume": 18515.009453573206,
+    "maxH": 8.612231351435184,
+    "nan": false,
+    "stepMs": 6.124491,
+    "drift": -0.00021530581296724804,
+    "renderMs": 2.7249999990065894,
+    "problems": []
+   }
+  },
+  "move-long/change": {
+   "m": {
+    "settle": 0,
+    "simulated": 4,
+    "settled": true,
+    "roughMoving": 0.35594851180686343,
+    "lit": 43,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.16",
+     "1.17"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 108.42588806152344,
+    "blobMed": 261.2083740234375,
+    "blobMax": 471.2616271972656,
+    "roughness": 0.13165183529477179,
+    "volume": 18515.00441543071,
+    "maxH": 8.662254549562931,
+    "nan": false,
+    "stepMs": 6.085022,
+    "drift": -0.00024251688007792538,
+    "renderMs": 2.7249999990065894,
+    "problems": []
+   }
+  },
+  "move-long/recovery": {
+   "m": {
+    "settle": 0,
+    "simulated": 4,
+    "settled": true,
+    "roughMoving": 0.19230339969797416,
+    "lit": 44,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.15",
+     "1.16",
+     "1.17",
+     "2.15",
+     "3.16"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 98.54157257080078,
+    "blobMed": 249.48570251464844,
+    "blobMax": 471.4225158691406,
+    "roughness": 0.13381392093143815,
+    "volume": 18515.00953889375,
+    "maxH": 8.612231351435184,
+    "nan": false,
+    "stepMs": 6.181613,
+    "drift": -0.00021484499569401905,
+    "renderMs": 2.716666668653488,
+    "problems": []
+   }
+  },
+  "fluid-weak/change": {
+   "m": {
+    "settle": 0,
+    "simulated": 4,
+    "settled": true,
+    "roughMoving": 0.2252440902149861,
+    "lit": 43,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.15",
+     "1.16",
+     "1.17",
+     "2.15"
+    ],
+    "strays": 1,
+    "strayVolume": 1976.6381765711903,
+    "drops": [
+     {
+      "x": 99.7,
+      "y": 6,
+      "vol": 1977
+     }
+    ],
+    "blobMin": 104.38274383544922,
+    "blobMed": 259.9400634765625,
+    "blobMax": 506.7942199707031,
+    "roughness": 0.09790575187890597,
+    "volume": 18514.995051625407,
+    "maxH": 8.636184968054295,
+    "nan": false,
+    "stepMs": 5.89866,
+    "drift": -0.0002930909030918194,
+    "renderMs": 2.75,
+    "problems": []
+   }
+  },
+  "fluid-weak/recovery": {
+   "m": {
+    "settle": 0,
+    "simulated": 4,
+    "settled": true,
+    "roughMoving": 0.3518389729121332,
+    "lit": 44,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.15",
+     "1.16",
+     "1.17",
+     "2.15",
+     "3.16"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 100.00762176513672,
+    "blobMed": 248.91885375976562,
+    "blobMax": 468.3424377441406,
+    "roughness": 0.1272963142667399,
+    "volume": 18515.004410214653,
+    "maxH": 8.621755056083202,
+    "nan": false,
+    "stepMs": 6.154823,
+    "drift": -0.00024254505206489085,
+    "renderMs": 2.716666668653488,
+    "problems": []
+   }
+  },
+  "fluid-strong/change": {
+   "m": {
+    "settle": 12.5,
+    "simulated": 16.5,
+    "settled": true,
+    "roughMoving": 0,
+    "lit": 43,
+    "target": 230,
+    "missing": [
+     "5.15"
+    ],
+    "thin": [
+     "1.16",
+     "1.17",
+     "5.16"
+    ],
+    "strays": 1,
+    "strayVolume": 3.6457351432800293,
+    "drops": [
+     {
+      "x": 116.5,
+      "y": 21.4,
+      "vol": 4
+     }
+    ],
+    "blobMin": 0.0006440907600335777,
+    "blobMed": 262.8653259277344,
+    "blobMax": 428.393798828125,
+    "roughness": 0,
+    "volume": 18514.99076449263,
+    "maxH": 22.18218892812729,
+    "nan": false,
+    "stepMs": 5.422626,
+    "drift": -0.00031624575783650855,
+    "renderMs": 2.391666665673256,
+    "problems": []
+   }
+  },
+  "fluid-strong/recovery": {
+   "m": {
+    "settle": 3.75,
+    "simulated": 7.75,
+    "settled": true,
+    "roughMoving": 3.702417530188305,
+    "lit": 44,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 149.41026306152344,
+    "blobMed": 272.3704833984375,
+    "blobMax": 475.31427001953125,
+    "roughness": 0.1364105829019978,
+    "volume": 18514.993481951216,
+    "maxH": 8.552426472306252,
+    "nan": false,
+    "stepMs": 6.062365,
+    "drift": -0.00030156873193076805,
+    "renderMs": 2.774999996026357,
+    "problems": []
+   }
+  },
+  "fluid-surfactant-0/change": {
+   "m": {
+    "settle": 0,
+    "simulated": 4,
+    "settled": true,
+    "roughMoving": 0.5095227648590186,
+    "lit": 43,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.16",
+     "1.17"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 109.1112060546875,
+    "blobMed": 260.36944580078125,
+    "blobMax": 477.9688720703125,
+    "roughness": 0.4340780917137103,
+    "volume": 18515.003464829748,
+    "maxH": 8.912242949008942,
+    "nan": false,
+    "stepMs": 5.974576,
+    "drift": -0.0002476510871041171,
+    "renderMs": 2.6666666666666665,
+    "problems": []
+   }
+  },
+  "fluid-surfactant-0/recovery": {
+   "m": {
+    "settle": 0,
+    "simulated": 4,
+    "settled": true,
+    "roughMoving": 0.17793245118492887,
+    "lit": 44,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.15",
+     "1.16",
+     "1.17",
+     "2.15",
+     "3.16"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 98.3302230834961,
+    "blobMed": 249.12832641601562,
+    "blobMax": 471.1785583496094,
+    "roughness": 0.13792767946383103,
+    "volume": 18514.998864430574,
+    "maxH": 8.65180790424347,
+    "nan": false,
+    "stepMs": 6.068492,
+    "drift": -0.00027249789735783736,
+    "renderMs": 3.233333334326744,
+    "problems": []
+   }
+  },
+  "fluid-surfactant-5/change": {
+   "m": {
+    "settle": 0,
+    "simulated": 4,
+    "settled": true,
+    "roughMoving": 0.1358826785554603,
+    "lit": 43,
+    "target": 230,
+    "missing": [],
+    "thin": [
+     "1.16",
+     "1.17",
+     "2.15"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 111.02220916748047,
+    "blobMed": 260.2533874511719,
+    "blobMax": 467.5374755859375,
+    "roughness": 0.05306065630338105,
+    "volume": 18515.01429478896,
+    "maxH": 8.63815937191248,
+    "nan": false,
+    "stepMs": 6.355236,
+    "drift": -0.0001891583494950666,
+    "renderMs": 2.7833333363135657,
+    "problems": []
+   }
+  },
+  "fluid-surfactant-5/recovery": {
+   "m": {
+    "settle": 2.25,
+    "simulated": 6.25,
+    "settled": true,
+    "roughMoving": 1.128350050349795,
+    "lit": 44,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 151.04136657714844,
+    "blobMed": 272.0209045410156,
+    "blobMax": 475.30535888671875,
+    "roughness": 0.1352158286743859,
+    "volume": 18515.014058803394,
+    "maxH": 8.5813133046031,
+    "nan": false,
+    "stepMs": 6.355903,
+    "drift": -0.00019043291034082088,
+    "renderMs": 2.73333332935969,
+    "problems": []
+   }
+  },
+  "fluid-little/start": {
+   "m": {
+    "vol0": 9257.500938606261,
+    "settle": 30,
+    "simulated": 30,
+    "settled": false,
+    "roughMoving": 3.371960295222091,
+    "lit": 41,
+    "target": 230,
+    "missing": [
+     "1.5"
+    ],
+    "thin": [
+     "1.2",
+     "1.6",
+     "1.7",
+     "2.7",
+     "3.6",
+     "3.7",
+     "1.11",
+     "1.12",
+     "1.13",
+     "2.13",
+     "3.11",
+     "1.15",
+     "1.17",
+     "2.15"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 66.73333740234375,
+    "blobMed": 162.77093505859375,
+    "blobMax": 393.52020263671875,
+    "roughness": 0.13413097611105257,
+    "volume": 9257.470888750395,
+    "maxH": 6.37859059497714,
+    "nan": false,
+    "stepMs": 5.388168,
+    "drift": -0.0003246000844669972,
+    "renderMs": 3.1166666646798453,
+    "problems": []
+   }
+  },
+  "fluid-little/change": {
+   "m": {
+    "settle": 29,
+    "simulated": 30,
+    "settled": false,
+    "roughMoving": 0.9694967495180017,
+    "lit": 43,
+    "target": 230,
+    "missing": [
+     "1.5",
+     "1.16",
+     "1.17"
+    ],
+    "thin": [
+     "1.2",
+     "1.6",
+     "2.7",
+     "3.6",
+     "1.11",
+     "1.12",
+     "1.13",
+     "2.13",
+     "3.11",
+     "1.15",
+     "2.15",
+     "3.15",
+     "3.16",
+     "5.15"
+    ],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 55.666812896728516,
+    "blobMed": 141.47610473632812,
+    "blobMax": 393.20751953125,
+    "roughness": 0.13784256917134077,
+    "volume": 9257.496220953588,
+    "maxH": 6.310016382485628,
+    "nan": false,
+    "stepMs": 5.70858,
+    "drift": -0.00005096032617002422,
+    "renderMs": 2.5416666666666665,
+    "problems": []
+   }
+  },
+  "fluid-much/start": {
+   "m": {
+    "vol0": 52767.83662948608,
+    "settle": 6.75,
+    "simulated": 10.75,
+    "settled": true,
+    "roughMoving": 4.5522007918398355,
+    "lit": 41,
+    "target": 230,
+    "missing": [],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 508.40008544921875,
+    "blobMed": 820.8504638671875,
+    "blobMax": 1374.7845458984375,
+    "roughness": 0.6811784135880856,
+    "volume": 52767.61307409756,
+    "maxH": 8.785787038505077,
+    "nan": false,
+    "stepMs": 6.220655,
+    "drift": -0.0004236584306038793,
+    "renderMs": 4.166666666666667,
+    "problems": []
+   }
+  },
+  "fluid-much/change": {
+   "m": {
+    "settle": 4.75,
+    "simulated": 8.75,
+    "settled": true,
+    "roughMoving": 3.790741578509524,
+    "lit": 43,
+    "target": 230,
+    "missing": [
+     "2.9"
+    ],
+    "thin": [],
+    "strays": 0,
+    "strayVolume": 0,
+    "drops": [],
+    "blobMin": 5.601097583770752,
+    "blobMed": 713.3330078125,
+    "blobMax": 1056.9678955078125,
+    "roughness": 1.1798804845061626,
+    "volume": 52767.65319266589,
+    "maxH": 9.094764478504658,
+    "nan": false,
+    "stepMs": 6.936394,
+    "drift": -0.0003476299805016403,
+    "renderMs": 3.391666665673256,
+    "problems": []
+   }
   }
  },
  "tests": {
@@ -1157,21 +2678,24 @@
   "fps": {
    "failed": [],
    "1440x900": {
-    "forming": 59.992800863967844,
-    "standing": 59.9928008636103,
+    "forming": 59.99820005392686,
+    "standing": 59.99040153561128,
     "level": 0
    },
    "2048x1536": {
-    "forming": 60.095793294541025,
-    "standing": 59.96881621563936,
+    "forming": 59.99400059994001,
+    "standing": 59.98080614246343,
     "level": 0
    }
   },
   "rosensweig": {
    "failed": [],
-   "Bc": 17.253507913700844,
-   "amp176": 2.889817237854004,
-   "amp18": 4.096050262451172
+   "Bc": 17.2535011265254,
+   "amp176": 2.8900136947631836,
+   "amp18": 4.096773147583008
+  },
+  "drops-test": {
+   "failed": []
   }
  }
 }
