@@ -14,37 +14,39 @@ const DEV = 'ferrofluid.dev';
 const GAP = 30;           // kg/m^3, the carrier liquid stays this much lighter than the fluid
 
 // The panel. key, name, unit, min, max, step, scale (display -> SI), tooltip; a choice is key, name, {value: {name, tip}}
+// The ends are what the simulation survives (dev/settings-ends.mjs, SURVIVE=1), not what keeps every digit whole.
+const FAR = ' At the far ends digits can fall apart.';
 const GROUPS = [
   ['Fluid', [
-    ['magnetism', 'Magnetism', '', -100, 100, 10, 1, 'How strongly the magnets grip. More: taller, pointier drops that stand apart. Less: low, soft, merging ones.'],
-    ['tension', 'Surface tension', '%', 80, 130, 5, 1, 'More: rounder, tighter drops that pull into beads. Less: looser fluid that spreads and clings to the glass.'],
-    ['thickness', 'Thickness', '%', 70, 150, 5, 1, 'Thin splashes and wobbles. Thick oozes and settles without a ripple.'],
+    ['magnetism', 'Magnetism', '', -100, 100, 10, 1, 'How strongly the magnets grip. More: taller, pointier drops that stand apart. Less: low, soft, merging ones.' + FAR],
+    ['tension', 'Surface tension', '%', 30, 300, 5, 1, 'More: rounder, tighter drops that pull into beads. Less: looser fluid that spreads and clings to the glass.'],
+    ['thickness', 'Thickness', '%', 20, 500, 5, 1, 'Thin splashes and wobbles. Thick oozes and settles without a ripple.'],
   ]],
   ['Movement', [
-    ['speed', 'Speed', '%', 50, 120, 5, 1, 'The pace of everything: how fast drops travel to their places and how fast the fluid flows and settles.'],
-    ['slug', 'Slug length', 'magnets', 0, 2, 1, 1, 'How long the travelling streams are: single drops, or long pours. Applies from the next time change. Long ones with strong magnetism can leave gaps: add total fluid.'],
-    ['volumePerBlob', 'Blob size', 'mm\u00b3', 200, 265, 5, 1, 'How fat each dot and stroke is. Applies from the next time change.'],
+    ['speed', 'Speed', '%', 10, 300, 5, 1, 'The pace of everything: how fast drops travel to their places and how fast the fluid flows and settles. Far up, only the magnets hurry and the fluid trails them.'],
+    ['slug', 'Slug length', 'magnets', -1, 4, 1, 1, 'How long the travelling streams are: single drops, or long pours. Applies from the next time change.'],
+    ['volumePerBlob', 'Blob size', 'mm\u00b3', 80, 500, 5, 1, 'How fat each dot and stroke is. Applies from the next time change. Big ones need more total fluid.' + FAR],
   ]],
   ['Tank', [
     ['magShape', 'Pole shape', SHAPES],
-    ['poolHeight', 'Total fluid', 'mm', 8.5, 13, 0.5, 1, 'How much ferrofluid is in the tank, and the level it rests at. Takes effect when you refill the tank.'],
+    ['poolHeight', 'Total fluid', 'mm', 4, 24, 0.5, 1, 'How much ferrofluid is in the tank, and the level it rests at. Takes effect when you refill the tank.' + FAR],
   ]],
 ];
+// the sliders that run geometrically each way from the look's 100 % in the middle of the track
+const CENTRED = ['tension', 'thickness', 'speed'];
 // The physics and controller values under the panel's sliders (config.js PARAMS and the clock's options). No controls;
 // set() takes them, for the test tools and the console. key, min, max, scale
 const RAW = [
-  ['conc', 0.5, 8], ['surfactant', 0, 5], ['Ms', 2, 40, 1e3], ['sigma', 5, 35, 1e-3], ['muR', 1.1, 7], ['rho', 1090, 1500],
-  ['contactAngle', 30, 110], ['drag', 5, 60], ['nu', 2, 35, 1e-6], ['g', 2, 15], ['rhoCarrier', 950, 1350], ['H0', 50, 140, 1e3],
-  ['timeScale', 0.25, 1.15], ['induced', 0, 4], ['hopTime', 0.2, 2.5], ['span', 1, 6], ['maxClaim', 1, 12], ['fallFrom', 0, 2],
-  ['launchGap', 0, 4], ['slew', 5, 605], ['polarity', POLARITIES],
+  ['conc', 0.3, 8], ['surfactant', 0, 5], ['Ms', 1, 40, 1e3], ['sigma', 5, 60, 1e-3], ['muR', 1.05, 7], ['rho', 1090, 1500],
+  ['contactAngle', 30, 110], ['drag', 2, 200], ['nu', 2, 35, 1e-6], ['g', 2, 15], ['rhoCarrier', 950, 1350], ['H0', 50, 140, 1e3],
+  ['timeScale', 0.1, 1.15], ['induced', 0, 4], ['hopTime', 0.1, 5], ['span', 1, 7], ['maxClaim', 1, 20], ['fallFrom', 0, 2],
+  ['launchGap', 0, 12], ['slew', 2, 1500], ['polarity', POLARITIES],
 ];
 export const SPECS = Object.fromEntries([
   ...GROUPS.flatMap(([group, rows]) => rows.map(([key, name, unit, min, max, step, scale, tip]) =>
     [key, typeof unit === 'object' ? { key, group, name, options: unit } : { key, group, name, unit, min, max, step, scale, tip }])),
   ...RAW.map(([key, min, max, scale = 1]) => [key, typeof min === 'object' ? { key, options: min, hidden: true } : { key, min, max, scale, hidden: true }]),
 ]);
-// what set() accepts where that is more than the slider offers (the harness's little and much fluid)
-Object.assign(SPECS.poolHeight, { slider: [SPECS.poolHeight.min, SPECS.poolHeight.max], min: 4, max: 24 });
 const CLOCK_KEYS = ['volumePerBlob', 'hopTime', 'span', 'maxClaim', 'fallFrom', 'launchGap', 'slew'];      // the controller's
 // the ramp time is given in ms, the controller wants a slew rate (current units per second)
 SPECS.slew.to = SPECS.slew.from = v => 1300 / v;
@@ -52,25 +54,34 @@ SPECS.slew.to = SPECS.slew.from = v => 1300 / v;
 const DERIVED = { conc: ['Ms', 'muR', 'rho', 'nu'], surfactant: ['sigma', 'contactAngle'] };
 // The combined sliders: each scales the values under it relative to the chosen look's, so that in the middle
 // (`neutral`) the look is exactly as it comes. base: the look's value; x: the slider (a share, or steps for the slug).
-const CONC_LOW = 0.85, CONC_HIGH = 2.0;      // vol %
+// (much over 2.5 vol % the spikes come out a few cells wide, and break into grid-scale crumbs)
+const CONC_LOW = 0.3, CONC_HIGH = 2.5;       // vol %
+const CONC_BARS = 2.1;        // the bar poles' spikes are finer still
+const WEAK_POLE = 0.35;       // the share of their strength the magnets lose at the low end: the fluid is barely held
+// surface tension beyond this needs shorter substeps, or its shortest waves grow into a hatching over the fluid (N/m)
+const SIGMA_SAFE = 0.0285;
 const NU_MAX = 27;            // mm2/s
 const within = (v, key) => Math.min(SPECS[key].max, Math.max(SPECS[key].min, v));
 const KNOBS = {
-  // from the look's concentration (in the middle) to the same two ends under every look: much over 2 vol % the fluid
-  // turns spiky and leaves the digits thin, and at the front glass (the standard look, the strongest, goes only a twentieth up)
-  magnetism: { neutral: 0, of: { conc: (base, x) => base + (x > 0 ? Math.max(CONC_HIGH, 1.05 * base) - base : base - CONC_LOW) * x / 100 } },
+  // from the look's concentration (in the middle) to the same two ends under every look: barely held (the magnets give
+  // way too, in the lower half), and spikes
+  magnetism: { neutral: 0, of: { conc: (base, x) => base + (x > 0 ? CONC_HIGH - base : base - CONC_LOW) * x / 100,
+    H0: (base, x) => base * (1 + WEAK_POLE * Math.min(x, 0) / 100) } },
   // (the wetting angle stays: raised with the tension it left the colon's dots and whole digits without fluid)
   tension: { neutral: 100, of: { sigma: (base, x) => within(base * x / 100, 'sigma') } },
   // (the in-plane viscosity goes less far: above about 27 mm2/s the solver's surface breaks up)
   thickness: { neutral: 100, of: { nu: (base, x) => Math.min(NU_MAX, base * Math.sqrt(x / 100)), drag: (base, x) => within(base * x / 100, 'drag') } },
   // half of it is time itself (which the fluid cannot fail to keep up with), half the controller's pace: hopTime s per
-  // magnet, current ramp time. Slower also spaces the slugs out (launchGap s).
+  // magnet, current ramp time. Time cannot run much faster than the looks' own (the cost of its substeps): from there up
+  // the pace carries the rest. Slower also spaces the slugs out (launchGap s).
   speed: { neutral: 100, of: { timeScale: (base, x) => within(base * Math.sqrt(x / 100), 'timeScale'),
-    hopTime: (base, x) => base / Math.sqrt(x / 100), slew: (base, x) => base / Math.sqrt(x / 100),     // (given as the ramp's time, ms)
+    hopTime: (base, x, look) => within(base * pace(x, look('timeScale')), 'hopTime'),
+    slew: (base, x, look) => base * pace(x, look('timeScale')),     // (given as the ramp's time, ms)
     launchGap: (base, x) => base + Math.max(0, 100 / x - 1) } },
-  // (longer only: shorter slugs than the looks' own carry too little and leave digits thin)
   slug: { neutral: 0, of: { span: (base, x) => within(base + x, 'span'), maxClaim: (base, x) => within(Math.round(base * (1 + 0.35 * x)), 'maxClaim') } },
 };
+/** the travel and ramp times at speed x %, as a share of the look's: what is left of the speed after time itself */
+const pace = (x, ts) => within(ts * Math.sqrt(x / 100), 'timeScale') / ts / (x / 100);
 for (const k in KNOBS) SPECS[k].knob = KNOBS[k];
 const governs = key => KNOBS[key] ? Object.keys(KNOBS[key].of).flatMap(k => [k, ...DERIVED[k] ?? []]) : DERIVED[key] ?? [];
 const knobOf = key => Object.keys(KNOBS).find(k => key in KNOBS[k].of);
@@ -80,6 +91,9 @@ const CLOCK_ROWS = ['slug', 'volumePerBlob'];      // no effect by hand (speed a
 // shown as they are on this grid: [factor, decimals] (stored as for the 14 mm magnet)
 const ON_GRID = { volumePerBlob: [BLOB_SCALE, 0] };
 
+// A centred slider's track is -100..100: logarithmic from the neutral value to either end, to the row's step.
+const fromPos = (s, p) => Math.round(s.knob.neutral * ((p < 0 ? s.min : s.max) / s.knob.neutral) ** (Math.abs(p) / 100) / s.step) * s.step;
+const toPos = (s, v) => Math.round(100 * Math.sign(v - s.knob.neutral) * Math.log(v / s.knob.neutral) / Math.log((v < s.knob.neutral ? s.min : s.max) / s.knob.neutral)) || 0;
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
 const readJSON = key => { try { const d = JSON.parse(localStorage.getItem(key)); return d && typeof d === 'object' ? d : null; } catch { return null; } };
 const sane = (data, take = () => true) => {
@@ -91,7 +105,7 @@ const sane = (data, take = () => true) => {
   return out;
 };
 // Only what the user set is stored: the preset chosen, and under each preset's name what was changed while it was chosen.
-// Total fluid is the tank's, not a look's: it is kept with the standard settings whichever is chosen.
+// Total fluid is the tank's, not a look's: it is kept with the chosen look's changes, and moves with the choice.
 function readStore() {
   const d = readJSON(STORE);
   return { preset: presetName(d?.preset) ?? DEFAULT_PRESET,
@@ -105,16 +119,16 @@ function readStore() {
  */
 export function createSettings({ root, button, overrides = {}, preset: asked, onClock, onRefill, onTank, onToggle, quality, onQuality }) {
   const store = readStore();
-  let preset, user;             // the look chosen, and what the user has changed of it
-  const shared = store.changes[DEFAULT_PRESET];
+  // the look chosen, and what the user has changed of it
+  let preset = store.preset, user = store.changes[preset];
   function pick(name) {
+    const { poolHeight } = user;
+    delete user.poolHeight;
     preset = name;
     user = store.changes[name];
-    if (name === DEFAULT_PRESET) return;
-    delete user.poolHeight;
-    if ('poolHeight' in shared) user.poolHeight = shared.poolHeight;
+    if (poolHeight !== undefined) user.poolHeight = poolHeight;
   }
-  pick(presetName(asked) ?? store.preset);
+  pick(presetName(asked) ?? preset);
   // the test tools' values: rows of the panel count as the user's, the others are held here and never stored
   const dev = {};
   for (const [k, v] of Object.entries(sane(readJSON(DEV)))) (SPECS[k].hidden ? dev : user)[k] = v;
@@ -149,9 +163,10 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
     const s = SPECS[key], own = s.hidden ? dev : user;
     if (key in own) return toSI(key, own[key]);
     const base = ofLook(key), knob = knobOf(key);
+    if (key === 'conc' && knob in user && /^bar/.test(user.magShape)) return Math.min(CONC_BARS, KNOBS[knob].of[key](base, user[knob]));
     if (!knob || !(knob in user) || user[knob] === KNOBS[knob].neutral) return base;     // exactly the look
     // (in the panel's units, where the limits are)
-    return toSI(key, KNOBS[knob].of[key](fromSI(key, base), user[knob]));
+    return toSI(key, KNOBS[knob].of[key](fromSI(key, base), user[knob], k => fromSI(k, ofLook(k))));
   }
   function write(key, value) {             // value in SI
     if (CLOCK_KEYS.includes(key)) { opts[key] = value; onClock(key, value); } else PARAMS[key] = value;
@@ -162,6 +177,15 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
     for (const k of keys) if (DERIVED[k]) write(k, valueOf(k));
     for (const k of keys) if (!DERIVED[k]) write(k, valueOf(k));
     if (!('filmNu' in OV)) PARAMS.filmNu = recipe().filmNu;
+    // (a very strong fluid is also a viscous one, past what the solver's surface takes)
+    if (!('nu' in OV) && !('nu' in dev)) PARAMS.nu = Math.min(PARAMS.nu, NU_MAX * 1e-6);
+    // a strong fluid loosened as well breaks up the same way, so there the Surface tension slider goes down less far: all
+    // the way (to 30 %) up to 1.4 vol %, not at all from 2.3 up
+    if (user.tension < 100 && !('sigma' in OV) && !('sigma' in dev)) {
+      const least = STYLE.params.sigma * Math.min(1, 0.3 + 0.8 * Math.max(0, PARAMS.conc - 1.4));
+      PARAMS.sigma = Math.max(PARAMS.sigma, Math.min(ofLook('sigma'), least));
+    }
+    if (!('dtSub' in OV)) PARAMS.dtSub = DEFAULTS.dtSub * Math.min(1, Math.sqrt(SIGMA_SAFE / PARAMS.sigma));
     // the carrier stays lighter than the fluid, whichever of the two was moved
     const max = PARAMS.rho - GAP;
     if (PARAMS.rhoCarrier > max) {
@@ -170,14 +194,7 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
     }
   }
   function save() {
-    if (preset !== DEFAULT_PRESET) {
-      if ('poolHeight' in user) shared.poolHeight = user.poolHeight; else delete shared.poolHeight;
-    }
-    const kept = {};
-    for (const [name, c] of Object.entries(store.changes)) {
-      const own = name === DEFAULT_PRESET ? c : Object.fromEntries(Object.entries(c).filter(([k]) => k !== 'poolHeight'));
-      if (Object.keys(own).length) kept[name] = own;
-    }
+    const kept = Object.fromEntries(Object.entries(store.changes).filter(([, c]) => Object.keys(c).length));
     const data = { ...preset !== DEFAULT_PRESET && { preset }, user: kept };
     try {
       if (data.preset || Object.keys(kept).length) localStorage.setItem(STORE, JSON.stringify(data));
@@ -201,11 +218,12 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
         continue;
       }
       const v = get(key), digits = (String(s.step).split('.')[1] || '').length;
-      r.input.value = v;
+      r.input.value = CENTRED.includes(key) ? toPos(s, v) : v;
       const [f, places] = ON_GRID[key] ?? [1, digits];
       r.output.textContent = key === 'slug' ? `${opts.span} magnet${opts.span === 1 ? '' : 's'}`
         : key === 'magnetism' ? (v ? `${v > 0 ? '+' : '\u2212'}${Math.abs(v)}` : '0')
         : `${(v * f).toFixed(places)}${s.unit ? ' ' + s.unit : ''}`;
+      r.input.setAttribute('aria-valuetext', r.output.textContent);
       r.row.classList.toggle('changed', changed(key));
       if (CLOCK_ROWS.includes(key)) r.input.disabled = freeform;
     }
@@ -216,7 +234,7 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
       looks[name].setAttribute('aria-pressed', String(name === preset));
       looks[name].classList.toggle('changed', name === preset && moved);
     }
-    defaults.textContent = preset === DEFAULT_PRESET ? 'Reset to defaults' : `Reset to ${PRESETS[preset].name}`;
+    defaults.textContent = `Reset to ${PRESETS[preset].name}`;
   }
   function set(key, shown) {
     const s = SPECS[key];
@@ -237,7 +255,6 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
   /** another look: its values, and whatever the user had changed of it before */
   function choose(name) {
     if (!presetName(name)) return;
-    if (preset !== DEFAULT_PRESET && 'poolHeight' in user) shared.poolHeight = user.poolHeight;
     pick(name);
     for (const k in dev) delete dev[k];         // (values without a control must not stay on under another look)
     apply(); save(); refresh();
@@ -295,10 +312,11 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
         rows[key] = { row, input, note };
         continue;
       }
-      const input = el('input', { type: 'range', id, min: (s.slider ?? [s.min])[0], max: s.slider?.[1] ?? s.max, step: s.step });
+      const centred = CENTRED.includes(key);
+      const input = el('input', { type: 'range', id, min: centred ? -100 : s.min, max: centred ? 100 : s.max, step: centred ? 1 : s.step });
       const output = el('output', { htmlFor: id, title: 'Double-click to reset' });
       const row = el('div', { className: 'row', title: s.tip }, el('label', { htmlFor: id, textContent: s.name }), output, input);
-      input.oninput = () => set(key, input.value);
+      input.oninput = () => set(key, centred ? fromPos(s, +input.value) : input.value);
       output.ondblclick = () => reset(key);
       section.append(row);
       rows[key] = { row, input, output };
@@ -321,7 +339,7 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
   }
   qualitySet.append(resolution);
   body.append(el('fieldset', { className: 'view' }, el('legend', { textContent: 'View' }), qualitySet));
-  const defaults = el('button', { type: 'button', id: 'defaults', textContent: 'Reset to defaults', onclick: () => reset() });
+  const defaults = el('button', { type: 'button', id: 'defaults', onclick: () => reset() });
   root.append(el('header', {}, el('h2', { textContent: 'Settings' }), close), body, el('footer', {}, defaults, el('a', { href: 'demos.html', id: 'demosLink', textContent: 'How it works (live demos)' })));
 
   function toggle(open = root.hidden) {

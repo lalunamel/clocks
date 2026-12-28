@@ -1,10 +1,9 @@
 // The looks offered at the top of Settings. A preset is a set of values for rows of the settings panel (in the panel's
 // units, by the rows' keys) over the clock's own (styles.js): what it does not name is the clock's own, or what its
-// concentration gives. Nothing here needs a tank rebuild or a refill. `standard` is the clock as it is without a preset.
+// concentration gives. Nothing here needs a tank rebuild or a refill. The clock opens with DEFAULT_PRESET.
 // Chosen by eye and by dev/preset-eval.mjs.
-export const DEFAULT_PRESET = 'standard';
+export const DEFAULT_PRESET = 'smooth';
 export const PRESETS = {
-  standard: { name: 'Standard', tip: 'The clock\u2019s own look: glossy strokes with a fine ripple.', values: {} },
   smooth: { name: 'Smooth', tip: 'Closest to the real clock: soft, rounded drops with no ripple.', values: { conc: 1, drag: 22 } },
   honey: { name: 'Honey', tip: 'Thick, plump and unhurried, like warm honey.',
     values: { conc: 1.2, nu: 25, drag: 35, timeScale: 0.65, volumePerBlob: 250 } },

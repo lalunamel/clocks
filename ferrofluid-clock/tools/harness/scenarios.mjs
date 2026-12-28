@@ -76,7 +76,7 @@ export const FULL = {
   'fluid-surfactant-5': extreme({ surfactant: 5 }),
   'fluid-little': build({ poolHeight: '4' }),
   'fluid-much': build({ poolHeight: '24' }),
-  // the presets (the standard one is `default`)
+  // the presets (the one the clock opens with, DEFAULT_PRESET, is `default`)
   ...Object.fromEntries(Object.keys(PRESETS).filter(p => p !== DEFAULT_PRESET).map(p => [`preset-${p}`, preset(p)])),
 };
 export const SOLVER_KNOWN_FAIL = ['c', 'f', 'g'];

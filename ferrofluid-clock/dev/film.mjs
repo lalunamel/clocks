@@ -9,7 +9,7 @@ import { connect } from '../tools/harness/daemon-client.mjs'; import { serve } f
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), out = path.join(root, 'dev/out/film');
 fs.mkdirSync(out, { recursive: true });
-const [look = 'standard', times = '12:34,20:08,23:45,10:17,07:52,19:56', set = ''] = process.argv.slice(2);
+const [look = 'smooth', times = '12:34,20:08,23:45,10:17,07:52,19:56', set = ''] = process.argv.slice(2);
 
 const RUN = async (times) => {
   const { NX, NY, DX } = await import('/src/config.js'), D = app.solver.drops, dev = app.device, N = NX * NY;
@@ -138,7 +138,7 @@ const RUN = async (times) => {
 
 const server = await serve(root, path.join(root, 'dev/snapshots')), cdp = await connect('film ' + look);
 try {
-  const page = await openApp(cdp, server, { set: { ...(look === 'standard' ? {} : { preset: look }), ...parseSet(set) }, time: '11:11', width: 640, height: 360 });
+  const page = await openApp(cdp, server, { set: { preset: look, ...parseSet(set) }, time: '11:11', width: 640, height: 360 });
   await page.eval('__ff.settle({min: 3, max: 20})');
   const r = await page.eval(`(${RUN})(${JSON.stringify(times.split(','))})`);
   for (const [k, v] of Object.entries(r.sheets)) fs.writeFileSync(path.join(out, `${look}-${k}.png`), Buffer.from(v.split(',')[1], 'base64'));

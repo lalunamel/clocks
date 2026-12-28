@@ -2,7 +2,7 @@ const QUERY = new URLSearchParams(globalThis.location?.search ?? '');
 // Saved choices (settings, tank, quality, ...) last only as long as this: bump it with every change that reaches the
 // user, so that nothing saved by an earlier version can act on a later one. A missing or different stored version
 // discards everything saved, before anything reads it (this module is loaded first).
-export const VERSION = '2026-12-28.room';
+export const VERSION = '2026-12-28.wide';
 export const VERSION_KEY = 'ferrofluid.version';
 if (globalThis.location) try {
   if (localStorage.getItem(VERSION_KEY) !== VERSION) {

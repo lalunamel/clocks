@@ -72,7 +72,7 @@ same with those cleared). A 60 Hz step takes 10 to 17 % less time on an M1 while
 in one page), 4 to 7 % with the settled clock resting, 40 % on an RTX 4080 with WebGPU validation on. Merging velocity
 with flux, or pressure into the momentum pass, did not pay (nor did loading velocity's window into workgroup memory once the three passes before it were one).
 
-## Cost of the self-field (M1, standard look at 20:08 settled, 1500 active tiles)
+## Cost of the self-field (M1, the former standard look at 20:08 settled, 1500 active tiles)
 It is evaluated every `selfEvery` = 7 substeps, twice a frame. Two things that change no result kept it from being the
 largest part of the step (a 60 Hz step went from 8.7 to 6.3 ms of GPU wall time):
 * The fine pass writes the force alone. The energy density (`Lf.y`), which only `energy()` reads, is worked out by a
@@ -319,7 +319,7 @@ driven as the default). A bar is 13 x 5 mm on the 14 mm pitch: 1 mm from its nei
 * A stroke or lone cell under 0.55 of its share as a whole gets more at its emptiest cell, once. barV retries a cell up to
   5 times.
 * Neither is done with more drag than 30 1/s (honey): the parted fluid came to rest between magnets as droplets.
-* Over 14 times shown after an empty start, standard and smooth: 94..96 % of blobs end between 0.6 and 1.6 of their share
+* Over 14 times shown after an empty start, the former standard look and smooth: 94..96 % of blobs end between 0.6 and 1.6 of their share
   (lowest 0.4, highest 2.5), an occasional cell empty. All digits are there after 5..55 s; corrections go on for up to
   about 45 s after a change. A drop too small to show in the cell volumes can stay.
 
@@ -332,19 +332,24 @@ Tank: depth, magnet grid, pole shape, total fluid; View: render quality. Under t
 The **combined sliders** (`KNOBS`) move the values under them relative to the chosen look; in the middle the look is
 exactly as it comes (the values are not recomputed).
 
-| slider | moves | range |
-|---|---|---|
-| Magnetism | particle concentration, and with it Ms, muR, density, film viscosity (`src/fluid.js`) | -100..100: from the look's to 0.85 or 2 vol % (standard: a twentieth up) |
-| Surface tension | sigma (not the wetting angle: raised with it, the colon's dots got no fluid) | 80..130 % |
-| Thickness | drag in proportion, viscosity with its square root, at most 27 mm2/s | 70..150 % |
-| Speed | time speed and travel time per magnet (half each), current ramp, delay between slugs when slow | 50..120 % |
-| Slug length | span and fluid per slug, longer only | 0..2 steps |
-| Blob size | fluid per magnet (one value) | 200..265 mm3 |
-| Total fluid | pool level (one value) | 8.5..13 mm |
+| slider | moves | range | what sets the ends |
+|---|---|---|---|
+| Magnetism | particle concentration, and with it Ms, muR, density, viscosity (`src/fluid.js`); below the middle the magnets' strength too (to 65 %) | -100..100: from the look's to 0.3 or 2.5 vol % (bar poles: 2.1) | above 2.5 vol % the spikes are a few cells wide and come out as grid-scale crumbs; below, digits no longer form |
+| Surface tension | sigma (not the wetting angle: raised with it, the colon's dots got no fluid) | 30..300 % | above 150 % needs shorter substeps (up to 1.41 times as many at 300 %); in a strong fluid it goes down less far (not below 100 % from 2.3 vol %) |
+| Thickness | drag in proportion, viscosity with its square root, at most 27 mm2/s | 20..500 % | nothing found: both ends stable; thick fluid is only slow |
+| Speed | time speed (at most 1.15: each substep costs the same) and travel time per magnet, current ramp, delay between slugs when slow | 10..300 % | a change of time takes about 13 times as long at 10 % and 0.4 times as long at 300 % |
+| Slug length | span and fluid per slug | -1..4 steps | 1 coil; 7 coils |
+| Blob size | fluid per magnet (one value) | 80..500 mm3 | at the top the 8.5 mm pool runs short: strokes are thin, repairs stop |
+| Total fluid | pool level (one value) | 4..24 mm | at 4 mm there is too little for the digits |
 
-The ranges are what `dev/settings-ends.mjs preset 'label:magnetism=100&tension=130'` passes (full tank unless `TANK=digit`):
-no NaN, broken surface or unfed cell, at most ten thin cells. `dev/settings-overlap.mjs` measures which values do nearly
-the same thing. Of the pole shapes, style default, wide square and the two bars keep digits; the row says so for the others.
+Tension, thickness and speed run geometrically each way from 100 % in the middle of the track. Far out digits may be
+spiky, thin, slow or unreadable; the ends are where the simulation still survives:
+`SURVIVE=1 TANK=full node dev/settings-ends.mjs preset 'label:magnetism=100&tension=30'` moves the values in the middle of a
+change, runs on, resets and checks for NaN, volume drift, grid-scale ripple, console errors and that the digits come back.
+The strict mode (without `SURVIVE`: every lit cell fed, at most ten thin) holds within magnetism -100..0, tension
+80..130 %, thickness 70..150 %, speed 50..120 %, slug 0..2, blob 200..265, total fluid 8.5..13. `dev/settings-overlap.mjs`
+measures which values do nearly the same thing. Of the pole shapes, style default, wide square and the two bars keep
+digits; the row says so for the others.
 
 **Saved choices and VERSION.** `config.VERSION` is stored (`ferrofluid.version`) beside everything remembered: settings
 (`ferrofluid.store`: the look, and per look what was changed; total fluid is shared), tank depth and grid, render quality,
@@ -353,7 +358,7 @@ field view, 12/24 hour. A missing or different version discards all of it at loa
 test harness's values (`tools/harness/app.mjs`); the app never writes it.
 
 ## Presets (`src/presets.js`, Settings > Look; `?preset=name`)
-A preset is a set of values over the clock's own; `standard` is the empty one and the default. Choosing applies live. What
+A preset is a set of values over the clock's own (`styles.js`); `smooth` is the default, first in the list. Choosing applies live. What
 the user changes while a preset is chosen is kept under that preset's name, so switching loses nothing; reset goes back to
 the preset as it comes. No preset needs a rebuild or a refill. Judge new values with `node dev/preset-eval.mjs name
 'preset=smooth'` and by eye: viscosity near 30 mm2/s and above is numerically unstable, ring, pot, rod and tip poles
@@ -363,12 +368,12 @@ do not form digits, and fast hops with a thin fluid bring grid-scale grain while
 Below the clock's magnetic strength that slug comes out several times too big (surface tension holds it together) and
 nearly all of it ended in the upper dot (up to 975 mm^3 for 230), which no drain could reach. Metering at the pool does
 not work (a lone column comes up big or not at all). Instead, once the slugs are done, the coil between the dots draws a
-bridge, which parts in the middle, and an overfull lower dot drains to the pool. Only under 9.5 kA/m: the default is
-untouched.
+bridge, which parts in the middle, and an overfull lower dot drains to the pool. Only under 9.5 kA/m: the clock's own
+strength (`styles.js`) is untouched.
 
 ## Fluid recipe (`src/fluid.js`)
 Concentration (nominal 2.1 vol %) moves Ms, muR, density and viscosity; surfactant (1 = usual dose)
-moves surface tension and wetting angle. Both are exact at the clock's defaults. The values they set can then be set one
+moves surface tension and wetting angle. Both are exact at the clock's own values (`styles.js`). The values they set can then be set one
 by one. `poolHeight` is shown as "Total fluid" and applies on refill.
 
 ## Demos (`demos.html`, `src/demos/`; linked from the settings footer)
@@ -404,7 +409,7 @@ jump: the state is where it was. The clock's trim and the other side of the pane
 
 **What it saves** (M1, solver ms per frame, rest off and on interleaved over the minute after a change, median): during
 the change nothing (5.5..6.6 either way); from about 10 s the digits come to rest one by one, and from 40 s 75..87 % of the
-tiles rest (2.1..2.4 ms against 5.1..6.3). Over the whole minute, mean: standard 3.4 against 5.5, smooth 3.1 against 6.3,
+tiles rest (2.1..2.4 ms against 5.1..6.3). Over the whole minute, mean: the former standard look 3.4 against 5.5, smooth 3.1 against 6.3,
 honey 3.2 against 5.2, jelly 3.0 against 6.1, flow 2.9 against 5.9. What is left is the whole-panel work (classify, the
 surface charge and its pyramid, the output pass) and the pool, about 200 tiles, which is still levelling 4 minutes after a
 change (the same with resting off), so the whole tank does not come to rest between two minutes of the clock.
