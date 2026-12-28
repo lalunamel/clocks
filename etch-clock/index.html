@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Membrane clock</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="src/ui.css">
+<canvas id="view" aria-label="A clock whose elastic face sinks in to show the time"></canvas>
+<div id="bar">
+  <button id="show">Show now</button>
+  <div role="radiogroup" aria-label="Colour">
+    <button role="radio" data-colour="peacock" aria-label="Peacock" title="Peacock"></button>
+    <button role="radio" data-colour="grey" aria-label="Grey" title="Grey"></button>
+    <button role="radio" data-colour="red" aria-label="Red" title="Red"></button>
+  </div>
+  <label><input type="checkbox" id="keep">Keep showing</label>
+  <label><input type="checkbox" id="h24">24 h</label>
+</div>
+<div id="error" hidden></div>
+<script type="module" src="src/main.js"></script>
+</html>
