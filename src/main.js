@@ -113,6 +113,7 @@ kick();
 window.app = {
   work, settings, renderer,
   get drawn() { return drawn; },
+  get shown() { return shown; },
   /** Stop the loop and show the motors as they will be `s` seconds from now. */
   still(s = 0) {
     cancelAnimationFrame(frame); clearTimeout(timer); frame = -1;

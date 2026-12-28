@@ -16,7 +16,18 @@ try {
     const still = app.drawn - a;
     document.querySelector('nav button:not([data-k])').click();
     const b = app.drawn; await sleep(3000);
-    return { still, moving: app.drawn - b, error: app.renderer.gl.getError() };
+    const moving = app.drawn - b;
+    // mid-dance: hide the tab, show it again, then set the wall clock an hour ahead; no hand may jump
+    let jump = 0, last = app.shown, on = true;
+    const watch = () => { const now = app.shown; now.forEach((a, i) => jump = Math.max(jump, Math.abs(a - last[i]))); last = now; if (on) requestAnimationFrame(watch); };
+    requestAnimationFrame(watch);
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { get: () => hidden, configurable: true });
+    const see = h => { hidden = h; document.dispatchEvent(new Event('visibilitychange')); };
+    see(true); await sleep(2500); see(false); await sleep(2500);
+    const real = Date.now; Date.now = () => real() + 3600e3; await sleep(2500);
+    on = false; Date.now = real;
+    return { still, moving, jump: +jump.toFixed(2), error: app.renderer.gl.getError() };
   })()`;
   const out = execFileSync(process.execPath, [path.join(here, 'shot.mjs'), `http://localhost:${port}/?time=10:00:02`,
     '--until', 'window.app', '--eval', probe, '--out', path.join(here, '../out/smoke.png'), '--timeout', '60000']).toString();
@@ -26,6 +37,7 @@ try {
   if (r.error !== 0) failed = console.log('FAIL: WebGL error', r.error) ?? 1;
   if (r.still !== 0) failed = console.log(`FAIL: ${r.still} redraws while nothing moved`) ?? 1;
   if (r.moving < 60) failed = console.log(`FAIL: only ${r.moving} frames in 3 s of dancing`) ?? 1;
+  if (r.jump > 8) failed = console.log(`FAIL: a hand jumped ${r.jump} degrees in one frame`) ?? 1;
   console.log(failed ? 'smoke: FAILED' : 'smoke: ok');
 } finally { server.kill(); }
 process.exit(failed);

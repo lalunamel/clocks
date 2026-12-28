@@ -1,4 +1,4 @@
-// One full-screen pass. The scene is shallow (a panel, 24 round recesses, 48 flat hands), so every pixel is
+// One shader. The scene is shallow (a panel, 24 round recesses, 48 flat hands), so every pixel is
 // worked out directly: its ray from a long-lens camera meets the panel face, a recess wall or floor, or a hand.
 // Lengths are centimetres, x right, y up, z out of the panel face, origin at the panel centre.
 import { COLS, CLOCKS } from './digits.js';
@@ -189,7 +189,7 @@ void main() {
 export function createRenderer(canvas) {
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'low-power' });
   if (!gl) throw new Error('WebGL2 is not available');
-  let prog, loc;
+  let prog, loc, cache;          // cache: the whole scene, kept so that a frame only redoes the 24 dials
   const build = () => {
     prog = gl.createProgram();
     for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]]) {
@@ -203,6 +203,7 @@ export function createRenderer(canvas) {
     gl.useProgram(prog);
     loc = Object.fromEntries(['uRes', 'uScale', 'uHands', 'uWall', 'uFaceLo', 'uFaceHi', 'uHand', 'uAmbient', 'uRim']
       .map(n => [n, gl.getUniformLocation(prog, n)]));
+    cache = { fbo: gl.createFramebuffer(), buf: gl.createRenderbuffer(), key: '' };
   };
   build();
   canvas.addEventListener('webglcontextlost', e => e.preventDefault());
@@ -224,7 +225,27 @@ export function createRenderer(canvas) {
       gl.uniform4fv(loc.uHands, hands);
       gl.uniform1f(loc.uWall, e.wall); gl.uniform1f(loc.uFaceLo, e.faceLo); gl.uniform1f(loc.uFaceHi, e.faceHi);
       gl.uniform1f(loc.uHand, e.hand); gl.uniform1f(loc.uAmbient, e.ambient); gl.uniform1f(loc.uRim, e.rim);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const scale = scaleFor(W, H), key = `${W}x${H}:${edition}`;
+      if (cache.key !== key) {
+        cache.key = key;
+        gl.bindRenderbuffer(gl.RENDERBUFFER, cache.buf);
+        gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, W, H);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, cache.fbo);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, cache.buf);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, cache.fbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.enable(gl.SCISSOR_TEST);
+      const half = G.dialR * scale + 2;
+      for (let c = 0; c < CLOCKS; c++) {
+        const x = W / 2 + (c % COLS - 3.5) * G.pitch * scale, y = H / 2 + (1 - (c / COLS | 0)) * G.pitch * scale;
+        gl.scissor(Math.floor(x - half), Math.floor(y - half), Math.ceil(2 * half) + 1, Math.ceil(2 * half) + 1);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      gl.disable(gl.SCISSOR_TEST);
     },
   };
 }
