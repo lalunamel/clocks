@@ -332,19 +332,24 @@ Tank: depth, magnet grid, pole shape, total fluid; View: render quality. Under t
 The **combined sliders** (`KNOBS`) move the values under them relative to the chosen look; in the middle the look is
 exactly as it comes (the values are not recomputed).
 
-| slider | moves | range |
-|---|---|---|
-| Magnetism | particle concentration, and with it Ms, muR, density, film viscosity (`src/fluid.js`) | -100..100: from the look's to 0.85 or 2 vol % |
-| Surface tension | sigma (not the wetting angle: raised with it, the colon's dots got no fluid) | 80..130 % |
-| Thickness | drag in proportion, viscosity with its square root, at most 27 mm2/s | 70..150 % |
-| Speed | time speed and travel time per magnet (half each), current ramp, delay between slugs when slow | 50..120 % |
-| Slug length | span and fluid per slug, longer only | 0..2 steps |
-| Blob size | fluid per magnet (one value) | 200..265 mm3 |
-| Total fluid | pool level (one value) | 8.5..13 mm |
+| slider | moves | range | what sets the ends |
+|---|---|---|---|
+| Magnetism | particle concentration, and with it Ms, muR, density, viscosity (`src/fluid.js`); below the middle the magnets' strength too (to 65 %) | -100..100: from the look's to 0.3 or 2.5 vol % (bar poles: 2.1) | above 2.5 vol % the spikes are a few cells wide and come out as grid-scale crumbs; below, digits no longer form |
+| Surface tension | sigma (not the wetting angle: raised with it, the colon's dots got no fluid) | 30..300 % | above 150 % needs shorter substeps (up to 1.41 times as many at 300 %); in a strong fluid it goes down less far (not below 100 % from 2.3 vol %) |
+| Thickness | drag in proportion, viscosity with its square root, at most 27 mm2/s | 20..500 % | nothing found: both ends stable; thick fluid is only slow |
+| Speed | time speed (at most 1.15: each substep costs the same) and travel time per magnet, current ramp, delay between slugs when slow | 10..300 % | a change of time takes about 13 times as long at 10 % and 0.4 times as long at 300 % |
+| Slug length | span and fluid per slug | -1..4 steps | 1 coil; 7 coils |
+| Blob size | fluid per magnet (one value) | 80..500 mm3 | at the top the 8.5 mm pool runs short: strokes are thin, repairs stop |
+| Total fluid | pool level (one value) | 4..24 mm | at 4 mm there is too little for the digits |
 
-The ranges are what `dev/settings-ends.mjs preset 'label:magnetism=100&tension=130'` passes (full tank unless `TANK=digit`):
-no NaN, broken surface or unfed cell, at most ten thin cells. `dev/settings-overlap.mjs` measures which values do nearly
-the same thing. Of the pole shapes, style default, wide square and the two bars keep digits; the row says so for the others.
+Tension, thickness and speed run geometrically each way from 100 % in the middle of the track. Far out digits may be
+spiky, thin, slow or unreadable; the ends are where the simulation still survives:
+`SURVIVE=1 TANK=full node dev/settings-ends.mjs preset 'label:magnetism=100&tension=30'` moves the values in the middle of a
+change, runs on, resets and checks for NaN, volume drift, grid-scale ripple, console errors and that the digits come back.
+The strict mode (without `SURVIVE`: every lit cell fed, at most ten thin) holds within magnetism -100..0, tension
+80..130 %, thickness 70..150 %, speed 50..120 %, slug 0..2, blob 200..265, total fluid 8.5..13. `dev/settings-overlap.mjs`
+measures which values do nearly the same thing. Of the pole shapes, style default, wide square and the two bars keep
+digits; the row says so for the others.
 
 **Saved choices and VERSION.** `config.VERSION` is stored (`ferrofluid.version`) beside everything remembered: settings
 (`ferrofluid.store`: the look, and per look what was changed; total fluid is shared), tank depth and grid, render quality,

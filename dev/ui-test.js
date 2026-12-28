@@ -287,7 +287,7 @@ await size(1280, 720);
 await open('?instant&time=12:34');
 r = await run(`(async () => {
   const s = app.settings;
-  const input = document.getElementById('set-tension'); input.value = 120; input.dispatchEvent(new Event('input'));
+  const input = document.getElementById('set-tension'); input.value = 17; input.dispatchEvent(new Event('input'));    // (position 17 of 100: 120 %)
   s.set('speed', 70); s.set('rho', 1100); s.set('rhoCarrier', 1350);
   return { carrier: s.get('rhoCarrier'), sigma: s.get('sigma'), changed: document.querySelectorAll('#settings .row.changed').length,
     hop: app.clock.options.hopTime, stored: ${STORED} };
@@ -341,19 +341,33 @@ check('stores from before there were versions are discarded and removed', discar
 await run('localStorage.clear()');
 await open('?instant&time=12:34');
 r = await run(`(async () => { const s = app.settings, o = () => app.clock.options;
-  const names = ['conc', 'sigma', 'nu', 'drag', 'timeScale', 'hopTime', 'slew', 'launchGap', 'span', 'maxClaim'];
+  const names = ['conc', 'H0', 'sigma', 'nu', 'drag', 'timeScale', 'hopTime', 'slew', 'launchGap', 'span', 'maxClaim'];
   const all = () => names.map(k => s.get(k));
   const shown = () => [...document.querySelectorAll('#settings .rows input, #settings .rows select')].map(x => x.id.slice(4));
   const look = all(), ends = {};
   for (const k of ['magnetism', 'tension', 'thickness', 'speed', 'slug']) for (const end of ['min', 'max']) {
-    s.set(k, +document.getElementById('set-' + k)[end]); ends[k + '-' + end] = all().flatMap((v, i) => v === look[i] ? [] : [names[i] + (v > look[i] ? '+' : '-')]).join(' '); s.reset(k);
+    s.set(k, s.specs[k][end]); ends[k + '-' + end] = all().flatMap((v, i) => v === look[i] ? [] : [names[i] + (v > look[i] ? '+' : '-')]).join(' '); s.reset(k);
   }
   return { look, back: all(), ends, shown: shown() }; })()`);
 check('the panel has the few sliders, and no more', `${r.shown}` === 'magnetism,tension,thickness,speed,slug,volumePerBlob,depth,magShape,poolHeight', `${r.shown}`);
-const ENDS = { 'magnetism-min': 'conc- nu-', 'magnetism-max': 'conc+ nu+', 'tension-min': 'sigma-', 'tension-max': 'sigma+',
+const ENDS = { 'magnetism-min': 'conc- H0- nu-', 'magnetism-max': 'conc+ nu+', 'tension-min': 'sigma-', 'tension-max': 'sigma+',
   'thickness-min': 'nu- drag-', 'thickness-max': 'nu+ drag+', 'speed-min': 'timeScale- hopTime+ slew+ launchGap+', 'speed-max': 'timeScale+ hopTime- slew-',
-  'slug-min': '', 'slug-max': 'span+ maxClaim+' };
+  'slug-min': 'span- maxClaim-', 'slug-max': 'span+ maxClaim+' };
 check('each combined slider moves its values both ways and back to the look', `${r.look}` === `${r.back}` && Object.entries(ENDS).every(([k, v]) => r.ends[k] === v), JSON.stringify(r));
+// the percent sliders: the look's 100 in the middle of the track, the ends at its ends, the number beside it in %
+r = await run(`(() => ['tension', 'thickness', 'speed'].map(k => { const i = document.getElementById('set-' + k), out = document.querySelector('output[for="set-' + k + '"]');
+  const at = p => { i.value = p; i.dispatchEvent(new Event('input')); return [app.settings.get(k), out.textContent, +i.value]; };
+  const r = [at(-100), at(100), at(0)]; app.settings.reset(k); return r; }))()`);
+check('centred sliders: ends and middle of the track give what is shown', JSON.stringify(r) === JSON.stringify([
+  [[30, '30 %', -100], [300, '300 %', 100], [100, '100 %', 0]], [[20, '20 %', -100], [500, '500 %', 100], [100, '100 %', 0]], [[10, '10 %', -100], [300, '300 %', 100], [100, '100 %', 0]]]), JSON.stringify(r));
+// what is held back where values together would break the surface up (dev/settings-ends.mjs, SURVIVE=1)
+r = await run(`(async () => { const P = (await import('/src/config.js')).PARAMS, s = app.settings, read = () => [P.conc, P.sigma, +(P.dtSub * 840).toFixed(3), P.H0, +(P.nu * 1e6).toFixed(2)];
+  const look = read();
+  s.set('tension', 30); const loose = P.sigma; s.set('magnetism', 100); const strong = read();
+  s.set('tension', 300); const tight = read(); s.reset(); s.set('magnetism', 100); s.set('magShape', 'barH'); const bars = P.conc;
+  s.reset(); return { look, loose, strong, tight, bars, back: read() }; })()`);
+check('surface tension, substep and the bar poles\u2019 concentration are limited only far out, and come back exactly', Math.abs(r.loose - 0.0057) < 1e-9 && r.strong[0] === 2.5 && r.strong[1] === 0.019
+  && r.tight[1] === 0.057 && Math.abs(r.tight[2] - 0.707) < 1e-3 && r.strong[4] <= 27 && r.bars === 2.1 && `${r.back}` === `${r.look}` && r.look[2] === 1 && r.look[3] === 100000, JSON.stringify(r));
 // 12 / 24 hour button: the display changes, and the choice is kept
 await run('localStorage.clear()');
 const HOURS = `({ time: app.clock.state.time, button: document.getElementById('hours').textContent, stored: localStorage.getItem('hours') })`;
@@ -598,8 +612,8 @@ check('the looks are at the top of Settings, each with a line; smooth is chosen 
 await click('preset-honey');
 r = await run(STATE);
 check('choosing a preset applies it live, moves its sliders and is saved; nothing is marked changed', r.preset === 'honey' && `${r.pressed}` === 'preset-honey' && r.conc === 1.2 && r.drag === 35 && r.time === 0.65
-  && r.vol === 250 && Math.abs(r.nu - 25e-6) < 1e-12 && r.shown === '100,250' && !r.marked.length && !r.rows && r.button === 'Reset to Honey' && JSON.parse(r.stored).preset === 'honey', JSON.stringify(r));
-r = await run(`(() => { const d = document.getElementById('set-thickness'); d.value = 80; d.dispatchEvent(new Event('input')); return 1; })()`);
+  && r.vol === 250 && Math.abs(r.nu - 25e-6) < 1e-12 && r.shown === '0,250' && r.thickness === 100 && !r.marked.length && !r.rows && r.button === 'Reset to Honey' && JSON.parse(r.stored).preset === 'honey', JSON.stringify(r));
+r = await run(`(() => { const d = document.getElementById('set-thickness'); d.value = -14; d.dispatchEvent(new Event('input')); return 1; })()`);
 r = await run(STATE);
 check('a slider moved afterwards marks the preset as changed', r.drag === 28 && `${r.marked}` === 'preset-honey' && r.rows === 1, JSON.stringify(r));
 await open('?instant&time=12:34');
