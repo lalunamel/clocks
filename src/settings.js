@@ -57,8 +57,8 @@ const NU_MAX = 27;            // mm2/s
 const within = (v, key) => Math.min(SPECS[key].max, Math.max(SPECS[key].min, v));
 const KNOBS = {
   // from the look's concentration (in the middle) to the same two ends under every look: much over 2 vol % the fluid
-  // turns spiky and leaves the digits thin, and at the front glass (the standard look, the strongest, goes only a twentieth up)
-  magnetism: { neutral: 0, of: { conc: (base, x) => base + (x > 0 ? Math.max(CONC_HIGH, 1.05 * base) - base : base - CONC_LOW) * x / 100 } },
+  // turns spiky and leaves the digits thin, and at the front glass
+  magnetism: { neutral: 0, of: { conc: (base, x) => base + (x > 0 ? CONC_HIGH - base : base - CONC_LOW) * x / 100 } },
   // (the wetting angle stays: raised with the tension it left the colon's dots and whole digits without fluid)
   tension: { neutral: 100, of: { sigma: (base, x) => within(base * x / 100, 'sigma') } },
   // (the in-plane viscosity goes less far: above about 27 mm2/s the solver's surface breaks up)
@@ -91,7 +91,7 @@ const sane = (data, take = () => true) => {
   return out;
 };
 // Only what the user set is stored: the preset chosen, and under each preset's name what was changed while it was chosen.
-// Total fluid is the tank's, not a look's: it is kept with the standard settings whichever is chosen.
+// Total fluid is the tank's, not a look's: it is kept with the chosen look's changes, and moves with the choice.
 function readStore() {
   const d = readJSON(STORE);
   return { preset: presetName(d?.preset) ?? DEFAULT_PRESET,
@@ -105,16 +105,16 @@ function readStore() {
  */
 export function createSettings({ root, button, overrides = {}, preset: asked, onClock, onRefill, onTank, onToggle, quality, onQuality }) {
   const store = readStore();
-  let preset, user;             // the look chosen, and what the user has changed of it
-  const shared = store.changes[DEFAULT_PRESET];
+  // the look chosen, and what the user has changed of it
+  let preset = store.preset, user = store.changes[preset];
   function pick(name) {
+    const { poolHeight } = user;
+    delete user.poolHeight;
     preset = name;
     user = store.changes[name];
-    if (name === DEFAULT_PRESET) return;
-    delete user.poolHeight;
-    if ('poolHeight' in shared) user.poolHeight = shared.poolHeight;
+    if (poolHeight !== undefined) user.poolHeight = poolHeight;
   }
-  pick(presetName(asked) ?? store.preset);
+  pick(presetName(asked) ?? preset);
   // the test tools' values: rows of the panel count as the user's, the others are held here and never stored
   const dev = {};
   for (const [k, v] of Object.entries(sane(readJSON(DEV)))) (SPECS[k].hidden ? dev : user)[k] = v;
@@ -170,14 +170,7 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
     }
   }
   function save() {
-    if (preset !== DEFAULT_PRESET) {
-      if ('poolHeight' in user) shared.poolHeight = user.poolHeight; else delete shared.poolHeight;
-    }
-    const kept = {};
-    for (const [name, c] of Object.entries(store.changes)) {
-      const own = name === DEFAULT_PRESET ? c : Object.fromEntries(Object.entries(c).filter(([k]) => k !== 'poolHeight'));
-      if (Object.keys(own).length) kept[name] = own;
-    }
+    const kept = Object.fromEntries(Object.entries(store.changes).filter(([, c]) => Object.keys(c).length));
     const data = { ...preset !== DEFAULT_PRESET && { preset }, user: kept };
     try {
       if (data.preset || Object.keys(kept).length) localStorage.setItem(STORE, JSON.stringify(data));
@@ -216,7 +209,7 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
       looks[name].setAttribute('aria-pressed', String(name === preset));
       looks[name].classList.toggle('changed', name === preset && moved);
     }
-    defaults.textContent = preset === DEFAULT_PRESET ? 'Reset to defaults' : `Reset to ${PRESETS[preset].name}`;
+    defaults.textContent = `Reset to ${PRESETS[preset].name}`;
   }
   function set(key, shown) {
     const s = SPECS[key];
@@ -237,7 +230,6 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
   /** another look: its values, and whatever the user had changed of it before */
   function choose(name) {
     if (!presetName(name)) return;
-    if (preset !== DEFAULT_PRESET && 'poolHeight' in user) shared.poolHeight = user.poolHeight;
     pick(name);
     for (const k in dev) delete dev[k];         // (values without a control must not stay on under another look)
     apply(); save(); refresh();
@@ -321,7 +313,7 @@ export function createSettings({ root, button, overrides = {}, preset: asked, on
   }
   qualitySet.append(resolution);
   body.append(el('fieldset', { className: 'view' }, el('legend', { textContent: 'View' }), qualitySet));
-  const defaults = el('button', { type: 'button', id: 'defaults', textContent: 'Reset to defaults', onclick: () => reset() });
+  const defaults = el('button', { type: 'button', id: 'defaults', onclick: () => reset() });
   root.append(el('header', {}, el('h2', { textContent: 'Settings' }), close), body, el('footer', {}, defaults, el('a', { href: 'demos.html', id: 'demosLink', textContent: 'How it works (live demos)' })));
 
   function toggle(open = root.hidden) {
