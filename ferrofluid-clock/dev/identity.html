@@ -1,0 +1,39 @@
+<!doctype html><meta charset="utf-8"><title>identity</title><pre id=o></pre>
+<!-- Bit-exactness of the defaults: a start to 12:34 with no volume feedback (so fully deterministic), then a change to 12:35.
+     window.res = hashes of the whole state texture (h and tilt) and of the applied field. ?p= solver overrides.
+     Run before and after a change: equal hashes mean the defaults behave exactly as they did. -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { createClock } from '../src/clock.js';
+import { STYLE } from '../src/styles.js';
+import { PARAMS, OV, NX, NY } from '../src/config.js';
+const style = STYLE;
+for (const k in style.params) if (!(k in OV)) PARAMS[k] = style.params[k];
+const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
+let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });
+const s = await createSolver(dev), clock = createClock(style.clock);
+let n = 0;
+async function run(seconds) {
+  for (let k = 0; k < seconds * 60; k++) {
+    s.setCurrents(clock.update(1 / 60, null));
+    const e = dev.createCommandEncoder(); s.step(e, 1 / 60); dev.queue.submit([e.finish()]);
+    if (++n % 4 === 0) await dev.queue.onSubmittedWorkDone();
+  }
+  await dev.queue.onSubmittedWorkDone();
+}
+const fnv = a => { const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let h = 2166136261; for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619); return (h >>> 0).toString(16); };
+async function buffer(tex, bytes) {
+  const b = dev.createBuffer({ size: NX * NY * bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), e = dev.createCommandEncoder();
+  e.copyTextureToBuffer({ texture: tex }, { buffer: b, bytesPerRow: NX * bytes }, [NX, NY]); dev.queue.submit([e.finish()]);
+  await b.mapAsync(GPUMapMode.READ); const out = new Uint8Array(b.getMappedRange().slice(0)); b.destroy(); return out;
+}
+const res = {}, t0 = performance.now();
+s.reset(null); await run(0.6);
+for (const [time, sec] of [['12:34', 8], ['12:35', 4]]) {
+  clock.setTime(time); await run(sec);
+  const st = await s.stats();
+  res[time] = { state: fnv(await buffer(s.stateTexture, 8)), volumes: fnv(await s.readVolumes()), vol: +st.volume.toFixed(2), maxH: +st.maxH.toFixed(3) };
+}
+res.gpuErrors = gpuErrors; res.wall = +((performance.now() - t0) / 1000).toFixed(1);
+window.res = res; window.done = true;
+</script>

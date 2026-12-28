@@ -1,0 +1,2 @@
+<!doctype html><title>sheet</title><style>body{margin:0;background:#222;color:#fff;font:14px sans-serif;display:grid;grid-template-columns:1fr 1fr;gap:4px}img{width:100%;display:block}</style><body><script>
+for(const n of new URLSearchParams(location.search).get('n').split(',')){const d=document.createElement('div');d.innerHTML=n+'<img src="out/'+n+'.png">';document.body.append(d)}</script>

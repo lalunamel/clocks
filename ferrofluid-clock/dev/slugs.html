@@ -1,0 +1,72 @@
+<!doctype html><meta charset="utf-8"><title>slugs</title><pre id=o></pre>
+<!-- Movement settings, measured. ?v=[["name",{clock options}],...] : each raises 12:34 from the pool, then changes to 12:35.
+     aspect = height / width of the fluid under a slug that is climbing (median and upper quartile over samples every 0.2 s).
+     Then the defaults are put back on the same controller and the next change must come out right ("after"). -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { createClock } from '../src/clock.js';
+import { STYLE } from '../src/styles.js';
+import { PARAMS, NX, NY, DX, NMAG, COLS, ROWS, magX, magY } from '../src/config.js';
+const q = new URLSearchParams(location.search), style = STYLE;
+Object.assign(PARAMS, style.params);
+const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
+let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });
+const s = await createSolver(dev);
+let clock, volumes = null, busy = false, n = 0;
+async function frame() {
+  if (n++ % 15 === 0 && !busy) { busy = true; s.readVolumes().then(v => { volumes = v; busy = false; }); }
+  s.setCurrents(clock.update(1 / 60, volumes));
+  const e = dev.createCommandEncoder(); s.step(e, 1 / 60); dev.queue.submit([e.finish()]);
+  if (n % 4 === 0) await dev.queue.onSubmittedWorkDone();
+}
+// the blob (h > 0.6 mm, not the pool) under (x, y): [width, height] in mm, or null
+function blobAt(h, x, y) {
+  const i0 = Math.round(x / DX + NX / 2 - 0.5), j0 = Math.round(NY / 2 - 0.5 - y / DX);
+  let start = -1;
+  for (let dj = -8; dj <= 8 && start < 0; dj++) for (let di = -8; di <= 8; di++) if (h[(j0 + dj) * NX + i0 + di] > 0.6) { start = (j0 + dj) * NX + i0 + di; break; }
+  if (start < 0) return null;
+  const seen = new Set([start]), st = [start];
+  let a = NX, b = 0, c = NY, d = 0;
+  while (st.length) {
+    const k = st.pop(), i = k % NX, j = (k / NX) | 0;
+    a = Math.min(a, i); b = Math.max(b, i); c = Math.min(c, j); d = Math.max(d, j);
+    for (const m of [k - 1, k + 1, k - NX, k + NX]) if (m >= 0 && m < NX * NY && !seen.has(m) && h[m] > 0.6) { seen.add(m); st.push(m); }
+  }
+  return d >= NY - 3 ? null : [(b - a + 1) * DX, (d - c + 1) * DX];
+}
+async function run(time, aspects, len) {
+  clock.setTime(time);
+  let k = 0, quiet = 0;
+  for (; k < 60 * 30 && quiet < 180; k++) {
+    await frame();
+    quiet = clock.state.moving ? 0 : quiet + 1;
+    if (aspects && k % 12 === 0) {
+      const up = clock.state.carriers.filter(c => c.to !== undefined && c.from - c.to === COLS && ((c.to / COLS) | 0) < 6);
+      if (!up.length) continue;
+      const h = await s.readHeight();
+      for (const c of up) {
+        const b = blobAt(h, magX(c.to % COLS), magY((c.from / COLS) | 0));
+        if (b) { aspects.push(b[1] / b[0]); len.push(b); }
+      }
+    }
+  }
+  await dev.queue.onSubmittedWorkDone();
+  const v = await s.readVolumes(), lit = new Set(clock.targetCells()), V = clock.options.volumePerBlob, st = await s.stats();
+  return { s: +(k / 60 - 3).toFixed(1), missing: [...lit].filter(i => v[i] < 0.4 * V).length, stray: [...v.keys()].filter(i => i < (ROWS - 2) * COLS && !lit.has(i) && v[i] > 0.25 * V).length,
+    nan: st.nan, vol: Math.round(st.volume) };
+}
+const res = {};
+for (const [name, c] of JSON.parse(q.get('v'))) {
+  clock = createClock({ ...style.clock, ...c }); volumes = null;
+  s.reset(null); for (let k = 0; k < 36; k++) await frame();
+  const vol0 = (await s.stats()).volume, asp = [], len = [];
+  const a = await run('12:34', asp, len), b = await run('12:35', asp, len);
+  Object.assign(clock.options, style.clock, { fallBy: 1.15 });
+  const after = await run('12:36');
+  const sorted = [...asp].sort((x, y) => x - y), qt = f => sorted.length ? +sorted[Math.min(sorted.length - 1, (sorted.length * f) | 0)].toFixed(2) : null;
+  len.sort((x, y) => y[1] / y[0] - x[1] / x[0]);
+  res[name] = { aspect: [qt(0.5), qt(0.75), qt(0.95)], n: asp.length, tallest: len.slice(0, 1).map(b => b.map(v => +v.toFixed(1))), a, b, after, leak: Math.round(after.vol - vol0) };
+  console.log(name, JSON.stringify(res[name]));
+}
+res.gpuErrors = gpuErrors; window.res = res; window.done = true;
+</script>

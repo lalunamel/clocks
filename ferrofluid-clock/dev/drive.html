@@ -1,0 +1,37 @@
+<!doctype html><meta charset="utf-8"><pre id="o">drive: controller against the real solver, no rendering</pre>
+<script type="module">
+// run({pattern:[[r,c]], start:[[r,c]], opts:{hopTime,...}, secs, vol, every}) -> volumes over time
+import { createSolver } from '../src/solver.js';
+import { createClock } from '../src/clock.js';
+import { PARAMS, COLS, magX, magY } from '../src/config.js';
+const device = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
+const solver = await createSolver(device);
+window.run = async ({ start = [], pattern = [], opts = {}, secs = 6, vol = 150, every = 1, watch = [], closed = false, params = {}, time }) => {
+  Object.assign(PARAMS, params);
+  const clock = createClock({ volumePerBlob: vol, ...opts });
+  const idx = l => l.map(([r, c]) => r * COLS + c);
+  solver.reset(start.map(([r, c]) => ({ x: magX(c), y: magY(r), volume: vol })));
+  if (time) clock.setTime(time); else { clock.setPattern(idx(start), { instant: true }); }
+  let volumes = null, t = 0, next = 0;
+  const log = [], dt = 1 / 60, frame = async cur => {
+    solver.setCurrents(cur);
+    const e = device.createCommandEncoder(); solver.step(e, dt); device.queue.submit([e.finish()]);
+  };
+  for (let i = 0; i < 90; i++) await frame(clock.update(dt, null));
+  if (!time) clock.setPattern(idx(pattern));
+  for (let n = 0; t < secs; n++) {
+    await frame(clock.update(dt, closed ? volumes : null));
+    t += dt;
+    if (n % 12 === 0) volumes = await solver.readVolumes();
+    if (t >= next) {
+      next += every;
+      const v = await solver.readVolumes();
+      log.push(t.toFixed(1) + ' ' + (watch.length ? watch : [...start, ...pattern]).map(([r, c]) => `${r},${c}:${v[r * COLS + c].toFixed(0)}`).join(' '));
+    }
+  }
+  const v = await solver.readVolumes(), target = clock.targetCells();
+  return { log, moving: clock.state.moving, topUps: clock.stats.topUps, n: target.length,
+    ok: target.filter(c => v[c] > 0.45 * vol).length, mean: target.reduce((a, c) => a + v[c], 0) / (target.length || 1) };
+};
+window.ready = true;
+</script>

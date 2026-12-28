@@ -1,0 +1,72 @@
+<!doctype html><meta charset="utf-8"><title>free drops</title><pre id=o></pre>
+<!-- A sliver planted on the glass with the coils off (src/drops.js): it must leave the grid, pull round, slide and give
+     itself back to the pool, with the volume kept. Without the drops (as ?drops=old) the same plant stays with the grid.
+     A test of tools/check.mjs; ?drops=old runs only the second part. -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { NX, NY, DX, PARAMS, OV, FREE_DROPS } from '../src/config.js';
+import { STYLE } from '../src/styles.js';
+const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
+for (const [k, v] of Object.entries(STYLE.params)) if (!(k in OV)) PARAMS[k] = v;
+const out = { fails: [] }, check = (ok, what) => { if (!ok) out.fails.push(what); o.textContent += (ok ? 'ok   ' : 'FAIL ') + what + '\n'; };
+const X0 = -60, Y0 = 20;
+async function run(drops) {
+  const s = await createSolver(dev, { drops });
+  const h = await s.readHeight();
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {      // 10 x 2.4 mm, at 45 degrees
+    const x = (i + .5 - NX / 2) * DX - X0, y = (NY / 2 - j - .5) * DX - Y0, u = (x + y) / Math.SQRT2 / 5, v = (x - y) / Math.SQRT2 / 1.2;
+    if (u * u + v * v < 1) h[j * NX + i] += 1.6 * (1 - u * u - v * v);
+  }
+  s.writeHeight(h);
+  // (the planted sliver slides by itself on the grid; in the app only a body nearly at rest is taken)
+  if (s.drops) s.drops.options.follow = 10;
+  const start = (await s.stats()).volume, seen = [];
+  // what the renderer is given, frame by frame: the area and peak of the sliver as drawn (round the plant and the drop)
+  const row = Math.ceil(NX * 8 / 256) * 256, rb = dev.createBuffer({ size: row * NY, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const drawn = [];
+  const look = async () => {
+    const e = dev.createCommandEncoder(); e.copyTextureToBuffer({ texture: s.stateTexture }, { buffer: rb, bytesPerRow: row }, [NX, NY]); dev.queue.submit([e.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const u = new Uint16Array(rb.getMappedRange()), d = s.drops.list[0]; let area = 0, peak = 0;
+    // (all of the tank but the pool along the bottom)
+    for (let j = 0; j < NY - 30; j++) for (let i = 0; i < NX; i++) {
+      const v = u[j * row / 2 + i * 4], x = (v & 0x8000) || v < 0x0400 ? 0 : (1 + (v & 1023) / 1024) * 2 ** ((v >> 10) - 15);
+      if (x > 0.15) area += DX * DX; peak = Math.max(peak, x);
+    }
+    rb.unmap(); drawn.push({ area, peak, has: !!d });
+  };
+  for (let k = 1; k <= 240; k++) {
+    const e = dev.createCommandEncoder(); s.step(e, 1 / 60); dev.queue.submit([e.finish()]);
+    await dev.queue.onSubmittedWorkDone(); await new Promise(r => setTimeout(r, 0));
+    if (s.drops) await look();
+    for (const d of s.drops?.list ?? []) seen.push({ t: k / 60, x: d.x, y: d.y, v: d.v, round: Math.hypot(d.q1, d.q2), speed: Math.hypot(d.vx, d.vy) });
+  }
+  return { s, seen, drawn, drift: 100 * ((await s.stats()).volume / start - 1) };
+}
+if (FREE_DROPS) {
+  const { s, seen, drawn, drift } = await run(true), st = s.drops.stats, a = seen[0], b = seen.at(-1);
+  out.seen = seen;
+  check(st.taken >= 1, `the sliver leaves the grid (${st.taken} taken)`);
+  check(a && a.t < 0.5, `within half a second (${a?.t.toFixed(2)} s)`);
+  const later = seen.find(p => p.t > (a?.t ?? 0) + 0.3);
+  check(a && later && later.round < 0.2, `is round, drawn out only by its motion (stretch ${a?.round.toFixed(2)} -> ${later?.round.toFixed(2)})`);
+  check(a && b && b.y < a.y - 30, `slides down (${a?.y.toFixed(0)} -> ${b?.y.toFixed(0)} mm)`);
+  const top = Math.max(...seen.map(p => p.speed));
+  check(top > 35 && top < 70, `no faster than the fluid on the grid, about 60 mm/s (${top.toFixed(0)})`);
+  const gain = Math.max(0, ...seen.slice(1).map((p, k) => p.speed - seen[k].speed));
+  check(gain < 8, `and changes speed gently (it sets off with the body's own ${a?.speed.toFixed(0)} mm/s, ${gain.toFixed(1)} a frame at most)`);
+  // no pop: in the frame it is taken the drawn sliver is what it was, and it changes gradually from then on
+  const at = drawn.findIndex(d => d.has), q = (a, b) => [Math.abs(b.area - a.area) / a.area, Math.abs(b.peak - a.peak)];
+  const [ar, pk] = at > 0 ? q(drawn[at - 1], drawn[at]) : [1, 1];
+  check(at > 0 && ar < 0.05 && pk < 0.05, `the frame it is taken shows no change (area ${(100 * ar).toFixed(1)} %, peak ${pk.toFixed(2)} mm)`);
+  const steps = drawn.slice(Math.max(at, 0), Math.max(at, 0) + 30).slice(1).map((d, k) => q(drawn[Math.max(at, 0) + k], d));
+  const ma = Math.max(...steps.map(v => v[0])), mp = Math.max(...steps.map(v => v[1]));
+  check(ma < 0.2 && mp < 0.4, `and rounds off gradually (at most ${(100 * ma).toFixed(0)} % of its area and ${mp.toFixed(2)} mm of height a frame)`);
+  check(st.returned === st.taken && !s.drops.count, `and gives itself back to the pool (${st.returned} of ${st.taken}, ${s.drops.count} left)`);
+  check(Math.abs(drift) < 0.005, `volume kept (${drift.toFixed(4)} %)`);
+}
+const old = await run(false);
+check(old.s.drops === null, 'without free drops there are none');
+check(Math.abs(old.drift) < 0.005, `volume kept without them (${old.drift.toFixed(4)} %)`);
+window.results = out; window.done = true;
+</script>

@@ -1,0 +1,47 @@
+<!doctype html><meta charset="utf-8"><title>long</title><canvas id=cv></canvas>
+<!-- Ferrolic clock over many one-minute changes, deterministic, no renderer. ?from=12:34 &n=14 changes &every=9 s &c= clock
+     options &p= solver params &log (the controller's draws and repairs). Just before each change: per lit cell volume
+     min/median/max (mm^3), total above the pool over its target (then its parts: lit, unlit, row 6, row 7), cells short (<0.4 V) and unlit cells holding >0.25 V. -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { createClock } from '../src/clock.js';
+import { STYLE } from '../src/styles.js';
+import { PARAMS, OV, COLS, ROWS, SCALE, BLOB_SCALE, magX, magY } from '../src/config.js';
+const q = new URLSearchParams(location.search), style = STYLE;
+for (const k in style.params) if (!(k in OV)) PARAMS[k] = style.params[k];
+const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
+let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });
+const s = await createSolver(dev), clock = createClock({ ...style.clock, volumePerBlob: style.clock.volumePerBlob * BLOB_SCALE, hopTime: style.clock.hopTime * SCALE, ...JSON.parse(q.get('c') || '{}') });
+const V = clock.options.volumePerBlob;
+let n = 0, volumes = null;
+async function frames(k) {
+  for (let i = 0; i < k; i++) {
+    if (n++ % 15 === 0) volumes = await s.readVolumes();
+    s.setCurrents(clock.update(1 / 60, volumes));
+    const e = dev.createCommandEncoder(); s.step(e, 1 / 60); dev.queue.submit([e.finish()]);
+    if (n % 4 === 0) await dev.queue.onSubmittedWorkDone();
+  }
+}
+let [h, m] = (q.get('from') || '12:34').split(':').map(Number);
+const time = () => `${h}:${String(m).padStart(2, '0')}`;
+clock.setTime(time(), { instant: true });
+s.reset(clock.targetCells().map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: V })));
+await frames(120);
+const rows = [], t0 = performance.now();
+for (let k = 0; k < +(q.get('n') || 14); k++) {
+  if (++m === 60) { m = 0; h = h % 12 + 1; }
+  clock.setTime(time());
+  await frames(Math.round(60 * +(q.get('every') || 9)));
+  const v = await s.readVolumes(), lit = clock.targetCells(), set = new Set(lit);
+  const a = lit.map(i => v[i]).sort((x, y) => x - y);
+  let above = 0; for (let i = 0; i < (ROWS - 2) * COLS; i++) above += v[i];
+  const sum = f => { let s = 0; for (let i = 0; i < (ROWS - 1) * COLS; i++) if (f(i)) s += v[i]; return +(s / (V * lit.length)).toFixed(2); };
+  const where = [sum(i => set.has(i)), sum(i => !set.has(i) && i < 6 * COLS), sum(i => i >= 6 * COLS && i < 7 * COLS), sum(i => i >= 7 * COLS)].join(' ');
+  const at = i => `${(i / COLS) | 0}.${i % COLS}=${Math.round(v[i])}`;
+  rows.push([time() + (clock.state.moving ? "*" : ""), Math.round(a[0]), Math.round(a[a.length >> 1]), Math.round(a.at(-1)), +(above / (V * lit.length)).toFixed(2), where,
+    lit.filter(i => v[i] < 0.4 * V).map(at).join(' '), [...v.keys()].filter(i => i < (ROWS - 1) * COLS && !set.has(i) && v[i] > 0.25 * V).map(at).join(' ')].join('|'));
+}
+const st = await s.stats();
+window.res = { rows, repairs: JSON.stringify(clock.stats.repairs), log: q.has('log') ? clock.stats.events : undefined, vol: Math.round(st.volume), nan: st.nan, wall: Math.round((performance.now() - t0) / 1000), gpuErrors };
+window.done = true;
+</script>

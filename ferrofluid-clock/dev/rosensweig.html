@@ -1,0 +1,287 @@
+<!doctype html><meta charset="utf-8"><title>Rosensweig benchmark</title><style>body{margin:0;background:#222;color:#ddd;font:12px monospace}canvas{display:inline-block;margin:2px}</style><pre id=o></pre>
+<!-- The solver against Gollwitzer, Matthies, Richter, Rehberg, Tobiska, J. Fluid Mech. (arXiv nlin/0604009): a 10 mm layer of
+     APG512a in air under a uniform vertical field. Run it with node dev/rosensweig.mjs.
+     Set-up: gravity normal to the layer (a restoring rho g h; the panel's in-plane gravity is off), no carrier liquid, no
+     added mass, no front glass (?depth=20 puts it out of reach and its stiffness is zeroed).
+     Field: the layer is flat and wide, so B is continuous through it: B_applied = mu0 (H + M(H)) with H, M the fields inside,
+     and M = Ms (coth gH - 1/gH), g = 3 chi0 / Ms. The solver is given M uniform; the change of the field as the surface
+     deforms is its |k| operator, with the image factor 2 mu/(1+mu), mu = sqrt((1+M/H)(1+dM/dH)) (the linear theory's
+     effective permeability of a nonlinear fluid). The self-field sees the layer mirrored in the panel's walls (the app
+     sees nothing beyond them), so that the panel is a tile of an endless layer and the walls pull nothing.
+     ?job=check | operator | probe | trace | threshold | curve | point&B=18.2    &induced=1 &gate=open|built &mb=field|built &mur=eff|chi0 &dx=0.42 &dt=1680 (the app's 1/840 is unstable in a 10 mm layer of this fluid: a grid-scale ripple)
+     &self=7 &fields=16.5,17,... &tmax=8 &feedback=far (SPEC.md, "Steep surfaces") -->
+<body><script type=module>
+import { createSolver } from '../src/solver.js';
+import { NX, NY, DX, PARAMS } from '../src/config.js';
+
+const q = new URLSearchParams(location.search);
+const num = (k, d) => q.has(k) ? +q.get(k) : d;
+const EXP = { sigma: 0.03057, rho: 1236, eta: 0.120, Ms: 14590, chi0: 1.172, depth: 10, g: 9.81 };
+const MU0 = 4e-7 * Math.PI, gam = 3 * EXP.chi0 / EXP.Ms;
+const langM = H => EXP.Ms * (1 / Math.tanh(gam * H) - 1 / (gam * H));
+const dMdH = H => EXP.Ms * gam * (1 / (gam * H) ** 2 - 1 / Math.sinh(gam * H) ** 2);
+function bisect(f, a, b) { for (let i = 0; i < 80; i++) { const m = (a + b) / 2; if (f(m) > 0) b = m; else a = m; } return (a + b) / 2; }
+const inside = BmT => { const H = bisect(H => MU0 * (H + langM(H)) - BmT * 1e-3, 1, 1e5), M = langM(H); return { H, M, mur: Math.sqrt((1 + M / H) * (1 + dMdH(H))) }; };
+const G = EXP.rho * EXP.g, kc = Math.sqrt(G / EXP.sigma);
+// linear theory from the fluid data: M_c^2 = (2/mu0)(1 + 1/mu) sqrt(rho g sigma)
+function linearBc(murOf) {
+  const B = bisect(B => { const s = inside(B); return s.M ** 2 - 2 / MU0 * (1 + 1 / murOf(s)) * Math.sqrt(G * EXP.sigma); }, 5, 40);
+  return { Bc: B, ...inside(B) };
+}
+const theory = { kcPerMm: kc / 1000, lambdaMm: 2 * Math.PI / kc * 1000, effective: linearBc(s => s.mur),
+  chi0: linearBc(() => 1 + EXP.chi0), chord: linearBc(s => 1 + s.M / s.H) };
+
+const cell = num('dx', DX), dtHz = num('dt', 1680), induced = num('induced', 1), gate = q.get('gate') || 'open';
+const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
+let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });
+const s = await createSolver(dev, { dx: cell, mirror: q.get('walls') !== 'open' });
+Object.assign(PARAMS, { g: 0, poolHeight: 0, glassA: 0, rho: EXP.rho, rhoCarrier: 0, addedMass: 0, sigma: EXP.sigma, Ms: EXP.Ms,
+  induced, lambdaC: 2 * Math.PI / kc, dtSub: 1 / dtHz, selfEvery: num('self', 7), drag: num('drag', 40),
+  nu: num('nu', 2e-5),           // (the real 1e-4 m^2/s is beyond the explicit step; statics do not depend on it)
+  ...(gate === 'open' ? { indLo: -2, indHi: -1 } : {}) });
+const N = NX * NY, film = PARAMS.hFilm * 1000;
+let seed = 12345; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647 - 0.5;
+const flatH = new Float32Array(N).fill(EXP.depth);
+const noisy = (h, amp) => { const a = new Float32Array(N); for (let k = 0; k < N; k++) a[k] = h[k] + amp * rnd(); return a; };
+
+/** sets the uniform field B (mT), leaving the height h (mm) in the tank */
+async function field(B, h) {
+  const st = inside(B);
+  PARAMS.muR = q.get('mur') === 'chi0' ? 1 + EXP.chi0 : st.mur;
+  // the point-charge saturation and the induced term want the actual magnetisation; the app has 0.88 Ms built in
+  PARAMS.mbFrac = q.get('mb') === 'built' ? 0.88 : q.get('mb') === 'none' ? 1e4 : st.M / EXP.Ms;
+  if (q.get('mb') === 'none') PARAMS.induced = induced * (st.M / (1e4 * EXP.Ms)) ** 2;      // (mb also scales that term)
+  s.setUniformField({ M: st.M, G });
+  s.writeHeight(h);
+  return st;
+}
+const stepsPer = t => Math.max(1, Math.round(t * 60));
+async function advance(t) { let n = stepsPer(t); while (n > 0) { const e = dev.createCommandEncoder(); for (let k = 0; k < 4 && n > 0; k++, n--) s.step(e, 1 / 60); dev.queue.submit([e.finish()]); await dev.queue.onSubmittedWorkDone(); } }
+
+// the central region, clear of the edges
+const I0 = Math.round(NX * 0.2), I1 = NX - I0, J0 = Math.round(NY * 0.2), J1 = NY - J0;
+function extrema(h) {
+  const peaks = [], troughs = [], R = Math.max(2, Math.round(0.3 * theory.lambdaMm / cell));
+  let mx = -1e9, mn = 1e9, mean = 0, n = 0;
+  for (let j = J0; j < J1; j++) for (let i = I0; i < I1; i++) {
+    const v = h[j * NX + i]; mx = Math.max(mx, v); mn = Math.min(mn, v); mean += v; n++;
+  }
+  mean /= n;
+  let m2 = 0, m3 = 0;
+  for (let j = J0; j < J1; j++) for (let i = I0; i < I1; i++) { const d = h[j * NX + i] - mean; m2 += d * d; m3 += d * d * d; }
+  m2 /= n; m3 /= n;
+  if (mx - mn > 0.05) for (let j = J0; j < J1; j++) for (let i = I0; i < I1; i++) {
+    const v = h[j * NX + i]; let hi = v > mean, lo = v < mean;
+    for (let b = -R; b <= R && (hi || lo); b++) for (let a = -R; a <= R; a++) {
+      if (!a && !b || a * a + b * b > R * R) continue;
+      const w = h[(j + b) * NX + i + a], first = b < 0 || (b === 0 && a < 0);
+      if (w > v || (w === v && first)) hi = false;
+      if (w < v || (w === v && first)) lo = false;
+    }
+    if (hi) peaks.push([i * cell, j * cell, v]); if (lo) troughs.push([i * cell, j * cell, v]);
+  }
+  return { min: mn, max: mx, peaks, troughs, skew: m2 > 0 ? m3 / m2 ** 1.5 : 0, rms: Math.sqrt(m2) };
+}
+const median = a => { const b = [...a].sort((x, y) => x - y); return b.length ? b[b.length >> 1] : NaN; };
+// bond order of the peaks: |<e^{i n angle}>| over each peak's neighbours, and how many it has
+function pattern(e) {
+  const P = e.peaks;
+  if (P.length < 8) return { kind: 'flat' };
+  let p4 = 0, p6 = 0, cnt = 0, nn = [], nb = 0;
+  const [x0, x1, y0, y1] = [(I0 * cell) + 10, (I1 * cell) - 10, (J0 * cell) + 10, (J1 * cell) - 10];
+  for (const p of P) {
+    if (p[0] < x0 || p[0] > x1 || p[1] < y0 || p[1] > y1) continue;
+    const d = P.filter(o => o !== p).map(o => [Math.hypot(o[0] - p[0], o[1] - p[1]), Math.atan2(o[1] - p[1], o[0] - p[0])]).sort((a, b) => a[0] - b[0]);
+    const near = d.filter(v => v[0] < 1.35 * d[0][0]); nn.push(d[0][0]); nb += near.length;
+    for (const n of [4, 6]) { let c = 0, sn = 0; for (const v of near) { c += Math.cos(n * v[1]); sn += Math.sin(n * v[1]); } const m = Math.hypot(c, sn) / near.length; if (n === 4) p4 += m; else p6 += m; }
+    cnt++;
+  }
+  return { nn: median(nn), neighbours: nb / cnt, psi4: p4 / cnt, psi6: p6 / cnt };
+}
+/** dominant wave number (1/mm) and its angular spread, from a direct DFT of the central region */
+function spectrum(h) {
+  const step = Math.max(1, Math.round(0.84 / cell)), w = [], xs = [], ys = [];
+  for (let j = J0; j < J1; j += step) ys.push(j); for (let i = I0; i < I1; i += step) xs.push(i);
+  let mean = 0; for (const j of ys) for (const i of xs) mean += h[j * NX + i]; mean /= xs.length * ys.length;
+  const win = (a, n) => 0.5 - 0.5 * Math.cos(2 * Math.PI * (a + 0.5) / n);
+  const power = (kx, ky) => {
+    let re = 0, im = 0;
+    const cx = xs.map((i, a) => [Math.cos(kx * i * cell) * win(a, xs.length), Math.sin(kx * i * cell) * win(a, xs.length)]);
+    ys.forEach((j, b) => {
+      let r = 0, m = 0; for (let a = 0; a < xs.length; a++) { const v = h[j * NX + xs[a]] - mean; r += v * cx[a][0]; m += v * cx[a][1]; }
+      const c = Math.cos(ky * j * cell) * win(b, ys.length), d = Math.sin(ky * j * cell) * win(b, ys.length);
+      re += r * c - m * d; im += r * d + m * c;
+    });
+    return re * re + im * im;
+  };
+  const radial = k => { let t = 0; for (let a = 0; a < 36; a++) t += power(k * Math.cos(a * Math.PI / 36), k * Math.sin(a * Math.PI / 36)); return t; };
+  const ks = []; for (let k = 0.35; k <= 1.0; k += 0.015) ks.push(k);
+  const P = ks.map(radial); let m = P.indexOf(Math.max(...P)); m = Math.min(Math.max(m, 1), ks.length - 2);
+  const off = 0.5 * (P[m - 1] - P[m + 1]) / (P[m - 1] - 2 * P[m] + P[m + 1]);
+  return { k: ks[m] + off * 0.015 };
+}
+function draw(h, label) {
+  const sc = 1, w = I1 - I0, hh = J1 - J0, c = document.createElement('canvas'); c.width = w * sc; c.height = hh * sc;
+  const g = c.getContext('2d'), im = g.createImageData(w, hh);
+  for (let j = 0; j < hh; j++) for (let i = 0; i < w; i++) { const v = Math.max(0, Math.min(255, 128 + (h[(j + J0) * NX + i + I0] - EXP.depth) * 40)), k = (j * w + i) * 4; im.data[k] = im.data[k + 1] = im.data[k + 2] = v; im.data[k + 3] = 255; }
+  g.putImageData(im, 0, 0); g.fillStyle = '#ff0'; g.font = '14px monospace'; g.fillText(label, 6, 16); document.body.append(c);
+}
+
+/** runs until the amplitude stops changing */
+async function settle(tmax) {
+  let last = null, h, t = 0, still = 0;
+  while (t < tmax) {
+    await advance(0.5); t += 0.5; h = await s.readHeight();
+    const e = extrema(h), a = e.max - e.min;
+    if (a > 2 * EXP.depth) break;
+    if (last !== null && Math.abs(a - last) < Math.max(0.004, 0.006 * a)) still++; else still = 0;
+    last = a;
+    if (still >= 2 && t >= num('tmin', 2)) break;
+  }
+  return { h, t, steady: still >= 2 };
+}
+async function measure(B, st, r, detail) {
+  const e = extrema(r.h), amp = e.max - e.min, stats = await s.stats();
+  const o = { B, H: st.H, M: st.M, t: r.t, steady: r.steady, amp, ampMed: e.peaks.length > 4 && e.troughs.length > 4 ? median(e.peaks.map(p => p[2])) - median(e.troughs.map(p => p[2])) : amp,
+    above: e.max - EXP.depth, below: EXP.depth - e.min, skew: e.skew, peaks: e.peaks.length, volume: stats.volume, maxSpeed: stats.maxSpeed, nan: stats.nan };
+  if (detail && amp > 0.2) Object.assign(o, pattern(e), spectrum(r.h));
+  return o;
+}
+
+const out = { theory, job: q.get('job'), dx: cell, dt: dtHz, self: PARAMS.selfEvery, induced, gate, mb: q.get('mb') || 'field', mur: q.get('mur') || 'eff', fluidFields: {} };
+const log = m => { o.textContent += m + '\n'; console.log(m); };
+const t0 = performance.now();
+
+if (out.job === 'check') {
+  // the short form tools/check.mjs runs: the linear threshold at the critical wavelength, and the height at two fields
+  PARAMS.drag = 300;
+  const k = 2 * Math.PI / 9.956, M2 = [], rates = [];
+  const wave = new Float32Array(N); for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) wave[j * NX + i] = EXP.depth + 0.03 * Math.cos(k * (i + 0.5) * cell);
+  const proj = h => { let p = 0, n = 0; for (let j = J0; j < J1; j += 2) for (let i = I0; i < I1; i++) { const c = Math.cos(k * (i + 0.5) * cell); p += (h[j * NX + i] - EXP.depth) * c; n += c * c; } return p / n; };
+  for (const B of [16.9, 17.6]) {
+    const st = await field(B, wave);
+    await advance(0.15); const a1 = proj(await s.readHeight()); await advance(0.3); const a2 = proj(await s.readHeight());
+    rates.push(Math.log(a2 / a1) / 0.3); M2.push(st.M ** 2);
+  }
+  const Mc2 = M2[0] - rates[0] * (M2[1] - M2[0]) / (rates[1] - rates[0]);
+  out.Bc = bisect(B => inside(B).M ** 2 - Mc2, 5, 40);
+  log(`threshold at 9.96 mm: ${out.Bc.toFixed(3)} mT (theory ${theory.effective.Bc.toFixed(3)})`);
+  PARAMS.drag = 40;
+  let h = noisy(flatH, 0.02);
+  for (const B of [17.6, 18]) {
+    const st = await field(B, h), r = await settle(4); h = r.h;
+    const m = await measure(B, st, r, true); out['at' + B] = m;
+    log(`B ${B} mT: amplitude ${m.amp.toFixed(3)} mm, k ${m.k?.toFixed(3)} /mm, volume ${(100 * (m.volume / (EXP.depth * NX * NY * cell * cell) - 1)).toExponential(1)} %`);
+  }
+  out.drift = 100 * (out.at18.volume / (EXP.depth * NX * NY * cell * cell) - 1);
+}
+
+if (out.job === 'operator') {
+  // the discrete |k| against k, for plane waves along x and along the diagonal, read in the central region
+  out.rows = [];
+  for (const lam of [2, 3, 5, 8, 10, 12.5, 18, 25]) for (const diag of [0, 1]) {
+    const k = 2 * Math.PI / lam, f = new Float32Array(N), [cx, cy] = diag ? [Math.SQRT1_2, Math.SQRT1_2] : [1, 0];
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) f[j * NX + i] = Math.cos(k * cell * (cx * i + cy * j));
+    const r = await s.applyOperator(f);
+    let p = 0, n = 0; for (let j = J0; j < J1; j++) for (let i = I0; i < I1; i++) { p += r[j * NX + i] * f[j * NX + i]; n += f[j * NX + i] ** 2; }
+    const ratio = p / n / (k * 1000); out.rows.push({ lambda: lam, diag, ratio });
+    log(`lambda ${lam} mm (${(lam / cell).toFixed(1)} cells) ${diag ? 'diagonal' : 'along x '}  |k|_discrete / k = ${ratio.toFixed(4)}`);
+  }
+}
+
+if (out.job === 'probe') {
+  // the self-field's pressure answer to a small wave at 10 mm, against mu0 mu/(1+mu) M^2 k (the continuum's)
+  const lam = 9.956, k = 2 * Math.PI / lam;
+  for (const amp of [0.003, 0.03, 0.3]) for (const ind of [0, 1]) {
+    PARAMS.induced = ind;
+    const wave = new Float32Array(N); for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) wave[j * NX + i] = EXP.depth + amp * Math.cos(k * (i + 0.5) * cell);
+    const st = await field(17.2, flatH); const a = await s.selfPressure(); s.writeHeight(wave); const b = await s.selfPressure();
+    let p = 0, n = 0; for (let j = J0; j < J1; j++) for (let i = I0; i < I1; i++) { const c = Math.cos(k * (i + 0.5) * cell); p += (b[j * NX + i] - a[j * NX + i]) * c; n += c * c; }
+    const ratio = p / n / (amp * 1e-3) / (MU0 * st.mur / (1 + st.mur) * st.M ** 2 * k * 1000);
+    log(`amp ${amp} mm induced ${ind}: self pressure / continuum = ${ratio.toFixed(4)}`);
+  }
+}
+
+if (out.job === 'trace') {
+  PARAMS.drag = num('drag', 300);
+  const lam = 9.956, k = 2 * Math.PI / lam, B = num('B', 16);
+  for (const amp of [0, 0.03]) {
+    const wave = new Float32Array(N); for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) wave[j * NX + i] = EXP.depth + amp * Math.cos(k * (i + 0.5) * cell);
+    await field(B, wave);
+    let line = `B ${B} amp ${amp}:`;
+    for (let t = 0; t < 10; t++) {
+      const h = await s.readHeight(); let p = 0, n = 0, mx = -1e9, mn = 1e9;
+      for (let j = J0; j < J1; j++) for (let i = I0; i < I1; i++) { const c = Math.cos(k * (i + 0.5) * cell), v = h[j * NX + i] - EXP.depth; p += v * c; n += c * c; mx = Math.max(mx, v); mn = Math.min(mn, v); }
+      line += ` ${(1000 * p / n).toFixed(2)}[${((mx - mn) * 1000).toFixed(1)}]`;
+      await advance(0.05);
+    }
+    log(line + '  (um, every 0.05 s: projection [range])');
+    if (amp) {
+      const h = await s.readHeight();
+      const at = (i, j) => (1000 * (h[j * NX + i] - EXP.depth)).toFixed(0);
+      for (const j of [0, 4, 40, 64, 100, 160]) log(`row ${j}: ` + Array.from({ length: 33 }, (_, a) => at(Math.min(NX - 1, a * 20), j)).join(' '));
+      for (const i of [0, 4, 40, 128, 320]) log(`col ${i}: ` + Array.from({ length: 33 }, (_, a) => at(i, Math.min(NY - 1, a * 10))).join(' '));
+      log('row 160 fine: ' + Array.from({ length: 40 }, (_, a) => at(300 + a, 160)).join(' '));
+      draw(h.map(v => EXP.depth + (v - EXP.depth) * 8), 'dev x8');
+    }
+  }
+}
+
+if (out.job === 'threshold') {
+  // linear stability of the discrete model: growth rate of a small plane wave, overdamped, against M^2; its zero is the
+  // threshold for that wavelength. The lowest of the curve is the critical field, and where it is, the critical wave number.
+  PARAMS.drag = 300;
+  const lambdas = (q.get('lambdas') || '8,9,9.5,10,10.5,11,12.5').split(',').map(Number), Bs = (q.get('Bs') || '16.9,17.6').split(',').map(Number);
+  out.rows = [];
+  for (const lam of lambdas) {
+    // a whole number of half waves across the panel, so that the walls are antinodes
+    const waves = Math.round(NX * cell / (lam / 2)), k = waves * Math.PI / (NX * cell), rates = [], M2 = [];
+    const wave = new Float32Array(N); for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) wave[j * NX + i] = EXP.depth + 0.03 * Math.cos(k * (i + 0.5) * cell);
+    const amp = h => { let p = 0, n = 0; for (let j = J0; j < J1; j += 2) for (let i = I0; i < I1; i++) { const c = Math.cos(k * (i + 0.5) * cell); p += (h[j * NX + i] - EXP.depth) * c; n += c * c; } return p / n; };
+    for (const B of Bs) {
+      const st = await field(B, wave);
+      await advance(0.15); const a1 = amp(await s.readHeight()); await advance(0.3); const a2 = amp(await s.readHeight());
+      rates.push(Math.log(a2 / a1) / 0.3); M2.push(st.M ** 2);
+    }
+    const Mc2 = M2[0] - rates[0] * (M2[1] - M2[0]) / (rates[1] - rates[0]);
+    const Bc = bisect(B => inside(B).M ** 2 - Mc2, 5, 40);
+    out.rows.push({ lambda: 2 * Math.PI / k, k, Bc, rates });
+    log(`lambda ${(2 * Math.PI / k).toFixed(3)} mm  k ${k.toFixed(4)} /mm  rates ${rates.map(v => v.toFixed(3))} 1/s  threshold ${Bc.toFixed(3)} mT`);
+  }
+  // parabola through the three lowest
+  const r = [...out.rows].sort((a, b) => a.k - b.k); let m = r.reduce((b, v, i) => v.Bc < r[b].Bc ? i : b, 0); m = Math.min(Math.max(m, 1), r.length - 2);
+  const [a, b, c] = [r[m - 1], r[m], r[m + 1]], d = (a.k - b.k) * (a.k - c.k) * (b.k - c.k);
+  const A = (c.k * (b.Bc - a.Bc) + b.k * (a.Bc - c.Bc) + a.k * (c.Bc - b.Bc)) / d, Bq = (c.k ** 2 * (a.Bc - b.Bc) + b.k ** 2 * (c.Bc - a.Bc) + a.k ** 2 * (b.Bc - c.Bc)) / d;
+  const kmin = -Bq / (2 * A);
+  out.kc = kmin; out.Bc = a.Bc + A * (kmin ** 2 - a.k ** 2) + Bq * (kmin - a.k);
+  log(`discrete model: Bc ${out.Bc.toFixed(3)} mT at k ${out.kc.toFixed(4)} /mm (lambda ${(2 * Math.PI / out.kc).toFixed(2)} mm)`);
+}
+
+if (out.job === 'curve') {
+  const up = (q.get('fields') || '16.5,17,17.15,17.3,17.5,18,19,20.1').split(',').map(Number), tmax = num('tmax', 8);
+  const down = q.get('down') === '0' ? [] : (q.get('downfields') || up.slice(0, -1).reverse().join()).split(',').map(Number);
+  let h = noisy(flatH, 0.02), good = h; out.up = []; out.down = [];
+  for (const [branch, list] of [['up', up], ['down', down]]) for (const B of list) {
+    const st = await field(B, noisy(h, branch === 'up' ? 0.006 : 0.001));
+    const r = await settle(tmax); h = r.h;
+    const m = await measure(B, st, r, true); out[branch].push(m);
+    // a peak that runs away (taller than the layer is deep, twice over) has no equilibrium: go on from the last good state
+    if (!(m.amp < 2 * EXP.depth)) { m.diverged = true; h = good; } else good = h;
+    if (branch === 'up' && (B === up.at(-1) || q.get('draw') === 'all')) draw(h, `${B} mT, induced ${induced}`);
+    log(`${branch.padEnd(4)} B ${B.toFixed(2)} mT  M ${m.M.toFixed(0)}  amp ${m.amp.toFixed(3)} mm (median ${m.ampMed.toFixed(3)}; +${m.above.toFixed(2)} -${m.below.toFixed(2)})  peaks ${m.peaks} k ${m.k?.toFixed(3) ?? '-'} nn ${m.nn?.toFixed(2) ?? '-'} psi6 ${m.psi6?.toFixed(2) ?? '-'} psi4 ${m.psi4?.toFixed(2) ?? '-'} skew ${m.skew.toFixed(2)} t ${m.t}${m.steady ? '' : ' (not steady)'} vol ${(100 * (m.volume / (EXP.depth * NX * NY * cell * cell) - 1)).toExponential(1)} % ${m.nan ? 'NAN' : ''}${m.diverged ? ' DIVERGED' : ''}`);
+  }
+}
+
+if (out.job === 'point') {
+  // one field, from noise: for convergence in cell size and time step
+  const B = num('B', 19);
+  const st = await field(B, noisy(flatH, 0.02));
+  const r = await settle(num('tmax', 10));
+  out.point = await measure(B, st, r, true); draw(r.h, `${B} mT dx ${cell} dt 1/${dtHz}`);
+  log(JSON.stringify(out.point));
+}
+
+out.gpuErrors = gpuErrors; out.seconds = (performance.now() - t0) / 1000;
+log(`theory: kc ${theory.kcPerMm.toFixed(4)} /mm, lambda ${theory.lambdaMm.toFixed(2)} mm, Bc ${theory.effective.Bc.toFixed(3)} mT (effective mu ${theory.effective.mur.toFixed(3)}), ${theory.chord.Bc.toFixed(3)} (chord), ${theory.chi0.Bc.toFixed(3)} (mu = 1 + chi0); ${out.seconds.toFixed(1)} s, ${gpuErrors} GPU errors`);
+window.results = out; window.done = true;
+</script>

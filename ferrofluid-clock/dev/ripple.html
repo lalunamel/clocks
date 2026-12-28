@@ -1,0 +1,52 @@
+<!doctype html><meta charset="utf-8"><title>ripple</title><canvas id=cv></canvas>
+<!-- Grid-scale ripple of the simulated height: Ferrolic start to 12:34. r = (4th differences in x and y)/16, which passes a
+     2-cell wave fully, a 4-cell one at 1/4 and a 10-cell one at 1 %. rms over fluid at least 4 cells inside a blob, at the
+     times ?t=[s,...] (slugs are moving at 2..5 s, all is settled by 12 s). &p= solver overrides. &instant -->
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import { createClock } from '../src/clock.js';
+import { STYLE } from '../src/styles.js';
+import { PARAMS, OV, NX, NY, COLS, magX, magY } from '../src/config.js';
+const q = new URLSearchParams(location.search), style = STYLE;
+for (const k in style.params) if (!(k in OV) && !(k === 'poleR' && 'POLE_R' in OV) && !(k === 'poleRet' && 'POLE_RET' in OV)) PARAMS[k] = style.params[k];
+const dev = await (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })).requestDevice();
+let gpuErrors = 0; dev.addEventListener('uncapturederror', e => { gpuErrors++; console.error(e.error.message); });
+const s = await createSolver(dev), clock = createClock(style.clock);
+let T = 0, n = 0, volumes = null, busy = false, gpu = 0;
+async function frame() {
+  if (n++ % 15 === 0 && !busy) { busy = true; s.readVolumes().then(v => { volumes = v; busy = false; }); }
+  s.setCurrents(clock.update(1 / 60, volumes));
+  const e = dev.createCommandEncoder(); s.step(e, 1 / 60); dev.queue.submit([e.finish()]); T += 1 / 60;
+  if (n % 4 === 0) await dev.queue.onSubmittedWorkDone();
+}
+function ripple(h) {
+  const inner = new Uint8Array(NX * NY);
+  let sum = 0, cnt = 0, max = 0;
+  for (let j = 4; j < NY - 24; j++) for (let i = 4; i < NX - 4; i++) {      // (not the pool)
+    let in_ = true;
+    for (const [a, b] of [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4], [3, 3], [-3, 3], [3, -3], [-3, -3]]) if (h[(j + b) * NX + i + a] < 1) { in_ = false; break; }
+    if (!in_) continue;
+    const k = j * NX + i, d4 = st => h[k - 2 * st] - 4 * h[k - st] + 6 * h[k] - 4 * h[k + st] + h[k + 2 * st];
+    const r = (d4(1) + d4(NX)) / 16;
+    sum += r * r; cnt++; max = Math.max(max, Math.abs(r));
+  }
+  return { rms_um: +(1000 * Math.sqrt(sum / Math.max(cnt, 1))).toFixed(1), max_um: Math.round(1000 * max), cells: cnt };
+}
+if (q.has('instant')) {
+  clock.setTime('12:34', { instant: true });
+  s.reset(clock.targetCells().map(i => ({ x: magX(i % COLS), y: magY((i / COLS) | 0), volume: clock.options.volumePerBlob })));
+} else {
+  s.reset(null); for (let k = 0; k < 36; k++) await frame();
+  clock.setTime('12:34');
+}
+T = 0;
+const out = {}, t0 = performance.now();
+for (const at of JSON.parse(q.get('t') || '[2.5,3.3,4,12]')) {
+  while (T < at - 1e-4) await frame();
+  await dev.queue.onSubmittedWorkDone();
+  out['t' + at] = ripple(await s.readHeight());
+}
+const st = await s.stats();
+window.res = { ...out, vol: +st.volume.toFixed(2), maxH: +st.maxH.toFixed(1), nan: st.nan, wall: +((performance.now() - t0) / 1000).toFixed(1), gpuErrors };
+window.done = true;
+</script>

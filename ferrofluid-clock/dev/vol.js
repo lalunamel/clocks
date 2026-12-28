@@ -1,0 +1,1 @@
+(async()=>{const o=[];const v=async()=>o.push([Math.round(performance.now()/1000),(await app.solver.stats()).volume.toFixed(3)].join(':'));await v();for(let k=0;k<4;k++){await new Promise(r=>setTimeout(r,20000));if(k==1)app.setTime('20:00');await v()}return o.join('  ')})()

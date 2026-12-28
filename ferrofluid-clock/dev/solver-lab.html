@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>solver lab</title><style>body{margin:0;background:#888;font:12px monospace}canvas{display:block}</style><pre id=o></pre>
+<!-- scripted experiments: ?js=<async body using s, PARAMS, lit, blob, advance, shot, log> -->
+<canvas id=c width=1200 height=1200></canvas>
+<script type=module>
+import { createSolver } from '../src/solver.js';
+import * as C from '../src/config.js';
+import { drawH } from './solver-draw.js';
+const q = new URLSearchParams(location.search);
+for (const kv of (q.get('P') || '').split(',').filter(Boolean)) { const [k, v] = kv.split(':'); C.PARAMS[k] = +v; }
+const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+const dev = await ad.requestDevice({ requiredFeatures: ad.features.has('timestamp-query') ? ['timestamp-query'] : [] });
+dev.addEventListener('uncapturederror', e => console.error(e.error.message));
+const s = await createSolver(dev);
+const { NMAG, COLS, magX, magY, NX, NY, DX } = C;
+const lit = (cells, I = 1) => { const a = new Float32Array(NMAG); for (const [r, c] of cells) a[r * COLS + c] = I; return a; };
+const blob = (r, c, volume = 250) => ({ x: magX(c), y: magY(r), volume });
+async function advance(t, cur) { const n = Math.round(t * 60); for (let k = 0; k < n; k++) { if (cur) s.setCurrents(cur(k / 60)); const e = dev.createCommandEncoder(); s.step(e, 1 / 60); dev.queue.submit([e.finish()]); if (k % 6 === 5) await dev.queue.onSubmittedWorkDone(); } await dev.queue.onSubmittedWorkDone(); }
+const log = m => { o.textContent += m + '\n'; console.log(m); };
+let col = 0, row = 0;
+const tile = document.createElement('canvas'); tile.width = 300; tile.height = 300;
+async function shot(label, x = 0, y = 0, span = 24) { drawH(tile, await s.readHeight(), [x, y, span], label); c.getContext('2d').drawImage(tile, col * 300, row * 300); if (++col === 4) { col = 0; row++; } }
+const nextRow = () => { if (col) { col = 0; row++; } };
+const api = { nextRow, s, PARAMS: C.PARAMS, C, lit, blob, advance, shot, log, dev, magX, magY };
+window.api = api;
+if (q.has('js')) await new (async () => {}).constructor(...Object.keys(api), q.get('js'))(...Object.values(api));
+window.done = true;
+</script>
