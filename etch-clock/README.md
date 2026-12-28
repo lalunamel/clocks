@@ -10,6 +10,12 @@ relaxes. WebGPU, plain modules, no dependencies. Not affiliated with the maker; 
 The time shows for about 5 s on every full and half minute. Drag to look around, scroll to zoom, double-click to reset.
 Settings are kept between visits and discarded when `VERSION` in `src/config.js` changes: bump it with every release.
 
+## Inspiration
+The **ETCH Clock** by 42Foundry (Lugano, Switzerland; Johnny Vaccaro, Gilles Caprari and Filippo Riva): a 40 x 40 cm
+aluminium-framed square covered by a coloured elastic membrane. Digits press into the blank surface, stay for a moment and
+vanish again, so the time is an event rather than a constant display.
+[Maker's site](https://www.etchclock.ch/) · [Video](https://vimeo.com/193369450) · [Instagram](https://www.instagram.com/etchclock)
+
 ## How it works
 - `src/sheet.js`: a damped stretched membrane on a 0.3 mm grid, pulled by suction and resting on a plate with one cavity per
   segment. The shoulders and the ridges between segments follow from that. The visible face is the underside
