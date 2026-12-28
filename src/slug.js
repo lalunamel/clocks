@@ -23,6 +23,32 @@ const NB4 = Array.from({ length: NMAG }, (_, i) => {
 const DRAW = [[0, 0.085, 0.7], [100, 0.09, 0.78], [200, 0.09, 0.85], [330, 0.09, 0.875], [460, 0.1, 0.9], [540, 0.1, 0.95],
   [600, 0.11, 0.92], [700, 0.12, 0.7], [790, 0.12, 0.8], [1040, 0.12, 1], [1180, 0.18, 1], [1420, 0.25, 1], [1700, 0.4, 1.3]];
 
+// Neighbours a stroke's fluid flows between, with a pole shape whose fluid does not bridge the gap the other way (a bar
+// leaves 9 mm across its narrow side on the 14 mm grid): the two in the bar's long direction.
+const ALONG = {
+  row: NB4.map((a, i) => a.filter(n => rowOf(n) === rowOf(i))),
+  column: NB4.map((a, i) => a.filter(n => colOf(n) === colOf(i))),
+};
+
+// What depends on the pole shape; a shape not listed is driven as the default is.
+//   along : strokes are only made in this direction: a slug claims cells joined that way and merely hops the other gaps
+//   beside: a slug climbs in the column next to the digit and comes in along the row, because every row of a digit has a
+//           stroke that would take it in on the way past
+//   shy   : the bar lies 1 mm from its neighbour along the row, so the strokes a slug climbs past would still take it
+//           in: they are turned down to this while it does
+//   slow  : hop time, in proportion.  tries, short: repairs (maxTries, shortFraction); a lone cell has no stroke to feed it
+//   weakGain: draws of a fluid weaker than the clock's own (dotsBelow) are asked with this much more current
+//   span  : coils holding a slug, whatever the Slug length asks: a longer train breaks apart on the way up
+//   draw  : DRAW of its own. A bar's face is 0.4 of the default's, so at the same current it lifts far less from the pool
+//           (dev/draw.sh's method, hopping the draw up to row 6; barH's in the full tank). Hops between rows need no more
+//           current than the default's (the app cuts every coil off at 1.3).
+const DRIVE = {
+  barH: { along: 'row', weakGain: 1.3, span: 2, beside: true, shy: 0.4, slow: 1.15, tries: 6, short: 0.5, fallFrom: 1, fallBy: 1.4, draw: [[0, 0.25, 1],
+    [220, 0.27, 1.05], [420, 0.31, 1.3], [520, 0.35, 1.3], [740, 0.4, 1.3], [900, 0.5, 1.3], [975, 0.6, 1.3], [1060, 0.9, 1.3]] },
+  barV: { along: 'column', weakGain: 1.3, slow: 1.25, draw: [[0, 0.16, 0.85], [360, 0.18, 0.9], [480, 0.2, 0.9], [580, 0.22, 0.9], [650, 0.22, 1.1],
+    [800, 0.25, 1.4], [1000, 0.35, 1.4], [1100, 0.4, 1.4], [1380, 0.6, 1.4]] },
+};
+
 const interp = (table, x, col) => {
   let i = 1;
   while (i < table.length - 1 && x > table[i][0]) i++;
@@ -62,12 +88,12 @@ function walk(set, end) {
   return out.slice(0, last + 1).reverse();
 }
 
-function components(cells) {
+function components(cells, nb = c => NB4[c]) {
   const left = new Set(cells), out = [];
   for (const c of left) {
     const g = [c];
     left.delete(c);
-    for (let h = 0; h < g.length; h++) for (const n of NB4[g[h]]) if (left.delete(n)) g.push(n);
+    for (let h = 0; h < g.length; h++) for (const n of nb(g[h])) if (left.delete(n)) g.push(n);
     out.push(g);
   }
   return out;
@@ -108,6 +134,9 @@ export function createSlugClock(opts = {}) {
   const drawn = new Set();      // pool columns drawn from, still to be tidied
   let boxes = [], rounds = 0;
   let gain = o.drawYield;       // mm^3 a draw brings up per mm^3 looked up in DRAW, learnt from the draws so far
+  let shape = PARAMS.magShape;  // the pole shape gain was learnt with
+  const drive = () => DRIVE[PARAMS.magShape] ?? { draw: DRAW };
+  const joined = c => (ALONG[DRIVE[PARAMS.magShape]?.along] ?? NB4)[c];
   const state = { time: null, moving: false, repairing: false, carriers: [] };
   const stats = { transitions: 0, topUps: 0, maxDuration: 0, duration: 0, tiers: [0], repairs: { total: 0, sweep: 0, lift: 0, drain: 0, tap: 0, dots: 0 }, events: [] };
 
@@ -116,6 +145,10 @@ export function createSlugClock(opts = {}) {
     if (!clockFace) return components(set);
     return BOXES.map(([a, b]) => [...set].filter(i => colOf(i) >= a && colOf(i) <= b)).filter(g => g.length);
   }
+  // (a row or a column of a digit is a stroke of its own for a shape that only joins one way)
+  const strokes = set => components(set, joined);
+  // what can level with what
+  const bodies = () => drive().along ? boxes.flatMap(strokes) : boxes;
   const spanOf = cells => {
     let a = COLS, b = 0;
     for (const c of cells) { a = Math.min(a, colOf(c)); b = Math.max(b, colOf(c)); }
@@ -128,7 +161,7 @@ export function createSlugClock(opts = {}) {
     let claims = path.filter(c => unfilled.has(c)).length;
     while (claims < room) {
       const c = path[path.length - 1];
-      const n = NB4[c].find(n => unfilled.has(n) && !used.has(n));
+      const n = joined(c).find(n => unfilled.has(n) && !used.has(n));
       if (n === undefined) break;
       path.push(n); used.add(n); claims++;
     }
@@ -138,6 +171,7 @@ export function createSlugClock(opts = {}) {
     const out = new Set();
     // one unbroken stretch at the far end: fluid left across a gap would not level with the rest
     for (let i = path.length - 1; i >= 0 && out.size < room; i--) {
+      if (out.size && !joined(path[i]).includes(path[i + 1]) && path[i] !== path[i + 1]) break;
       if (unfilled.has(path[i])) out.add(path[i]); else if (out.size) break;
     }
     return out;
@@ -145,13 +179,13 @@ export function createSlugClock(opts = {}) {
 
   // Cut a set of cells into unbroken chains of one slug each, highest first, side branches before the trunk
   function chains(need) {
-    const left = new Set(need), out = [], deg = c => NB4[c].reduce((n, m) => n + (left.has(m) ? 1 : 0), 0);
+    const left = new Set(need), out = [], deg = c => joined(c).reduce((n, m) => n + (left.has(m) ? 1 : 0), 0);
     while (left.size) {
       let c = [...left].sort((x, y) => rowOf(x) - rowOf(y) || deg(x) - deg(y))[0];
       const chain = [c];
       left.delete(c);
       while (chain.length < o.maxClaim) {
-        const n = NB4[c].filter(n => left.has(n)).sort((x, y) => deg(x) - deg(y))[0];
+        const n = joined(c).filter(n => left.has(n)).sort((x, y) => deg(x) - deg(y))[0];
         if (n === undefined) break;
         chain.push(c = n); left.delete(n);
       }
@@ -161,9 +195,9 @@ export function createSlugClock(opts = {}) {
     for (let k = out.length - 1; k >= 0; k--) {
       if (out[k].length > 1) continue;
       const [s] = out[k];
-      const host = out.find((h, m) => m !== k && h.length <= o.maxClaim && h.some(c => NB4[c].includes(s)));
+      const host = out.find((h, m) => m !== k && h.length <= o.maxClaim && h.some(c => joined(c).includes(s)));
       if (!host) continue;
-      const at = host.findIndex(c => NB4[c].includes(s));
+      const at = host.findIndex(c => joined(c).includes(s));
       host.splice(at + 1, 0, s, ...(at + 1 < host.length ? [host[at]] : []));
       out.splice(k, 1);
     }
@@ -171,7 +205,7 @@ export function createSlugClock(opts = {}) {
     for (let k = out.length - 1; k > 0; k--) {
       if (out[k].length > 1) continue;
       const host = out.slice(0, k).find(h => h.length === 1 && colOf(h[0]) === colOf(out[k][0]) && rowOf(out[k][0]) - rowOf(h[0]) === COLON_GAP);
-      if (!host) continue;
+      if (!host || !joined(host[0]).includes(host[0] + COLS)) continue;
       for (let r = 1; r < COLON_GAP; r++) host.push(host[0] + r * COLS);
       host.push(out[k][0]);
       out.splice(k, 1);
@@ -182,15 +216,18 @@ export function createSlugClock(opts = {}) {
   // Routes from the pool that fill `need` (a Set), one slug per chain
   function liftJobs(need, kept, span) {
     const [a, b] = span, roots = [], used = new Map(), out = [];
-    for (let c = a; c <= b; c++) roots.push(BOTTOM * COLS + c);
+    const beside = drive().beside ? 1 : 0, left = Math.max(0, a - beside), right = Math.min(COLS - 1, b + beside);
+    for (let c = left; c <= right; c++) roots.push(BOTTOM * COLS + c);
     for (const chain of chains(need)) {
       const own = new Set(chain.filter(c => need.has(c)));
       const [d, prev] = tree(roots, (n, from) => {
-        if (colOf(n) < a || colOf(n) > b || rowOf(n) === BOTTOM) return Infinity;
+        if (colOf(n) < left || colOf(n) > right || rowOf(n) === BOTTOM) return Infinity;
         // near the pool only straight up: anything else drags the pool along
         if (rowOf(from) >= POOLSIDE && n !== from - COLS) return Infinity;
         // slugs of one digit take different columns where they can, so as to rise together
-        return (kept.has(n) || need.has(n) ? 1 : 1.3) + (n === from + COLS ? 0.8 : 0) + (rowOf(n) === POOLSIDE ? 1.5 * (used.get(colOf(n)) ?? 0) : 0);
+        // (beside: every cell of the picture is a stroke to keep out of, whatever this call is filling)
+        const stroke = kept.has(n) || need.has(n) || (beside && target.has(n));
+        return (beside && stroke && !own.has(n) ? 8 : stroke || colOf(n) < a || colOf(n) > b ? 1 : 1.3) + (n === from + COLS ? 0.8 : 0) + (rowOf(n) === POOLSIDE ? 1.5 * (used.get(colOf(n)) ?? 0) : 0);
       });
       // come in at whichever end is cheaper to reach
       const ends = [chain, [...chain].reverse()].filter(c => d[c[0]] < Infinity);
@@ -255,7 +292,7 @@ export function createSlugClock(opts = {}) {
       const i = k - j.s0;
       if (i < -1 || i >= j.path.length - 1) return [];
       if (i < 0) return j.lift ? [j.path[0]] : [];
-      return j.path.slice(Math.max(0, i - Math.max(0, o.span - 2)), i + 2);
+      return j.path.slice(Math.max(0, i - Math.max(0, (drive().span ?? o.span) - 2)), i + 2);
     };
     const gap = Math.ceil(o.launchGap / hop - 1e-6);
     let nextLift = 0;
@@ -284,7 +321,7 @@ export function createSlugClock(opts = {}) {
   };
 
   function start(list) {
-    hop = o.hopTime;
+    hop = o.hopTime * (drive().slow ?? 1);
     schedule(list);
     jobs = list;
     T = 0;
@@ -352,7 +389,7 @@ export function createSlugClock(opts = {}) {
       const spread = lit => {
         for (let grew = true; grew;) {
           grew = false;
-          for (const c of n) if (NB4[c].some(m => lit.has(m))) { n.delete(c); lit.add(c); held.add(c); grew = true; }
+          for (const c of n) if (joined(c).some(m => lit.has(m))) { n.delete(c); lit.add(c); held.add(c); grew = true; }
         }
       };
       if (enough && excess > 0.1) spread(k);
@@ -371,7 +408,7 @@ export function createSlugClock(opts = {}) {
   const busy = c => jobs.some(j => {
     const n = j.path.length - 1, i = Math.floor(T / hop - j.s0);
     if (i < -2 || i >= n) return false;
-    for (let k = Math.max(0, i - o.span); k <= Math.min(n, i + 2); k++) if (cheb(j.path[k], c) <= 1 || cheb(j.path[k], c + COLS) <= 1) return true;
+    for (let k = Math.max(0, i - (drive().span ?? o.span)); k <= Math.min(n, i + 2); k++) if (cheb(j.path[k], c) <= 1 || cheb(j.path[k], c + COLS) <= 1) return true;
     return false;
   });
 
@@ -402,7 +439,7 @@ export function createSlugClock(opts = {}) {
   // the upper dot, which has no stroke to share it with. The coil between the two draws a bridge, which parts in the middle
   // when it lets go and leaves about half in each; what is then too much in the lower dot goes down to the pool.
   function evenDots(v) {
-    if (PARAMS.Ms >= o.dotsBelow || COLON_GAP !== 2 || COLON.length !== 2 || evened >= o.dotTries) return false;
+    if (drive().along === 'row' || PARAMS.Ms >= o.dotsBelow || COLON_GAP !== 2 || COLON.length !== 2 || evened >= o.dotTries) return false;
     const [top, bottom] = COLON, over = o.dotOver * o.volumePerBlob;
     if (!held.has(top) || !held.has(bottom)) return false;
     if (v[top] > over && v[top] > v[bottom]) taps.push({ c: top + COLS, t: 0.6, I: 1 });
@@ -420,14 +457,16 @@ export function createSlugClock(opts = {}) {
   function closedLoop(v) {
     if (now - quietSince < o.settleTime || evenDots(v)) return;
     const V = o.volumePerBlob, lists = [];
-    for (const g of boxes) {
-      const short = g.filter(c => v[c] < o.shortFraction * V && tries[c] < o.maxTries);
+    for (const g of bodies()) {
+      const short = g.filter(c => v[c] < (drive().short ?? o.shortFraction) * V && tries[c] < (drive().tries ?? o.maxTries));
       const total = g.reduce((s, c) => s + v[c] - V, 0);
       // a short cell in a stroke with fluid to spare is left to the coil trim, unless that has had its chance
       if (!short.length || (total > -0.5 * V && (now - quietSince < o.trimFor || short.every(c => v[c] > 0.25 * V)))) continue;
       for (const c of short) { tries[c]++; stats.repairs.total++; stats.repairs.lift++; }
       stats.topUps += short.length;
-      lists.push(liftJobs(new Set(short), new Set(g.filter(c => !short.includes(c))), spanOf(g)));
+      // (routes keep to the whole digit's columns, not just the stroke's)
+      const whole = boxes.find(b => b.includes(g[0]));
+      lists.push(liftJobs(new Set(short), new Set(g.filter(c => !short.includes(c))), spanOf(whole)));
     }
     // A digit that shrinks leaves its fluid in the strokes. Let some go: a slug leaves the bottom of a stroke and is
     // carried right into the pool, where the coil (at little current) takes it in and lets go. The stroke is one body, so
@@ -453,7 +492,9 @@ export function createSlugClock(opts = {}) {
     for (let i = 0; i < POOLSIDE * COLS; i++) {
       // (next to a stroke the cell volumes cannot tell a drop from the stroke's own overhang)
       const near = NB4[i].some(n => target.has(n) || NB4[n].some(m => target.has(m)));
-      if (target.has(i) || v[i] < (near ? o.strayFraction * V : o.remnantVolume) || tries[i] >= o.maxTries) continue;
+      // (a drop left on the wall by a climb beside the digit is no part of any stroke, however near)
+      const wall = drive().beside && (colOf(i) === 0 || colOf(i) === COLS - 1);
+      if (target.has(i) || v[i] < (near && !wall ? o.strayFraction * V : o.remnantVolume) || tries[i] >= o.maxTries) continue;
       // (fluid overhanging from a lit neighbour belongs to it)
       if (NB4[i].some(n => target.has(n)) && v[i] < 0.6 * V) continue;
       stray.push(i); tries[i]++; stats.repairs.total++; stats.repairs.sweep++;
@@ -487,6 +528,23 @@ export function createSlugClock(opts = {}) {
     return PARAMS.poolHeight - out / (W * POOL_FILL);
   }
 
+  // the strokes next to a slug that is climbing past them (see DRIVE)
+  function passed() {
+    const out = new Set(), all = strokes(held);
+    for (const j of jobs) {
+      const i = Math.floor(T / hop - j.s0);
+      // (the hop before as well: the fluid trails the coils)
+      for (let k = Math.max(0, i - 1); k <= i && k + 1 < j.path.length; k++) {
+        const a = j.path[k], b = j.path[k + 1];
+        if (colOf(a) !== colOf(b)) continue;
+        for (const g of all) if (g.some(h => Math.abs(colOf(h) - colOf(a)) === 1 && (rowOf(h) === rowOf(a) || rowOf(h) === rowOf(b)))) {
+          for (const c of g) if (!j.claim.has(c)) out.add(c);
+        }
+      }
+    }
+    return out;
+  }
+
   const put = (c, v) => { if (v > want[c]) want[c] = v; };
   const trimmed = c => Math.max(o.levelLow, Math.min(o.levelHigh, o.holdCurrent + trim[c]));
 
@@ -495,13 +553,15 @@ export function createSlugClock(opts = {}) {
     now += dt;
     if (volumes) seen = volumes;
     if (jobs.length) T += dt;
+    // (the pole shape was changed under the digits: what was learnt and given up with the old one says nothing)
+    if (shape !== PARAMS.magShape) { shape = PARAMS.magShape; gain = o.drawYield; tries.fill(0); rounds = 0; }
     const V = o.volumePerBlob;
     // the trim: a coil with more than its stroke's average is turned down, one with less up. While slugs are moving it
     // follows the difference closely. At rest it must follow slowly: fluid answers a coil strongly and late (the volumes
     // are read back, then it has to flow), and a quick trim hunts, rocking the stroke to and fro about once a second.
     if (volumes && (jobs.length || now - landed < o.trimFor)) {
       const k = 1 - Math.exp(-dt * (jobs.length ? 5 : o.restRate));
-      for (const g of boxes) {
+      for (const g of bodies()) {
         const there = g.filter(c => held.has(c));
         const mean = jobs.length ? V : there.reduce((s, c) => s + volumes[c], 0) / (there.length || 1);
         for (const c of g) trim[c] += (o.level * (mean - volumes[c]) / V - trim[c]) * k;
@@ -509,7 +569,9 @@ export function createSlugClock(opts = {}) {
     }
     want.fill(0);
     state.carriers.length = 0;
-    for (const c of held) put(c, trimmed(c));
+    const d = drive(), fallFrom = d.fallFrom ?? o.fallFrom, fallBy = d.fallBy ?? o.fallBy;
+    const shy = d.shy ? passed() : null;
+    for (const c of held) put(c, shy?.has(c) ? d.shy : trimmed(c));
     let live = 0;
     for (const j of jobs) {
       const n = j.path.length - 1, p = T / hop - j.s0, i = Math.floor(p), u = p - i;
@@ -531,10 +593,10 @@ export function createSlugClock(opts = {}) {
         if (j.lift && p * hop >= -o.drawTime) {
           // latched when the draw begins
           if (j.draw === undefined) {
-            const k = o.drawGain;
+            const k = o.drawGain * (PARAMS.Ms < o.dotsBelow ? d.weakGain ?? 1 : 1), { draw } = d;
             const vol = j.vol / gain / (SCALE * SCALE);
             drawn.add(colOf(j.path[0]));
-            j.asked = vol * SCALE * SCALE; j.draw = Math.min(o.carryCurrent, k * interp(DRAW, vol, 1)); j.first = Math.min(o.carryCurrent, k * interp(DRAW, vol, 2));
+            j.asked = vol * SCALE * SCALE; j.draw = Math.min(o.carryCurrent, k * interp(draw, vol, 1)); j.first = Math.min(o.carryCurrent, k * interp(draw, vol, 2));
           }
           put(j.path[0], j.draw);
           state.carriers.push({ r: rowOf(j.path[0]), c: colOf(j.path[0]), kind: 'lift', id: live });
@@ -545,12 +607,12 @@ export function createSlugClock(opts = {}) {
       // what is still to be picked up stays held; what has been poured stays held
       for (let k = i + 2; k <= n; k++) if (j.dark.has(j.path[k])) put(j.path[k], o.holdCurrent);
       // a longer slug: coils further back stay on, and the release happens at the last of them
-      const back = o.span - 2, tailAt = back > 0 ? i - back : i;
+      const back = (d.span ?? o.span) - 2, tailAt = back > 0 ? i - back : i;
       for (let k = Math.max(0, tailAt + 1); k < i; k++) if (rowOf(j.path[k]) < POOLSIDE) put(j.path[k], o.carryCurrent);
       for (let k = 0; k < i; k++) if (j.claim.has(j.path[k])) put(j.path[k], trimmed(j.path[k]));
       put(next, j.drain && rowOf(next) >= POOLSIDE ? o.drainHeads[Math.max(0, 2 - BOTTOM + rowOf(next))] : j.lift && i === 0 ? j.first ?? o.carryCurrent : o.carryCurrent);
       // (on a single coil, the one behind is let go as soon as the step begins)
-      const off = back < 0 ? ease(u / 0.15) : ease((u - o.fallFrom) / (o.fallBy - o.fallFrom));
+      const off = back < 0 ? ease(u / 0.15) : ease((u - fallFrom) / (fallBy - fallFrom));
       const tail = j.lift && i < 2 ? (i ? j.first : j.draw) ?? o.carryCurrent : o.carryCurrent;
       const stays = j.claim.has(at) ? trimmed(at) : 0;
       if (back > 0) {

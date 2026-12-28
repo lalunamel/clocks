@@ -35,6 +35,14 @@ const oneDigit = async t => {
   await t.change(page, '8', '00:08', { max: 40 });
 };
 
+// a bar shape, which the controller drives in its own way: formed from the pool, then changes of time
+const bars = magShape => async t => {
+  const page = await t.settled({ magShape });
+  await t.hold(page, 'formed', 30);      // (barH is still forming when the start is read)
+  await t.change(page, '12:35', '12:35', { max: 45 });
+  await t.change(page, '20:08', '20:08', { max: 45 });
+};
+
 const SHAPES = ['style', 'rod', 'pot', 'wide', 'tip', 'ring', 'barH', 'barV'];
 
 export const QUICK = {
@@ -57,6 +65,8 @@ export const FULL = {
   'depth-4': build({ depth: '4' }),
   'depth-20': build({ depth: '20' }),
   ...Object.fromEntries(SHAPES.map(s => [`magnet-${s}`, freeform('freeform', { magShape: s })])),
+  'digits-barH': bars('barH'),
+  'digits-barV': bars('barV'),
   'magnet-alternate': freeform('freeform', { polarity: 'alternate' }),
   'move-sharp': extreme({ hopTime: 0.3, slew: 5, span: 1, fallFrom: 0, maxClaim: 1 }),
   'move-long': extreme({ hopTime: 1.2, slew: 605, span: 6, fallFrom: 2, maxClaim: 12, launchGap: 2 }),

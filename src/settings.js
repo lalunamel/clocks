@@ -75,7 +75,7 @@ for (const k in KNOBS) SPECS[k].knob = KNOBS[k];
 const governs = key => KNOBS[key] ? Object.keys(KNOBS[key].of).flatMap(k => [k, ...DERIVED[k] ?? []]) : DERIVED[key] ?? [];
 const knobOf = key => Object.keys(KNOBS).find(k => key in KNOBS[k].of);
 // the pole shapes under which the clock's digits stay whole (dev/settings-ends.mjs)
-const HOLDS_DIGITS = ['style', 'wide'];
+const HOLDS_DIGITS = ['style', 'wide', 'barH', 'barV'];
 const CLOCK_ROWS = ['slug', 'volumePerBlob'];      // no effect by hand (speed also sets the pace of time)
 // shown as they are on this grid: [factor, decimals] (stored as for the 14 mm magnet)
 const ON_GRID = { volumePerBlob: [BLOB_SCALE, 0] };

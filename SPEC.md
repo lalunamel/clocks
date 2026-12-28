@@ -284,6 +284,21 @@ in a checkerboard, in the field shader only (controller currents stay positive).
 word (the Metal compiler's arithmetic depends on it); variants are separate pipelines. The fluid's own magnetisation still
 uses |H| and treats M as normal to the glass, so where the field lies in the plane (checkerboard) it is overstated.
 
+**Digits with the bars** (`DRIVE` in `slug.js`: what the controller does differently by pole shape; a shape not listed is
+driven as the default). A bar is 13 x 5 mm on the 14 mm pitch: 1 mm from its neighbour one way, 9 mm the other.
+* Strokes are only made in the bar's long direction (rows for barH, columns for barV). A slug claims cells joined that way
+  and hops the other gaps, which the two coils of a slug do (the app's limit of 1.3 is enough).
+* The bars lift far less from the pool than the default pole at the same current: each has its own `DRAW` table, asked
+  with 1.3 times the current for a fluid weaker than the clock's own.
+* barH only: a slug climbs in the free column beside the digit and comes in along the row (every row of a digit holds a
+  stroke that would take it in). The strokes it passes are turned down to 0.4 meanwhile. Span stays 2 (a longer train
+  breaks apart), hops are 1.15 times longer, lone cells are tried up to 6 times. The colon is two slugs.
+* barV only: hops are 1.25 times longer (for the thick looks).
+* Changing the shape under a shown time starts the draw learning and the retries afresh.
+* Lone cells can end with up to 4 times their share (no neighbour to level with). barH takes 25..60 s to form from the
+  pool (default 7..15 s), barV 10..30 s. barH can leave a drop or two of a few mm^3 on the side wall; a larger one there
+  is swept up however close it is to a stroke.
+
 ## Settings (`src/settings.js`)
 The panel has few controls: Look; Fluid: magnetism, surface tension, thickness; Movement: speed, slug length, blob size;
 Tank: depth, magnet grid, pole shape, total fluid; View: render quality. Under them lie the physical and controller values
@@ -305,7 +320,7 @@ exactly as it comes (the values are not recomputed).
 
 The ranges are what `dev/settings-ends.mjs preset 'label:magnetism=100&tension=130'` passes (full tank unless `TANK=digit`):
 no NaN, broken surface or unfed cell, at most ten thin cells. `dev/settings-overlap.mjs` measures which values do nearly
-the same thing. Pole shapes other than style default and wide square do not keep digits (the row says so).
+the same thing. Of the pole shapes, style default, wide square and the two bars keep digits; the row says so for the others.
 
 **Saved choices and VERSION.** `config.VERSION` is stored (`ferrofluid.version`) beside everything remembered: settings
 (`ferrofluid.store`: the look, and per look what was changed; total fluid is shared), tank depth and grid, render quality,
@@ -317,7 +332,7 @@ test harness's values (`tools/harness/app.mjs`); the app never writes it.
 A preset is a set of values over the clock's own; `standard` is the empty one and the default. Choosing applies live. What
 the user changes while a preset is chosen is kept under that preset's name, so switching loses nothing; reset goes back to
 the preset as it comes. No preset needs a rebuild or a refill. Judge new values with `node dev/preset-eval.mjs name
-'preset=smooth'` and by eye: viscosity near 30 mm2/s and above is numerically unstable, bar, ring, pot, rod and tip poles
+'preset=smooth'` and by eye: viscosity near 30 mm2/s and above is numerically unstable, ring, pot, rod and tip poles
 do not form digits, and fast hops with a thin fluid bring grid-scale grain while it moves.
 
 **Colon dots in weak fluid** (`slug.js`, `evenDots`). The colon is formed by one slug that drops the lower dot in passing.
