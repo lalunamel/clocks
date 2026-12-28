@@ -286,60 +286,15 @@ export const shadeWGSL = COMMON + surfWGSL('texS') + /* wgsl */`
   return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0);
 }
 
-// ---------- studio environment (analytic) ----------
+// ---------- what is mirrored: the room (render/room.js), a cube map with blurred mips ----------
+@group(0) @binding(4) var roomTex: texture_cube<f32>;
+@group(0) @binding(5) var roomSmp: sampler;
+fn room(d: vec3f, lod: f32) -> vec3f { return textureSampleLevel(roomTex, roomSmp, d, lod).rgb; }
 fn box(x: f32, half: f32, soft: f32) -> f32 { return 1.0 - smoothstep(half - soft, half + soft, abs(x)); }
-// rectangular area light seen along d: centre direction c, half extents in tangent units
-fn panelLight(d: vec3f, c: vec3f, half: vec2f, soft: f32) -> f32 {
-  let n = normalize(c);
-  let z = dot(d, n);
-  if (z <= 0.05) { return 0.0; }
-  let r = normalize(cross(vec3f(0.0, 1.0, 0.0), n));
-  let t = cross(n, r);
-  let p = vec2f(dot(d, r), dot(d, t)) / z;
-  let e = box(p.x, half.x, soft) * box(p.y, half.y, soft);
-  return e * (1.0 - 0.3 * dot(p / half, p / half) * 0.5);
-}
-fn env(d: vec3f, rough: f32) -> vec3f {
-  let soft = 0.025 + rough * 0.9;
-  // warm dim room, brighter ceiling, darker floor
-  var c = mix(vec3f(0.055, 0.045, 0.038), vec3f(0.20, 0.185, 0.17), smoothstep(-0.5, 0.35, d.y));
-  c += vec3f(0.12, 0.115, 0.11) * smoothstep(0.35, 1.0, d.y);
-  // large softbox above, slightly front-left
-  c += vec3f(1.0, 0.975, 0.95) * 7.0 * panelLight(d, vec3f(-0.12, 0.82, 0.52), vec2f(0.75, 0.30), soft);
-  // strip light right, weaker strip left
-  c += vec3f(0.92, 0.95, 1.0) * 5.0 * panelLight(d, vec3f(0.80, 0.08, 0.55), vec2f(0.09, 0.85), soft);
-  c += vec3f(1.0, 0.9, 0.8) * 1.6 * panelLight(d, vec3f(-0.90, 0.0, 0.42), vec2f(0.14, 0.7), soft);
-  // small key window upper-left front: the crisp glint on every dome
-  c += vec3f(1.0, 0.98, 0.95) * 3.2 * panelLight(d, vec3f(-0.42, 0.40, 0.80), vec2f(0.13, 0.09), soft);
-  return c;
-}
-
-// What the black liquid mirrors: a dark studio with a few narrow softboxes that fall off across their width.
-fn strip(d: vec3f, c: vec3f, half: vec2f, soft: f32, grad: vec2f) -> f32 {
-  let n = normalize(c);
-  let z = dot(d, n);
-  if (z <= 0.05) { return 0.0; }
-  let r = normalize(cross(vec3f(0.0, 1.0, 0.0), n));
-  let t = cross(n, r);
-  let p = vec2f(dot(d, r), dot(d, t)) / z;
-  let q = p / half;
-  let e = box(p.x, half.x, soft) * box(p.y, half.y, soft);
-  return e * clamp(0.6 + 0.4 * dot(q, grad), 0.08, 1.0) * (1.0 - 0.45 * min(dot(q, q) * 0.5, 1.0));
-}
-fn envF(d: vec3f, rough: f32) -> vec3f {
-  let soft = 0.018 + rough * 0.6;
-  var c = mix(vec3f(0.012, 0.0105, 0.0095), vec3f(0.07, 0.066, 0.062), smoothstep(-0.5, 0.9, d.y));
-  // overhead softbox: hot along its lower edge, fading away upwards
-  c += vec3f(1.0, 0.975, 0.95) * 9.0 * strip(d, vec3f(-0.08, 0.84, 0.54), vec2f(0.80, 0.30), soft, vec2f(0.0, -1.3));
-  c += vec3f(0.92, 0.95, 1.0) * 7.0 * strip(d, vec3f(0.90, 0.10, 0.42), vec2f(0.10, 0.85), soft, vec2f(-1.2, 0.3));
-  c += vec3f(1.0, 0.9, 0.8) * 3.5 * strip(d, vec3f(-0.93, 0.0, 0.34), vec2f(0.12, 0.70), soft, vec2f(1.2, 0.3));
-  c += vec3f(1.0, 0.98, 0.95) * 8.0 * strip(d, vec3f(-0.36, 0.38, 0.85), vec2f(0.10, 0.07), soft, vec2f(0.0, 1.0));
-  // broad scrim round the camera side: a graded sheen that models the faces turned to the viewer
-  c += vec3f(1.5, 1.44, 1.38) * pow(max(dot(d, normalize(vec3f(-0.55, 0.60, 0.58))), 0.0), 5.0);
-  return c;
-}
 
 // ---------- fluid sampling ----------
+const BLUR = 0.5;                      // pixel footprints the mirrored room is filtered over
+fn ddweights(f: f32) -> vec4f { return vec4f(1.0 - f, 3.0 * f - 2.0, 1.0 - 3.0 * f, f); }
 fn bspl(t: texture_2d<f32>, g: vec2f) -> vec4f {   // cubic B-spline with 4 bilinear taps; g in cell units
   let p = g - 0.5; let i = floor(p); let f = p - i;
   let f2 = f * f; let f3 = f2 * f;
@@ -385,9 +340,9 @@ fn panelShadowed(p: vec2f) -> vec3f {
 
 fn fresnel(c: f32, f0: f32) -> f32 { let m = 1.0 - clamp(c, 0.0, 1.0); let m2 = m * m; return f0 + (1.0 - f0) * m2 * m2 * m; }
 
-// reflected ray inside the tank: other spikes, the white panel (grazing, near the base), else the studio.
+// reflected ray inside the tank: other spikes, the white panel (grazing, near the base), else the room (sky).
 // The height map is marched as a soft cone: the penumbra widens with distance, so no step edges show.
-fn traceEnv(P: vec3f, R: vec3f, N: vec3f) -> vec3f {
+fn traceEnv(P: vec3f, R: vec3f, N: vec3f, sky: vec3f) -> vec3f {
   let q = u.opt.y;
   let steps = select(select(11, 9, q < 1.5), 7, q < 0.5);
   let grow = select(select(1.38, 1.5, q < 1.5), 1.75, q < 0.5);
@@ -404,7 +359,7 @@ fn traceEnv(P: vec3f, R: vec3f, N: vec3f) -> vec3f {
     if (hit >= 1.0) { break; }
     t = t * grow + 0.08;
   }
-  var far = envF(R, 0.02);
+  var far = sky;
   if (R.z < 0.0) {
     let tp = O.z / max(-R.z, 1e-3);
     let pp = O.xy + R.xy * tp;
@@ -419,7 +374,7 @@ fn traceEnv(P: vec3f, R: vec3f, N: vec3f) -> vec3f {
     let gy = hs(hq.xy + vec2f(0.0, e)) - hs(hq.xy - vec2f(0.0, e));
     let n2 = normalize(vec3f(-gx, -gy, 2.0 * e));
     let R2 = reflect(R, n2);
-    let c2 = envF(R2, 0.1) * fresnel(dot(n2, -R), 0.035) + vec3f(0.003, 0.0026, 0.0022);
+    let c2 = room(R2, 3.0) * fresnel(dot(n2, -R), 0.035) + vec3f(0.003, 0.0026, 0.0022);
     far = mix(far, c2, hit);
   }
   return far;
@@ -429,16 +384,20 @@ fn shadeFluid(g: vec2f, V: vec3f) -> vec3f {
   // exact value and derivatives of the surface the mesh approximates
   let p = g - 0.5; let i = floor(p); let f = p - i;
   let wx = weights(f.x); let wy = weights(f.y); let dwx = dweights(f.x); let dwy = dweights(f.y);
+  let ddwx = ddweights(f.x); let ddwy = ddweights(f.y);
   var v = vec2f(0.0); var vx = vec2f(0.0); var vy = vec2f(0.0);
+  var vxx = vec2f(0.0); var vxy = vec2f(0.0); var vyy = vec2f(0.0);
   for (var b = 0; b < 4; b++) {
-    var row = vec2f(0.0); var drow = vec2f(0.0);
+    var row = vec2f(0.0); var drow = vec2f(0.0); var ddrow = vec2f(0.0);
     for (var a = 0; a < 4; a++) {
       let s = texel(vec2i(i) + vec2i(a - 1, b - 1));
-      row += wx[a] * s; drow += dwx[a] * s;
+      row += wx[a] * s; drow += dwx[a] * s; ddrow += ddwx[a] * s;
     }
     v += wy[b] * row; vx += wy[b] * drow; vy += dwy[b] * row;
+    vxx += wy[b] * ddrow; vxy += dwy[b] * drow; vyy += ddwy[b] * row;
   }
   vx /= DX; vy /= -DX;                 // per mm; texel y runs downwards
+  vxx /= DX * DX; vxy /= -DX * DX; vyy /= DX * DX;
   let xy = vec2f((g.x - NX * 0.5) * DX, (NY * 0.5 - g.y) * DX);
   let f_ = surf(xy, v, vx, vy);
   let P = vec3f(xy, f_.z);
@@ -447,6 +406,15 @@ fn shadeFluid(g: vec2f, V: vec3f) -> vec3f {
   if (ndv < 0.04) { N = normalize(N + V * (0.04 - ndv)); }   // grazing: keep a valid reflection
   let NV = max(dot(N, V), 0.04);
   let R = reflect(-V, N);
+  // how far the reflected ray turns from this pixel to the next, from the surface a footprint away (stepping towards the
+  // thicker side, so as not to leave the fluid): the room is filtered to that, so ripples and small drops do not sparkle
+  let foot = BLUR * length(u.eye.xyz - P) * 2.0 * length(u.up.xyz) * u.res.w;
+  let ex = select(-foot, foot, vx.x >= 0.0); let ey = select(-foot, foot, vy.x >= 0.0);
+  let fx = surf(xy + vec2f(ex, 0.0), v + vx * ex, vx + vxx * ex, vy + vxy * ex);
+  let fy = surf(xy + vec2f(0.0, ey), v + vy * ey, vx + vxy * ey, vy + vyy * ey);
+  let Rx = reflect(-V, normalize(vec3f(-fx.dx, -fx.dy, 1.0)));
+  let Ry = reflect(-V, normalize(vec3f(-fy.dx, -fy.dy, 1.0)));
+  let sky = textureSampleGrad(roomTex, roomSmp, R, Rx - R, Ry - R).rgb;
   let h = f_.z + H0;                   // thickness for the light through thin films and rims
 
   // ambient occlusion between spikes
@@ -457,7 +425,7 @@ fn shadeFluid(g: vec2f, V: vec3f) -> vec3f {
   let ao = (1.0 - 0.75 * occ1) * (1.0 - 0.5 * occ2);
 
   let F = min(fresnel(NV, 0.04), 0.6);
-  let spec = traceEnv(P, R, N) * F * mix(1.0, ao, 0.35);
+  let spec = traceEnv(P, R, N, sky) * F * mix(1.0, ao, 0.35);
 
   // body: nearly black, a whisper of brown from bounce light
   var col = vec3f(0.0036, 0.0028, 0.0024) * (0.4 + 0.6 * ao) + spec;
@@ -474,12 +442,8 @@ fn shadeFluid(g: vec2f, V: vec3f) -> vec3f {
 // px is the pixel footprint in mm; material boundaries are filtered and each silhouette gets partial coverage.
 const POLE_Z = ${POLE_Z.toFixed(2)}; const RING_IN = ${RING_IN.toFixed(2)}; const RING_OUT = ${RING_OUT.toFixed(2)};
 const CORE_R = ${(2.7 * SCALE).toFixed(3)}; const S = ${SCALE.toFixed(5)};
-// cheap room for the metal behind the panel: the same overhead box and right strip, without their rectangles
-fn envMetal(d: vec3f) -> vec3f {
-  let a = max(dot(d, vec3f(-0.12, 0.83, 0.54)), 0.0); let b = max(dot(d, vec3f(0.82, 0.08, 0.56)), 0.0);
-  let a4 = a * a * a * a; let b4 = b * b * b * b; let b16 = b4 * b4 * b4 * b4;
-  return vec3f(0.07, 0.062, 0.055) + vec3f(0.08) * max(d.y, 0.0) + vec3f(2.2, 2.15, 2.1) * a4 * a4 * a4 + vec3f(1.6, 1.68, 1.8) * b16;
-}
+// the room as the metal behind the panel shows it: rough
+fn envMetal(d: vec3f) -> vec3f { return room(d, 4.0) * 0.5; }
 fn curAt(id: vec2f) -> f32 { return currents[(${ROWS - 1} - i32(id.y)) * ${COLS} + i32(id.x)]; }
 fn aaStep(edge: f32, x: f32, px: f32) -> f32 { return clamp((x - edge) / px + 0.5, 0.0, 1.0); }
 fn capFace(q: vec2f, rd: vec3f, cur: f32, px: f32) -> vec3f {
@@ -577,9 +541,9 @@ fn aluminium(P: vec3f, N: vec3f, V: vec3f, px: f32) -> vec3f {
     let n2 = normalize(N + B * a);
     let R = reflect(-V, n2);
     // rotate a little along the bar so the lengthwise falloff stays soft
-    sum += env(R, 0.28) * (1.0 - abs(f32(k)) * 0.2);
+    sum += room(R, 4.5) * (1.0 - abs(f32(k)) * 0.2);
   }
-  sum /= 4.6;
+  sum /= 5.2;
   let base = vec3f(0.79, 0.795, 0.81);
   // broad studio gradient across the face
   let grad = 0.30 + 0.09 * sin(P.x * 0.017 + P.y * 0.009 + 0.7) + 0.06 * (P.y / H);
@@ -608,7 +572,7 @@ fn backdrop(ro: vec3f, rd: vec3f) -> vec3f {
   var t = 1e9; var table = false;
   if (rd.z < -1e-4) { t = (zwall - ro.z) / rd.z; }
   if (rd.y < -1e-4) { let tt = (ytab - ro.y) / rd.y; if (tt > 0.0 && tt < t) { t = tt; table = true; } }
-  if (t > 1e8) { return env(rd, 0.6); }
+  if (t > 1e8) { return room(rd, 5.0); }
   let P = ro + rd * t;
   let hw = W * 0.5 + 11.5;
   var c: vec3f;
@@ -645,12 +609,8 @@ fn throughGlass(col: vec3f, ro: vec3f, rd: vec3f) -> vec3f {
   c += vec3f(0.05, 0.09, 0.07) * exp(-edge / 0.45) * 0.6;
   let R = vec3f(rd.x, rd.y, -rd.z);
   let F = fresnel(-rd.z, 0.04);
-  // faint reflections: a softbox upper left, a narrow strip right
-  var refl = 0.55 * panelLight(R, vec3f(-0.36, 0.20, 0.90), vec2f(0.17, 0.11), 0.05);
-  refl *= 0.45 + 0.55 * smoothstep(-40.0, 70.0, p.y);
-  refl += 0.22 * panelLight(R, vec3f(0.34, 0.02, 0.93), vec2f(0.018, 0.5), 0.03);
-  refl += 0.25 * smoothstep(0.0, 0.6, R.y);
-  c += vec3f(0.95, 0.97, 1.0) * (refl * 0.09 + F * 0.05);
+  // the room, faintly
+  c += room(R, 2.0) * (0.008 + F * 0.05);
   return c;
 }
 

@@ -120,6 +120,19 @@ slightly plumper.
 * The cubic B-spline of (s, L) is lifted into a rounded meniscus, rounded off (radius 1.8 mm) where it meets the side walls,
   floor and ceiling, and flattened softly onto the front glass.
 
+## The room (`src/render/room.js`; what the glossy surfaces mirror)
+A quiet living room around the clock, all procedural: a box (walls, floor, ceiling, in metres from the clock) with a tall
+window and sheer curtain in the facing wall, to the viewer's left, a narrow window in the left wall, a light cove in the
+ceiling, a warm floor lamp on the right, and a sofa, picture, doorway, rug, boards, shelves and cabinet, softly drawn.
+The main light is from above and the left, as the shadows on the back panel have it.
+- **Built once per device** into an rgba16float cube map, 256 texels a face, 7 levels; each level is the one above under a
+  Gaussian of about half a texel, taken in direction space, so faces do not show seams.
+- **Fluid**: one `textureSampleGrad` (trilinear, anisotropy 4). The gradients are how far the reflected ray turns across
+  `BLUR` = 0.5 pixel footprints, from the normal of the surface that far along x and along y (second derivatives of the
+  spline, so no neighbouring pixels are needed). Tight curvature (ripples, small drops) reads a coarse level: no sparkle.
+- **Others**, at a fixed level: the neighbour's second bounce in the tank (3), the front glass, faintly (2), the metal
+  behind the panel (4), the frame (4.5, seven samples across the brushing), the open backdrop (5).
+
 ## Module contracts
 `src/config.js` constants above + physical params object `PARAMS` (mutable, plain numbers).
 

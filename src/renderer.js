@@ -14,6 +14,7 @@
 // dist is from the panel centre in mm (omitted/0 = fit the frame); optional target [x,y,z] moves the orbit centre.
 import { NX, NY, DX, W, H, DEPTH, NMAG } from './config.js';
 import { shapeWGSL, cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL, presentWGSL, fieldWGSL, FIELD_PX } from './render/shaders.js';
+import { createRoom } from './render/room.js';
 
 export const DEFAULT_FOV = 26 * Math.PI / 180;
 const MAX_SUB = 4, CELLS = (NX + 1) * (NY + 1);
@@ -71,6 +72,8 @@ function frameMesh() {
 }
 
 export async function createRenderer(device, canvas, format) {
+  const roomMade = createRoom(device);      // (compiles beside the rest)
+  roomMade.catch(() => {});                 // (its failure is reported where it is awaited)
   const module = code => device.createShaderModule({ code });
   const [cullM, geomM, blurM, shadeM, postM, fieldM, presentM] = [cullWGSL, geomWGSL, blurWGSL, shadeWGSL, postWGSL, fieldWGSL, presentWGSL].map(module);
   const shapeM = shapeWGSL.map(module);
@@ -142,6 +145,8 @@ export async function createRenderer(device, canvas, format) {
   const fieldTex = tex(Math.round(W * FIELD_PX), Math.round(H * FIELD_PX), 'rgba16float', T.TEXTURE_BINDING | T.RENDER_ATTACHMENT);
   const fieldBGs = new WeakMap();
   let fieldKey = '', fieldAge = 9;
+
+  const room = await roomMade;
 
   // one index buffer per subdivision level of a cell
   const grids = [];
@@ -270,7 +275,7 @@ export async function createRenderer(device, canvas, format) {
       let shadeBG = shadeBGs.get(targets);
       // zb3 is the widest blur, used for large soft occlusion
       if (!shadeBG) shadeBGs.set(targets, shadeBG = bind(shadeP.getBindGroupLayout(0),
-        [{ buffer: ubuf }, targets.g, targets.d, shape, null, null, zmap, zb1, zb3, lin, { buffer: curBuf }, fieldTex]));
+        [{ buffer: ubuf }, targets.g, targets.d, shape, room.view, room.sampler, zmap, zb1, zb3, lin, { buffer: curBuf }, fieldTex]));
       args.set([grids[1].count, 0, 0, 0, 0, grids[sub].count, 0, 0, 0, 0]);
       device.queue.writeBuffer(argBuf, 0, args);
       let c = encoder.beginComputePass();
@@ -334,7 +339,7 @@ export async function createRenderer(device, canvas, format) {
     defaultCamera(aspect) {
       return { yaw: 0, pitch: 0.06, fov: DEFAULT_FOV, dist: fitDistance(aspect ?? (width || canvas.width) / (height || canvas.height), DEFAULT_FOV) };
     },
-    destroy() { destroyTargets(); for (const t of [fieldTex, zmap, zb1, zb2, zb3, shapeA, shapeB, shape]) t.destroy(); for (const b of [ubuf, curBuf, postBuf, presentBuf, allBuf, visBuf, argBuf, fbuf, ...grids.slice(1).map(g => g.buffer)]) b.destroy(); },
+    destroy() { destroyTargets(); for (const t of [room.texture, fieldTex, zmap, zb1, zb2, zb3, shapeA, shapeB, shape]) t.destroy(); for (const b of [ubuf, curBuf, postBuf, presentBuf, allBuf, visBuf, argBuf, fbuf, ...grids.slice(1).map(g => g.buffer)]) b.destroy(); },
   };
   return api;
 }
