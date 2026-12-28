@@ -295,9 +295,11 @@ driven as the default). A bar is 13 x 5 mm on the 14 mm pitch: 1 mm from its nei
   breaks apart), hops are 1.15 times longer, lone cells are tried up to 6 times. The colon is two slugs.
 * barV only: hops are 1.25 times longer (for the thick looks).
 * Changing the shape under a shown time starts the draw learning and the retries afresh.
+* Leftover drops (`tidy`, 12 mm^3; 3 on a side wall): once nothing is being fetched, any unlit cell above the pool rows
+  with that much is seen to, three times at most. Off the end of a stroke: both coils on, the drop's lets go first. Across
+  the 9 mm gap: the stroke's coil is turned up for 1.8 s. Next to no stroke: walked down, as for the default pole.
 * Lone cells can end with up to 4 times their share (no neighbour to level with). barH takes 25..60 s to form from the
-  pool (default 7..15 s), barV 10..30 s. barH can leave a drop or two of a few mm^3 on the side wall; a larger one there
-  is swept up however close it is to a stroke.
+  pool (default 7..15 s), barV 10..30 s. A drop too small to show in the cell volumes can stay.
 
 ## Settings (`src/settings.js`)
 The panel has few controls: Look; Fluid: magnetism, surface tension, thickness; Movement: speed, slug length, blob size;

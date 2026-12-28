@@ -258,6 +258,7 @@
       missing: lit.filter(i => v[i] < 0.4 * V).map(name),
       thin: lit.filter(i => v[i] >= 0.4 * V && v[i] < 0.6 * V).map(name),
       strays: strays.length, strayVolume: strays.reduce((s, k) => s + k.vol, 0),
+      drops: strays.map(k => ({ x: +k.x.toFixed(1), y: +k.y.toFixed(1), vol: Math.round(k.vol) })),
       blobMin: vols[0] ?? 0, blobMed: vols[vols.length >> 1] ?? 0, blobMax: vols.at(-1) ?? 0,
       roughness: ripple(h, NX, NY), volume: st.volume, maxH: st.maxH, nan: st.nan,
     };

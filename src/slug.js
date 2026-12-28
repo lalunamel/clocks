@@ -39,13 +39,15 @@ const ALONG = {
 //   slow  : hop time, in proportion.  tries, short: repairs (maxTries, shortFraction); a lone cell has no stroke to feed it
 //   weakGain: draws of a fluid weaker than the clock's own (dotsBelow) are asked with this much more current
 //   span  : coils holding a slug, whatever the Slug length asks: a longer train breaks apart on the way up
+//   tidy  : mm^3 on an unlit cell that counts as a leftover drop (the default pole's own stray rules let these stand: a
+//           bar leaves them beyond the 9 mm gap, where no stroke reaches, or off the end of one)
 //   draw  : DRAW of its own. A bar's face is 0.4 of the default's, so at the same current it lifts far less from the pool
 //           (dev/draw.sh's method, hopping the draw up to row 6; barH's in the full tank). Hops between rows need no more
 //           current than the default's (the app cuts every coil off at 1.3).
 const DRIVE = {
-  barH: { along: 'row', weakGain: 1.3, span: 2, beside: true, shy: 0.4, slow: 1.15, tries: 6, short: 0.5, fallFrom: 1, fallBy: 1.4, draw: [[0, 0.25, 1],
+  barH: { along: 'row', tidy: 12, weakGain: 1.3, span: 2, beside: true, shy: 0.4, slow: 1.15, tries: 6, short: 0.5, fallFrom: 1, fallBy: 1.4, draw: [[0, 0.25, 1],
     [220, 0.27, 1.05], [420, 0.31, 1.3], [520, 0.35, 1.3], [740, 0.4, 1.3], [900, 0.5, 1.3], [975, 0.6, 1.3], [1060, 0.9, 1.3]] },
-  barV: { along: 'column', weakGain: 1.3, slow: 1.25, draw: [[0, 0.16, 0.85], [360, 0.18, 0.9], [480, 0.2, 0.9], [580, 0.22, 0.9], [650, 0.22, 1.1],
+  barV: { along: 'column', tidy: 12, weakGain: 1.3, slow: 1.25, draw: [[0, 0.16, 0.85], [360, 0.18, 0.9], [480, 0.2, 0.9], [580, 0.22, 0.9], [650, 0.22, 1.1],
     [800, 0.25, 1.4], [1000, 0.35, 1.4], [1100, 0.4, 1.4], [1380, 0.6, 1.4]] },
 };
 
@@ -420,7 +422,7 @@ export function createSlugClock(opts = {}) {
     for (let c = POOLSIDE * COLS; c < BOTTOM * COLS; c++) {
       // (right under a stroke the cell volumes cannot tell a remnant from the stroke's own overhang; further from the pool
       // than the row next to it, a trace is left to the stray rule)
-      const min = NB4[c].some(n => target.has(n)) ? 0.6 * V : rowOf(c) < BOTTOM - 1 && DEPTH <= 14 ? o.strayFraction * V : o.dropVolume;
+      const min = joined(c).some(n => target.has(n)) ? 0.6 * V : rowOf(c) < BOTTOM - 1 && DEPTH <= 14 ? drive().tidy ?? o.strayFraction * V : o.dropVolume;
       if (v[c] < min || target.has(c) || held.has(c) || busy(c)) { lowSince[c] = -1; continue; }
       if (lowSince[c] < 0) lowSince[c] = now;
       if (now - lowSince[c] < o.lowAge || now < lowNext[c] || lowTried[c] >= o.lowTries) continue;
@@ -488,13 +490,28 @@ export function createSlugClock(opts = {}) {
       }
       if (list.length) { lists.push(list); rounds++; }
     }
-    const stray = [];
+    // (bars: leftover drops are seen to once nothing is being fetched or let go, so that filling is not held up)
+    const stray = [], { tidy } = drive(), fetching = lists.length > 0;
     for (let i = 0; i < POOLSIDE * COLS; i++) {
+      if (tidy) {
+        // (on the side walls a drop sits half beyond the cell, and little of it shows)
+        const least = colOf(i) === 0 || colOf(i) === COLS - 1 ? o.dropVolume : tidy * SCALE * SCALE;
+        if (fetching || target.has(i) || v[i] < least || tries[i] >= o.maxTries) continue;
+        tries[i]++; stats.repairs.total++; stats.repairs.sweep++;
+        // (off the end of a stroke: its coil and the stroke's together make one body of the two, and it lets go first,
+        // which does no harm if this was the stroke's own overhang)
+        const home = joined(i).find(n => target.has(n));
+        // (across the gap the stroke's coil is turned up to fetch it; the stroke below first, as gravity has it)
+        const over = [i + COLS, i - COLS, ...NB4[i]].find(n => target.has(n) && NB4[i].includes(n));
+        if (home === undefined && over !== undefined) taps.push({ c: over, t: 1.8, I: o.carryCurrent });
+        else if (home === undefined) stray.push(i);
+        // (longer at each try; gently on the drop, so as not to drag the stroke's own fluid out to it)
+        else taps.push({ c: i, t: 0.6 * tries[i], I: 0.55 }, { c: home, t: 1 + 0.6 * tries[i], I: 1 });
+        continue;
+      }
       // (next to a stroke the cell volumes cannot tell a drop from the stroke's own overhang)
       const near = NB4[i].some(n => target.has(n) || NB4[n].some(m => target.has(m)));
-      // (a drop left on the wall by a climb beside the digit is no part of any stroke, however near)
-      const wall = drive().beside && (colOf(i) === 0 || colOf(i) === COLS - 1);
-      if (target.has(i) || v[i] < (near && !wall ? o.strayFraction * V : o.remnantVolume) || tries[i] >= o.maxTries) continue;
+      if (target.has(i) || v[i] < (near ? o.strayFraction * V : o.remnantVolume) || tries[i] >= o.maxTries) continue;
       // (fluid overhanging from a lit neighbour belongs to it)
       if (NB4[i].some(n => target.has(n)) && v[i] < 0.6 * V) continue;
       stray.push(i); tries[i]++; stats.repairs.total++; stats.repairs.sweep++;
