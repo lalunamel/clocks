@@ -593,7 +593,7 @@ fn h_(p: vec2i) -> f32 { return textureLoad(S, cl(p), 0).x; }
   r[g.x] = vec4f(pot, slf, kin, 0.0)*u.dx*u.dx;
 }`;
 
-// ---------------- face accelerations, SPD smoothing S = W G W ----------------
+// ---------------- wet faces ----------------
 // Face weight of the smoother. The sqrt(deepH/h) factor is the finite-depth correction of the wave speed (a deep column does
 // not move as a whole: omega^2 ~ k tanh(kh), not h k^2), which also bounds the stiffness. Statics do not depend on it.
 // Thin tanks press the fluid flat on the front glass, where the penalty is stiffer than a substep can follow (Courant number
@@ -603,38 +603,27 @@ const wet = `fn wetw(a: f32, b: f32) -> f32 { let m = max(a, b) - u.hstar; var w
   w /= 1.0 + 0.5*u.glassA*1.0e6*e*min(max(m, 0.0), u.deepH)*u.dt*u.dt/(u.rho*u.dx*u.dx);` : ''}
   return w; }`;
 
-export const accel = `${U}${clampFn}${sparse(4)}${wet}
-@group(0) @binding(1) var S: texture_2d<f32>;
-@group(0) @binding(2) var P: texture_2d<f32>;
-@group(0) @binding(3) var o: texture_storage_2d<rg32float,write>;
-${SPARSE_MAIN} let e = cl(p+vec2i(1,0)); let s = cl(p+vec2i(0,1));
-  let h = textureLoad(S,p,0).x; let P0 = textureLoad(P,p,0).x;
-  let ax = -(textureLoad(P,e,0).x - P0)/(u.dx*u.rho) * wetw(h, textureLoad(S,e,0).x);
-  let ay = -(textureLoad(P,s,0).x - P0)/(u.dx*u.rho) * wetw(h, textureLoad(S,s,0).x);
-  textureStore(o, p, vec4f(ax, ay, 0.0, 0.0));
-}`;
-
+// ---------------- momentum: face accelerations, their smoothing S = W G W, the velocity update ----------------
+// One pass: none of the three needs a neighbour's result of the next. h and p are loaded once for the tile and the cells
+// around it that the smoother reaches; the accelerations of the 2 cells around the tile are worked out again here (less
+// than passing them on in textures costs, with the dispatches and barriers: SPEC.md, "The substep").
 // Smoother S: binomial [1 4 6 4 1]/16 per axis (transfer cos^4(k dx/2): 0.8 at 10 cells, 0.73 at 8, zero at the grid scale)
 // plus a floor EPS that keeps S positive definite, so that no pressure mode is ever frozen. Statics do not depend on S.
 // The floor also sets how fast the 2-3 cell modes are. At 0.03 they were fast enough to be pumped by the self-field, which
 // is re-evaluated only every few substeps, and moving fluid came out dotted (dev/ripple.sh: 350 um rms, now 5).
 export const EPS = 0.005;
-export const blur = (dir, eps = EPS) => `${sparse(3)}
-@group(0) @binding(0) var S: texture_2d<f32>;
-@group(0) @binding(1) var o: texture_storage_2d<rg32float,write>;
-${dir === 'y' ? '@group(0) @binding(2) var R: texture_2d<f32>;' : ''}
-fn at(p: vec2i) -> vec2f { return textureLoad(S, clamp(p, vec2i(0), vec2i(textureDimensions(S)) - 1), 0).xy; }
-${SPARSE_MAIN}
-  let d = vec2i(${dir === 'x' ? '1, 0' : '0, 1'});
-  var s = (6.0*at(p) + 4.0*(at(p+d) + at(p-d)) + at(p+2*d) + at(p-2*d))/16.0;
-  ${dir === 'y' ? `s += textureLoad(R, p, 0).xy*${eps};` : ''}
-  textureStore(o, p, vec4f(s, 0.0, 0.0));
-}`;
-
-export const velocity = `${U}${clampFn}${sparse(4)}${wet}
+// eps: the floor; null = no smoothing at all (the demos page)
+export const momentum = (eps = EPS) => `${U}${clampFn}${sparse(4)}${wet}
 @group(0) @binding(1) var S: texture_2d<f32>;
-@group(0) @binding(2) var A: texture_2d<f32>;
+@group(0) @binding(2) var P: texture_2d<f32>;
 @group(0) @binding(3) var o: texture_storage_2d<rgba32float,write>;
+@group(0) @binding(5) var<storage,read> active_: array<u32>;
+// In a tile that is not simulated the pressure is out of date (or was never written): no acceleration is taken from there.
+fn live(q: vec2i) -> bool { return active_[u32(q.y/8)*${TX}u + u32(q.x/8)] != 0u; }
+var<workgroup> hw: array<f32, 169>;     // h and p: the tile, 2 cells before it and 3 after, each way
+var<workgroup> pw: array<f32, 169>;
+var<workgroup> aw: array<vec2f, 144>;   // accelerations: the tile and 2 cells around it
+var<workgroup> xw: array<vec2f, 96>;    // those smoothed along x: the tile's columns, 2 rows above and below
 // bilinear sample of component c of the state at array coordinate q
 fn smp(q: vec2f, c: u32) -> f32 {
   let i = vec2i(floor(q)); let t = q - floor(q);
@@ -642,10 +631,33 @@ fn smp(q: vec2f, c: u32) -> f32 {
   let d = textureLoad(S, cl(i+vec2i(0,1)), 0)[c]; let e = textureLoad(S, cl(i+vec2i(1,1)), 0)[c];
   return mix(mix(a,b,t.x), mix(d,e,t.x), t.y);
 }
-${SPARSE_MAIN}
+@compute @workgroup_size(8,8) fn main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_id) lid: vec3u, @builtin(local_invocation_index) li: u32) {
+  let p = cellOf(wid, lid);
+  let org = p - vec2i(lid.xy) - 2;
+  for (var k = li; k < 169u; k += 64u) {
+    let q = cl(org + vec2i(i32(k % 13u), i32(k / 13u)));
+    hw[k] = textureLoad(S, q, 0).x; pw[k] = textureLoad(P, q, 0).x;
+  }
+  workgroupBarrier();
+  for (var k = li; k < 144u; k += 64u) {
+    let q = cl(org + vec2i(i32(k % 12u), i32(k / 12u))); let j = q - org; let i = j.y*13 + j.x;    // (beyond a wall: the wall's cell)
+    let e = select(i, i + 1, q.x < i32(u.nx) - 1); let s = select(i, i + 13, q.y < i32(u.ny) - 1);
+    let h = hw[i]; let P0 = pw[i];
+    let ax = -(pw[e] - P0)/(u.dx*u.rho) * wetw(h, hw[e]);
+    let ay = -(pw[s] - P0)/(u.dx*u.rho) * wetw(h, hw[s]);
+    aw[k] = select(vec2f(0.0), vec2f(ax, ay), live(q));
+  }
+  workgroupBarrier();
+${eps === null ? `  let a = aw[(lid.y + 2u)*12u + lid.x + 2u];` : `  for (var k = li; k < 96u; k += 64u) {
+    let i = (k / 8u)*12u + k % 8u + 2u;
+    let x = (6.0*aw[i] + 4.0*(aw[i+1u] + aw[i-1u]) + aw[i+2u] + aw[i-2u])/16.0;
+    xw[k] = select(vec2f(0.0), x, live(cl(org + vec2i(i32(k % 8u) + 2, i32(k / 8u)))));
+  }
+  workgroupBarrier();
+  let i = (lid.y + 2u)*8u + lid.x;
+  let a = (6.0*xw[i] + 4.0*(xw[i+8u] + xw[i-8u]) + xw[i+16u] + xw[i-16u])/16.0 + aw[(lid.y + 2u)*12u + lid.x + 2u]*${eps};`}
   let c = textureLoad(S, p, 0); let E = textureLoad(S, cl(p+vec2i(1,0)),0); let So = textureLoad(S, cl(p+vec2i(0,1)),0);
   let W = textureLoad(S, cl(p+vec2i(-1,0)),0); let N = textureLoad(S, cl(p+vec2i(0,-1)),0);
-  let a = textureLoad(A, p, 0);
   var out = vec2f(0.0);
   for (var k = 0u; k < 2u; k++) {
     let nb = select(So.x, E.x, k == 0u);

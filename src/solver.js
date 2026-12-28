@@ -24,7 +24,6 @@ export async function createSolver(device, opts = {}) {
   const farOn = () => FEEDBACK ? FEEDBACK === 'far' : !!PARAMS.farField;
   let farUsed = false;
   const P = tex(NX, NY, 'r32float', 'P');
-  const A = [0, 1, 2].map(k => tex(NX, NY, 'rg32float', 'A' + k));
   const Pc = tex(NX, NY, 'rgba32float', 'Pc'), Mc = tex(NX, NY, 'rgba32float', 'Mc');
   const out = tex(NX, NY, 'rgba16float', 'state');
   const ubo = buf(W.UNIFORMS.length * 4, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
@@ -65,12 +64,11 @@ export async function createSolver(device, opts = {}) {
   const walls = c => opts.mirror ? c.replace(/if \(all\(q >= vec2i\(0\)\) && all\(q < n\)\) (\{[^}]*?textureLoad\(\w+, )q,/g, '$1min(max(q, -1 - q), 2*n - 1 - q),') : c;
   const mk = async (code, label) => device.createComputePipelineAsync({ label, layout: 'auto', compute: { module: device.createShaderModule({ code: walls(code), label }), entryPoint: 'main' } });
   const code = { fieldCoarse: W.fieldCoarse, fieldCoarseOther: W.fieldCoarseOther, fieldCoarseRect: W.fieldCoarseRect, fieldCoefSigned: W.fieldCoefSigned, fieldCoef: W.fieldCoef, fieldFull: W.fieldFull, classify: W.classify, argsReset: W.argsReset,
-    compact: W.compact, retire: W.retire, stir: W.stir, latch: W.latch, keepGroups: W.keepGroups, fpass: W.fpass, down: W.down, selfField: W.selfField, midField: W.midField, bandField: W.bandField, compactCoarse: W.compactCoarse, pressure: floor ? W.pressureWet(floor) : W.pressure, accel: W.accel,
-    blurX: W.blur('x'), blurY: W.blur('y'), velocity: W.velocity, flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: floor ? W.energyWet(floor) : W.energy };
+    compact: W.compact, retire: W.retire, stir: W.stir, latch: W.latch, keepGroups: W.keepGroups, fpass: W.fpass, down: W.down, selfField: W.selfField, midField: W.midField, bandField: W.bandField, compactCoarse: W.compactCoarse, pressure: floor ? W.pressureWet(floor) : W.pressure, momentum: W.momentum(), flux: W.flux, output: W.output, volumes: W.volumes, stats: W.stats, energy: floor ? W.energyWet(floor) : W.energy };
   [1, 2, 3, 4, 5, 6].forEach(l => code['collapse' + l] = W.collapse(W.FARW[l - 1], l < 6));
   [1, 2, 3, 4, 5].forEach(l => code['band' + l] = W.collapse(W.BAND.w[l - 1], l < 5));
-  // for the demos page: the smoother with the floor it used to have (moving fluid came out dotted with it)
-  if (opts.demo) code.blurYfloor = W.blur('y', 0.03);
+  // for the demos page: the smoother with the floor it used to have (moving fluid came out dotted with it), and none
+  if (opts.demo) Object.assign(code, { momentumFloor: W.momentum(0.03), momentumRaw: W.momentum(null) });
   Object.assign(code, { midFieldFar: W.midFieldFar, farCorr: W.farCorr, selfFieldE: W.selfFieldE });
   // opts.drops (the clock): small bodies off the pool are carried as free drops (drops.js)
   const free = opts.drops ? await createDrops(device, { S, Pc }) : null;
@@ -99,19 +97,14 @@ export async function createSolver(device, opts = {}) {
     band: [1, 2, 3, 4, 5].map(l => bg('band' + l, [D[l], Wb[l - 1], l < 5 ? Wb[l] : null])),
     compactCoarse: bg('compactCoarse', [prevB, clistB, argB]),
     pressure: two(i => bg('pressure', [U, S[i], Lf, Pc, P, listB])),
-    accel: two(i => bg('accel', [U, S[i], P, A[0], listB])),
-    blurX: bg('blurX', [A[0], A[1], null, listB]), blurY: bg('blurY', [A[1], A[2], A[0], listB]),
-    velocity: two(i => bg('velocity', [U, S[i], A[2], S[1 - i], listB])),
+    momentum: two(i => bg('momentum', [U, S[i], P, S[1 - i], listB, prevB])),
     flux: two(i => bg('flux', [U, S[i], S[1 - i], listB, prevB])),
     output: two(i => bg('output', [U, S[i], Mc, cB, out, ...(opts.drops ? [dropsB.dropB, dropsB.nearB, dropsB.patchB] : [])])),
     volumes: two(i => bg('volumes', [U, S[i], volB])),
     stats: two(i => bg('stats', [U, S[i], statB])),
     energy: two(i => bg('energy', [U, S[i], Lf, Pc, prevB, enB])),
   };
-  if (opts.demo) {
-    G.blurYfloor = bg('blurYfloor', [A[1], A[2], A[0], listB]);
-    G.velocityRaw = two(i => bg('velocity', [U, S[i], A[0], S[1 - i], listB]));      // the acceleration unsmoothed
-  }
+  if (opts.demo) for (const n of ['momentumFloor', 'momentumRaw']) G[n] = two(i => bg(n, [U, S[i], P, S[1 - i], listB, prevB]));
   const err = await device.popErrorScope(); if (err) throw new Error(err.message);
 
   // experiments (demos page); the defaults are the simulation as it is. smoother: 'normal' | 'floor' | 'off' (with opts.demo)
@@ -215,10 +208,9 @@ export async function createSolver(device, opts = {}) {
   const clearT = () => device.queue.writeTexture({ texture: Q }, zeroQ, { bytesPerRow: NX * 2 }, [NX / 2, NY / 2]);
   function substep(pass) {
     sparse(pass, 'pressure', G.pressure[cur]);
-    sparse(pass, 'accel', G.accel[cur]);
-    const raw = options.smoother === 'off' && G.velocityRaw;
-    if (!raw) { const y = options.smoother === 'floor' && G.blurYfloor ? 'blurYfloor' : 'blurY'; sparse(pass, 'blurX', G.blurX); sparse(pass, y, G[y]); }
-    sparse(pass, 'velocity', raw ? G.velocityRaw[cur] : G.velocity[cur]); cur ^= 1;
+    const other = options.smoother === 'off' ? 'momentumRaw' : options.smoother === 'floor' ? 'momentumFloor' : null;
+    const m = other && G[other] ? other : 'momentum';
+    sparse(pass, m, G[m][cur]); cur ^= 1;
     for (let k = 0; k < PARAMS.fluxSteps; k++) { sparse(pass, 'flux', G.flux[cur]); cur ^= 1; }
   }
 

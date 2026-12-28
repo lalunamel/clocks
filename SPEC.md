@@ -62,6 +62,16 @@ are; at 0.03 the self-field, re-evaluated only every few substeps, pumped them a
 physical lives below 4 cells). `dev/ripple.sh` measures it: high-passed height in moving slugs 350 um rms then, 5 um now.
 It changes only dynamics, so equilibria and volume are untouched.
 
+## The substep
+Three sparse passes over the active tiles: `pressure`, `momentum` (face accelerations, their smoothing, the velocity
+update) and `flux` (one more per extra `fluxSteps`). `momentum` was four passes with three textures between them: it
+loads h and p once for the tile and the 2 to 3 cells around it into workgroup memory and works the accelerations of those
+cells out again. In a tile that is not simulated no acceleration is taken (its pressure is out of date; the four passes
+read the accelerations it had when it was last simulated, and that is the only way the results differ: bit for bit the
+same with those cleared). A 60 Hz step takes 10 to 17 % less time on an M1 while everything moves (two solvers interleaved
+in one page), 4 to 7 % with the settled clock resting, 40 % on an RTX 4080 with WebGPU validation on. Merging velocity
+with flux, or pressure into the momentum pass, did not pay (nor did loading velocity's window into workgroup memory once the three passes before it were one).
+
 ## Cost of the self-field (M1, standard look at 20:08 settled, 1500 active tiles)
 It is evaluated every `selfEvery` = 7 substeps, twice a frame. Two things that change no result kept it from being the
 largest part of the step (a 60 Hz step went from 8.7 to 6.3 ms of GPU wall time):
