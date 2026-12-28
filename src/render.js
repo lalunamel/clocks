@@ -234,6 +234,10 @@ export function createRenderer(canvas) {
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, cache.buf);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
+      // Chrome clears a fresh canvas buffer at the first draw or clear, not at a blit: without this it would
+      // wipe the copied scene when the dials are drawn.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.clear(gl.COLOR_BUFFER_BIT);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, cache.fbo);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
       gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST);

@@ -27,7 +27,11 @@ try {
     see(true); await sleep(2500); see(false); await sleep(2500);
     const real = Date.now; Date.now = () => real() + 3600e3; await sleep(2500);
     on = false; Date.now = real;
-    return { still, moving, jump: +jump.toFixed(2), error: app.renderer.gl.getError() };
+    // a frame drawn in a later task must still have the wall around the dials
+    app.still(0); await sleep(200); app.still(1);
+    const wall = new Uint8Array(4), gl = app.renderer.gl;
+    gl.readPixels(20, 20, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, wall);
+    return { still, moving, wall: wall[0], jump: +jump.toFixed(2), error: app.renderer.gl.getError() };
   })()`;
   const out = execFileSync(process.execPath, [path.join(here, 'shot.mjs'), `http://localhost:${port}/?time=10:00:02`,
     '--until', 'window.app', '--eval', probe, '--out', path.join(here, '../out/smoke.png'), '--timeout', '60000']).toString();
@@ -38,6 +42,7 @@ try {
   if (r.still !== 0) failed = console.log(`FAIL: ${r.still} redraws while nothing moved`) ?? 1;
   if (r.moving < 60) failed = console.log(`FAIL: only ${r.moving} frames in 3 s of dancing`) ?? 1;
   if (r.jump > 8) failed = console.log(`FAIL: a hand jumped ${r.jump} degrees in one frame`) ?? 1;
+  if (r.wall < 180) failed = console.log(`FAIL: wall level ${r.wall} after a partial redraw`) ?? 1;
   console.log(failed ? 'smoke: FAILED' : 'smoke: ok');
 } finally { server.kill(); }
 process.exit(failed);
