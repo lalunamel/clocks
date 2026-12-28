@@ -1,0 +1,10 @@
+#!/bin/sh
+# Syntax, tests, and (if Chrome is installed) a headless draw of the page with no console errors.
+#   tools/check          everything
+#   tools/check --quick  without the browser
+set -e
+cd "$(dirname "$0")/.."
+for f in src/*.js tools/*.mjs tests/*.js; do node --check "$f"; done
+node --test tests/*.test.js
+[ "$1" = "--quick" ] && exit 0
+exec node tools/smoke.mjs
