@@ -298,8 +298,17 @@ driven as the default). A bar is 13 x 5 mm on the 14 mm pitch: 1 mm from its nei
 * Leftover drops (`tidy`, 12 mm^3; 3 on a side wall): once nothing is being fetched, any unlit cell above the pool rows
   with that much is seen to, three times at most. Off the end of a stroke: both coils on, the drop's lets go first. Across
   the 9 mm gap: the stroke's coil is turned up for 1.8 s. Next to no stroke: walked down, as for the default pole.
-* Lone cells can end with up to 4 times their share (no neighbour to level with). barH takes 25..60 s to form from the
-  pool (default 7..15 s), barV 10..30 s. A drop too small to show in the cell volumes can stay.
+* Over-full strokes and lone cells (`bleedJobs`): over 1.5 of its share, one gives fluid up, down to about 1.1. A slug
+  leaves from its end (barV: its bottom cell) for the pool, or into a stroke straight below (barV). Its own coil is held
+  near its usual current (0.6..1.25, lower the fuller it is) for one hop (barH two, along a path a magnet longer: the fluid
+  has to get that far before the neck parts), then cut to the trim. No stroke is turned down for it. A cell bleeds 2
+  times (barH) or 3 (barV) at most, and no bleed begins more than 20 s after the first.
+* A stroke or lone cell under 0.55 of its share as a whole gets more at its emptiest cell, once. barV retries a cell up to
+  5 times.
+* Neither is done with more drag than 30 1/s (honey): the parted fluid came to rest between magnets as droplets.
+* Over 14 times shown after an empty start, standard and smooth: 94..96 % of blobs end between 0.6 and 1.6 of their share
+  (lowest 0.4, highest 2.5), an occasional cell empty. All digits are there after 5..55 s; corrections go on for up to
+  about 45 s after a change. A drop too small to show in the cell volumes can stay.
 
 ## Settings (`src/settings.js`)
 The panel has few controls: Look; Fluid: magnetism, surface tension, thickness; Movement: speed, slug length, blob size;

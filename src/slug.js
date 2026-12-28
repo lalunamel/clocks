@@ -41,13 +41,15 @@ const ALONG = {
 //   span  : coils holding a slug, whatever the Slug length asks: a longer train breaks apart on the way up
 //   tidy  : mm^3 on an unlit cell that counts as a leftover drop (the default pole's own stray rules let these stand: a
 //           bar leaves them beyond the 9 mm gap, where no stroke reaches, or off the end of one)
+//   bleed : how an over-full stroke or lone cell gives fluid up (bleedJobs): at most `times`, its own coil held near
+//           `hold` while the two parts draw apart
 //   draw  : DRAW of its own. A bar's face is 0.4 of the default's, so at the same current it lifts far less from the pool
 //           (dev/draw.sh's method, hopping the draw up to row 6; barH's in the full tank). Hops between rows need no more
 //           current than the default's (the app cuts every coil off at 1.3).
 const DRIVE = {
-  barH: { along: 'row', tidy: 12, weakGain: 1.3, span: 2, beside: true, shy: 0.4, slow: 1.15, tries: 6, short: 0.5, fallFrom: 1, fallBy: 1.4, draw: [[0, 0.25, 1],
+  barH: { along: 'row', bleed: { times: 2, hold: 0.85 }, tidy: 12, weakGain: 1.3, span: 2, beside: true, shy: 0.4, slow: 1.15, tries: 6, short: 0.5, fallFrom: 1, fallBy: 1.4, draw: [[0, 0.25, 1],
     [220, 0.27, 1.05], [420, 0.31, 1.3], [520, 0.35, 1.3], [740, 0.4, 1.3], [900, 0.5, 1.3], [975, 0.6, 1.3], [1060, 0.9, 1.3]] },
-  barV: { along: 'column', tidy: 12, weakGain: 1.3, slow: 1.25, draw: [[0, 0.16, 0.85], [360, 0.18, 0.9], [480, 0.2, 0.9], [580, 0.22, 0.9], [650, 0.22, 1.1],
+  barV: { along: 'column', bleed: { times: 3, hold: 1 }, tries: 5, tidy: 12, weakGain: 1.3, slow: 1.25, draw: [[0, 0.16, 0.85], [360, 0.18, 0.9], [480, 0.2, 0.9], [580, 0.22, 0.9], [650, 0.22, 1.1],
     [800, 0.25, 1.4], [1000, 0.35, 1.4], [1100, 0.4, 1.4], [1380, 0.6, 1.4]] },
 };
 
@@ -116,7 +118,11 @@ export function createSlugClock(opts = {}) {
     level: 0.45, levelLow: 0.62, levelHigh: 1.2,   // coil trim that evens out the fluid along a stroke
     // how fast the coil trim follows (1/s) once the slugs are done; while they move it is 5
     restRate: 1,
-    settleTime: 1.0, trimFor: 6, dropVolume: 3 * SCALE * SCALE, tapCurrent: 0.07, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
+    settleTime: 1.0, trimFor: 6,
+    // bars: a stroke or lone cell over bleedOver of its share gives fluid up, down to about bleedTo (bleedJobs), no bleed
+    // beginning more than bleedFor s after the first; one under thinUnder gets more, once. Neither in a fluid with more drag
+    // than thickDrag (honey), where parted fluid comes to rest between magnets as droplets
+    bleedOver: 1.5, bleedTo: 1.1, bleedFor: 20, thinUnder: 0.55, thickDrag: 30, dropVolume: 3 * SCALE * SCALE, tapCurrent: 0.07, shortFraction: 0.4, strayFraction: 0.3, maxTries: 3,
     // fluid standing just above the pool (rows from POOLSIDE down): taken down after lowAge s, again after lowAgain s
     remnantVolume: 12 * SCALE * SCALE, lowAge: 1.5, lowAgain: 2.5, lowTries: 5,
     // a colon dot over this share of a magnet's fluid is evened out (see evenDots), in fluid weaker than dotsBelow (A/m,
@@ -128,13 +134,14 @@ export function createSlugClock(opts = {}) {
     ...opts,
   };
   const currents = new Float32Array(NMAG), want = new Float32Array(NMAG), trim = new Float32Array(NMAG);
-  const tries = new Uint8Array(NMAG);
+  const tries = new Uint8Array(NMAG), bled = new Uint8Array(NMAG);
   const lowSince = new Float64Array(NMAG).fill(-1), lowTried = new Uint8Array(NMAG), lowNext = new Float64Array(NMAG);
   let target = new Set(), held = new Set(), jobs = [], T = 0, hop = o.hopTime, now = 0, quietSince = 0, seen = null, taps = [];
   let landed = 0;               // when the last slug came to rest (repair taps do not count)
   let evened = 0;               // how often the colon has been evened out since the last change
   const drawn = new Set();      // pool columns drawn from, still to be tidied
-  let boxes = [], rounds = 0;
+  let boxes = [], rounds = 0, bledSince = Infinity;
+  const topped = new Set();     // bars: strokes already given more for being thin as a whole (once each, or they would see-saw)
   let gain = o.drawYield;       // mm^3 a draw brings up per mm^3 looked up in DRAW, learnt from the draws so far
   let shape = PARAMS.magShape;  // the pole shape gain was learnt with
   const drive = () => DRIVE[PARAMS.magShape] ?? { draw: DRAW };
@@ -350,7 +357,7 @@ export function createSlugClock(opts = {}) {
   function retarget(next, instant, clockFace) {
     target = next;
     boxes = groupsOf(next, clockFace);
-    tries.fill(0); lowTried.fill(0); evened = 0;
+    tries.fill(0); bled.fill(0); topped.clear(); bledSince = Infinity; lowTried.fill(0); evened = 0;
     state.repairing = false;
     rounds = 0;
     abort();
@@ -455,15 +462,58 @@ export function createSlugClock(opts = {}) {
     return true;
   }
 
+  // Bars: a stroke or lone cell holding well over its share gives some up. The coil off one end comes on while its own
+  // is turned down, the fluid divides between the two, and the part that left is carried down into the next lit cell below,
+  // or the pool. How much goes is set by the current it is held at meanwhile.
+  function bleedJobs(v) {
+    const V = o.volumePerBlob, row = drive().along === 'row', out = [], { times, hold: base } = drive().bleed;
+    if (now - bledSince > o.bleedFor || PARAMS.drag > o.thickDrag) return out;
+    for (const g of bodies()) {
+      const share = g.reduce((s, c) => s + v[c], 0) / g.length / V;
+      if (share <= o.bleedOver || g.some(c => bled[c] >= times)) continue;
+      const ends = row ? [[g.reduce((a, b) => colOf(a) < colOf(b) ? a : b), -1], [g.reduce((a, b) => colOf(a) > colOf(b) ? a : b), 1]]
+        : [[g.reduce((a, b) => rowOf(a) > rowOf(b) ? a : b), COLS]];
+      for (const [end, step] of ends) {
+        const n = end + step;
+        if (row && (colOf(end) + step < 0 || colOf(end) + step >= COLS)) continue;
+        if (target.has(n)) continue;
+        const path = [end, n];
+        // (a second step the same way puts a whole magnet between the two parts, so that they stay parted)
+        if (row && colOf(n) + step >= 0 && colOf(n) + step < COLS && !target.has(n + step)) path.push(n + step);
+        let clear = true;
+        while (rowOf(path[path.length - 1]) < BOTTOM) {
+          const next = path[path.length - 1] + COLS;
+          // (a column of a bar is one with what is below; along a row the way down must be free of strokes)
+          if (target.has(next)) { if (!row) path.push(next); else clear = false; break; }
+          path.push(next);
+        }
+        if (!clear) continue;
+        // the share that is to stay, and the current that about leaves it there
+        const keep = o.bleedTo / share, hold = Math.max(0.6, Math.min(1.25, base + 0.6 * (keep - 0.3)));
+        const down = rowOf(path[path.length - 1]) === BOTTOM;
+        out.push({ lift: false, drain: down, path, claim: new Set(g), dark: new Set(), keep: hold, parting: row ? 2 : 1, from: end, vol: (share - o.bleedTo) * g.length * V });
+        for (const c of g) bled[c]++;
+        bledSince = Math.min(bledSince, now);
+        stats.repairs.total++; stats.repairs.drain++;
+        break;
+      }
+    }
+    return out;
+  }
+
   // nothing moving: fetch what a stroke is short of, and clear away what lies where it should not
   function closedLoop(v) {
     if (now - quietSince < o.settleTime || evenDots(v)) return;
     const V = o.volumePerBlob, lists = [];
     for (const g of bodies()) {
-      const short = g.filter(c => v[c] < (drive().short ?? o.shortFraction) * V && tries[c] < (drive().tries ?? o.maxTries));
+      let short = g.filter(c => v[c] < (drive().short ?? o.shortFraction) * V && tries[c] < (drive().tries ?? o.maxTries));
       const total = g.reduce((s, c) => s + v[c] - V, 0);
+      // (bars: a stroke or lone cell thin as a whole gets more at its emptiest cell, and the trim is given no last word)
+      const bar = drive().along, thin = bar && PARAMS.drag <= o.thickDrag && !topped.has(g[0]) && total < (o.thinUnder - 1) * g.length * V;
+      if (thin) topped.add(g[0]);
+      if (thin && !short.length) short = g.slice().sort((a, b) => v[a] - v[b]).slice(0, 1).filter(c => tries[c] < (drive().tries ?? o.maxTries));
       // a short cell in a stroke with fluid to spare is left to the coil trim, unless that has had its chance
-      if (!short.length || (total > -0.5 * V && (now - quietSince < o.trimFor || short.every(c => v[c] > 0.25 * V)))) continue;
+      if (!short.length || (!thin && total > -0.5 * V && (now - quietSince < o.trimFor || (!bar && short.every(c => v[c] > 0.25 * V))))) continue;
       for (const c of short) { tries[c]++; stats.repairs.total++; stats.repairs.lift++; }
       stats.topUps += short.length;
       // (routes keep to the whole digit's columns, not just the stroke's)
@@ -476,7 +526,7 @@ export function createSlugClock(opts = {}) {
     let over = -(1 + o.maxExcess) * V * target.size;
     for (let i = 0; i < (BOTTOM - 1) * COLS; i++) over += v[i];      // (the row above the pool holds its own humps)
     const fat = c => target.has(c) && v[c] > o.fatDot * V && NB4[c].every(n => !target.has(n)) && rowOf(c) >= DIGIT_MID;
-    if ((over > 0 || [...target].some(fat)) && rounds < o.drainRounds && !taps.length) {
+    if (!drive().along && (over > 0 || [...target].some(fat)) && rounds < o.drainRounds && !taps.length) {
       const list = [];
       for (const g of [...boxes].sort((a, b) => b.reduce((s, c) => s + v[c] - V, 0) - a.reduce((s, c) => s + v[c] - V, 0))) {
         if ((over <= 0 || g.reduce((s, c) => s + v[c] - V, 0) < 0.5 * V) && !g.some(fat)) continue;
@@ -490,6 +540,7 @@ export function createSlugClock(opts = {}) {
       }
       if (list.length) { lists.push(list); rounds++; }
     }
+    if (drive().along && !lists.length && !taps.length) { const bleed = bleedJobs(v); if (bleed.length) lists.push(bleed); }
     // (bars: leftover drops are seen to once nothing is being fetched or let go, so that filling is not held up)
     const stray = [], { tidy } = drive(), fetching = lists.length > 0;
     for (let i = 0; i < POOLSIDE * COLS; i++) {
@@ -550,6 +601,8 @@ export function createSlugClock(opts = {}) {
     const out = new Set(), all = strokes(held);
     for (const j of jobs) {
       const i = Math.floor(T / hop - j.s0);
+      // (a bleeding slug goes down unshielded: turned down, the strokes beside it lose their own fluid)
+      if (j.keep !== undefined) continue;
       // (the hop before as well: the fluid trails the coils)
       for (let k = Math.max(0, i - 1); k <= i && k + 1 < j.path.length; k++) {
         const a = j.path[k], b = j.path[k + 1];
@@ -588,7 +641,8 @@ export function createSlugClock(opts = {}) {
     state.carriers.length = 0;
     const d = drive(), fallFrom = d.fallFrom ?? o.fallFrom, fallBy = d.fallBy ?? o.fallBy;
     const shy = d.shy ? passed() : null;
-    for (const c of held) put(c, shy?.has(c) ? d.shy : trimmed(c));
+    const giving = new Map(jobs.filter(j => j.keep !== undefined && T / hop - j.s0 >= 0 && T / hop - j.s0 < j.parting).map(j => [j.from, j.keep]));
+    for (const c of held) put(c, shy?.has(c) ? d.shy : giving.get(c) ?? trimmed(c));
     let live = 0;
     for (const j of jobs) {
       const n = j.path.length - 1, p = T / hop - j.s0, i = Math.floor(p), u = p - i;
@@ -626,12 +680,13 @@ export function createSlugClock(opts = {}) {
       // a longer slug: coils further back stay on, and the release happens at the last of them
       const back = (d.span ?? o.span) - 2, tailAt = back > 0 ? i - back : i;
       for (let k = Math.max(0, tailAt + 1); k < i; k++) if (rowOf(j.path[k]) < POOLSIDE) put(j.path[k], o.carryCurrent);
-      for (let k = 0; k < i; k++) if (j.claim.has(j.path[k])) put(j.path[k], trimmed(j.path[k]));
+      for (let k = 0; k < i; k++) if (j.claim.has(j.path[k])) put(j.path[k], i < (j.parting ?? 0) ? j.keep : trimmed(j.path[k]));
       put(next, j.drain && rowOf(next) >= POOLSIDE ? o.drainHeads[Math.max(0, 2 - BOTTOM + rowOf(next))] : j.lift && i === 0 ? j.first ?? o.carryCurrent : o.carryCurrent);
       // (on a single coil, the one behind is let go as soon as the step begins)
-      const off = back < 0 ? ease(u / 0.15) : ease((u - fallFrom) / (fallBy - fallFrom));
+      const off = j.keep !== undefined && i === 0 ? 1 : back < 0 ? ease(u / 0.15) : ease((u - fallFrom) / (fallBy - fallFrom));
       const tail = j.lift && i < 2 ? (i ? j.first : j.draw) ?? o.carryCurrent : o.carryCurrent;
-      const stays = j.claim.has(at) ? trimmed(at) : 0;
+      // (bleeding: the cell giving fluid up is held at the current latched for it while it divides)
+      const stays = j.claim.has(at) ? (i < (j.parting ?? 0) ? j.keep : trimmed(at)) : 0;
       if (back > 0) {
         put(at, Math.max(stays, rowOf(at) < POOLSIDE ? o.carryCurrent : tail * (1 - off)));
         if (tailAt >= 0 && rowOf(j.path[tailAt]) < POOLSIDE) put(j.path[tailAt], o.carryCurrent * (1 - off));
