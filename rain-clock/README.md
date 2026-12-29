@@ -11,6 +11,10 @@ A clock made by rain, two ways. Plain ES modules and WebGL2, no dependencies, no
 Controls: time, Now, Start again, Faster (4x). Nothing is saved. Address options: `?t=11:11&seed=3`.
 A full-window view reads best in a landscape window.
 
+## Inspiration
+An original idea, not a recreation: raindrops gathering on a plate, and rain spotting a page. The plate takes its merging,
+rounded strokes from the [ferrofluid clock](../ferrofluid-clock/).
+
 ## How it works
 **Plate** (`src/plate-sim.js`, on the CPU). Water is a set of round bodies. Rain adds drops at random; touching drops
 merge, conserving volume; heavy ones run down, wandering, leaving small drops and a damp film. Each stroke is a chain

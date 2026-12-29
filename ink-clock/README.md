@@ -8,6 +8,10 @@ One minute, from the first drops to the next time:
 
 ![cycle](shots/cycle.png)
 
+## Inspiration
+
+An original idea, not a recreation: ink dropped into water, where the slow blurring itself shows the minute passing.
+
 ## Run
 
 ```bash
