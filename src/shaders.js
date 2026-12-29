@@ -149,16 +149,13 @@ fn velocity(uv: vec2f) -> vec2f {
   var v = textureSampleLevel(vel, samp, uv, 0.0).xy;
   v += swirl(x * 34.0 + 3.0, p.time * 2.9) * (p.fine * 0.00045);
   if (p.steer > 0.0) {
+    // Hidden help: a slow flow along the strokes draws blots into filaments that follow the digit. It runs
+    // along the contours and never gathers ink: anything that pulls ink inward also copies it elsewhere.
     let f = textureSampleLevel(field, samp, uv, 0.0);
+    let ridge = smoothstep(0.7, 0.95, length(f.yz));   // nothing where two strokes are equally near
     let n = f.yz / max(length(f.yz), 1e-4);
-    // ink that strays outside a stroke drifts back; ink inside is left to the water
-    // only ink close by is drawn back; far off it is left alone, or it would be pulled into needles
-    let out = smoothstep(p.half * 0.8, p.half * 2.0, f.x) * (1.0 - smoothstep(p.half * 2.2, p.half * 4.0, f.x));
-    let pull = min(f.x - p.half * 0.8, 0.04) * 0.8 + 0.004;
-    v -= n * out * pull * p.steer;
-    // slow flow along the strokes draws blots into filaments
     let along = noise(x * 9.0 + vec2f(0.0, p.time * 0.08)) - 0.5;
-    v += vec2f(-n.y, n.x) * along * 0.022 * p.steer * (1.0 - out);
+    v += vec2f(-n.y, n.x) * along * 0.024 * p.steer * ridge * (1.0 - smoothstep(p.half, p.half * 2.0, f.x));
   }
   return v;
 }
