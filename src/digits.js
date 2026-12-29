@@ -28,7 +28,7 @@ const GLYPHS = [
 
 // Returns { segs: [[x0,y0,x1,y1]], half: stroke half width, strokes: [polyline] }
 export function layout(hh, mm, aspect) {
-  const stacked = aspect < 0.95, gap = 0.26, colon = 0.36;
+  const stacked = aspect < 0.95, gap = 0.30, colon = 0.52;
   const h = stacked ? Math.min(0.34, aspect * 0.84 / (2 * W + gap))
     : Math.min(0.50, aspect * 0.88 / (4 * W + 2 * gap + colon));
   const strokes = [];
