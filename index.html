@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ink clock</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #efebe1; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  nav { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 4px; padding: 5px;
+        border-radius: 999px; background: rgba(30,30,36,.55); backdrop-filter: blur(12px); transition: opacity .6s; white-space: nowrap; }
+  nav.idle { opacity: 0; pointer-events: none; }
+  button { border: 0; border-radius: 999px; padding: 7px 14px; background: transparent; color: #f4f1ea; font: 13px system-ui, sans-serif; cursor: pointer; }
+  button:hover, button:focus-visible { background: rgba(255,255,255,.16); }
+  #msg { position: fixed; inset: 0; display: grid; place-items: center; font: 15px system-ui, sans-serif; color: #333; padding: 24px; text-align: center; }
+  #msg:empty { display: none; }
+</style>
+</head>
+<body>
+<canvas id="tank"></canvas>
+<div id="msg"></div>
+<nav>
+  <button id="next" title="N">Next change</button>
+  <button id="speed" title="S">Live</button>
+  <button id="hours" title="H">24 h</button>
+  <button id="full" title="F">Full screen</button>
+</nav>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
