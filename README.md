@@ -13,7 +13,7 @@ node tools/serve.mjs 8190
 Open <http://localhost:8190> in a browser with WebGPU. No dependencies and no build step.
 
 Controls (they hide when the mouse rests): **Next change** (N) fast-forwards to the next time, **Live / 4× / 12×**
-(S), **12 h / 24 h** (H), **Full screen** (F). After running ahead, cycling back to Live rejoins the real time.
+(S), **12 h / 24 h** (H), **Full screen** (F). After running ahead, the middle button reads **Back to now**.
 
 `?t=10:07:50` starts at that time. `?manual` stops the clock for the check scripts.
 

@@ -102,17 +102,23 @@ start(wallClock());
 const nav = document.querySelector('nav');
 const button = id => document.getElementById(id);
 const SPEEDS = [1, 4, 12];
+const ahead = () => settings.speed === 1 && target - Date.now() > 3000 && !query.has('t');
 const label = () => {
-  button('speed').textContent = settings.speed === 1 ? 'Live' : `${settings.speed}× time`;
+  button('speed').textContent = settings.speed !== 1 ? `${settings.speed}× time` : ahead() ? 'Back to now' : 'Live';
   button('hours').textContent = settings.hour12 ? '12 h' : '24 h';
 };
 const actions = {
   next: () => { target = Math.max(target, startOf(cycleOf(target) + 1) + 9000); },
   speed: () => {
-    settings.speed = SPEEDS[(SPEEDS.indexOf(settings.speed) + 1) % SPEEDS.length];
-    // back to live after running ahead: rejoin the real time on a fresh tank
-    if (settings.speed === 1 && Math.abs(target - Date.now()) > 3000) restart(Date.now(), (inkIx + INKS.length - 1) % INKS.length);
-    save(); label();
+    // back to the real time after running ahead, on a fresh tank
+    const back = () => restart(Date.now(), (inkIx + INKS.length - 1) % INKS.length);
+    if (ahead()) back();
+    else {
+      settings.speed = SPEEDS[(SPEEDS.indexOf(settings.speed) + 1) % SPEEDS.length];
+      if (settings.speed === 1 && Math.abs(target - Date.now()) > 3000) back();
+      save();
+    }
+    label();
   },
   hours: () => { settings.hour12 = !settings.hour12; save(); label(); restart(target, (inkIx + INKS.length - 1) % INKS.length); },
   full: () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); },
@@ -146,6 +152,7 @@ const frame = t => {
     else if (real >= target) target = real;
     else target += dt * 1000;
   } else target += dt * 1000 * settings.speed;
+  label();
   // never queue more work than the GPU has finished
   if (busy < 2) {
     catchUp(6);

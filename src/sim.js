@@ -148,9 +148,8 @@ export async function createSim(canvas) {
       pi = 1 - pi;
     }
     run(pass, pipe.project, bind(`pr${vi}${pi}`, pipe.project, [[0, tex.prs[pi]], [1, v1], [2, v0]]), vw, vh);
-    // ink: current (ci) -> forward (1 - ci ... 2) -> corrected
-    const next = (ci + 1) % 3, fwd = 2 - 0;
-    const src = ci, tmp = (ci + 2) % 3;
+    // three ink buffers in rotation: current, forward guess, result
+    const src = ci, next = (ci + 1) % 3, tmp = (ci + 2) % 3;
     run(pass, pipe.advectDye, bind(`ad${vi}${src}`, pipe.advectDye, [[0, pbuf], [1, sampler], [2, v0], [3, tex.field], [4, tex.a[src]], [5, tex.b[src]], [6, tex.a[tmp]], [7, tex.b[tmp]]]), dw, dh);
     run(pass, pipe.correctDye, bind(`cd${vi}${src}`, pipe.correctDye, [[0, pbuf], [1, sampler], [2, v0], [3, tex.field], [4, tex.a[src]], [5, tex.b[src]], [6, tex.a[tmp]], [7, tex.b[tmp]], [8, tex.a[next]], [9, tex.b[next]]]), dw, dh);
     pass.end();
