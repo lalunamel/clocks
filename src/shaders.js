@@ -72,7 +72,7 @@ export const advectVel = common + /* wgsl */`
     let d = drops[i]; let q = x - d.pos; let l = length(q);
     let reach = d.r * 2.2;
     if (l > reach || l < 1e-5) { continue; }
-    let th = atan2(q.y, q.x);
+    let th = atan2(q.y, q.x) + 2.4 * (noise(q / d.r * 0.9 + d.seed * 3.0) - 0.5);
     let lobes = 3.0 + floor(fract(d.seed * 7.13) * 4.0);
     let k = (l - d.r) / (d.r * 0.55);
     let env = exp(-k * k);

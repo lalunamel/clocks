@@ -46,15 +46,15 @@ export function drops(lay, aspect, seed) {
   second.forEach((p, i) => add(4.0 + 4.5 * i / second.length + jit(0.3), p[0] + jit(h * 0.6), p[1] + jit(h * 0.6), h * (0.48 + rand() * 0.28), 0.8, 0.08, 0.5));
   // the two dots of the colon are small, so they get their own drops
   for (const s of lay.strokes.filter(s => s.length === 2 && Math.abs(s[1][1] - s[0][1]) < 0.002))
-    for (let k = 0; k < 3; k++) add(1 + k * 5 + jit(1), s[0][0] + jit(h * 0.4), s[0][1] + jit(h * 0.4), h * 1.1, 0.9, 0.08, 0.35);
+    for (let k = 0; k < 3; k++) add(1 + k * 5 + jit(1), s[0][0] + jit(h * 0.4), s[0][1] + jit(h * 0.4), h * 0.9, 0.9, 0.04, 0.2);
   // a few fresh drops keep the strokes alive while they are read
   const third = along(lay.strokes, h * 4.5, rand);
   third.forEach((p, i) => add(9 + 15 * i / third.length + jit(0.5), p[0] + jit(h), p[1] + jit(h), h * (0.35 + rand() * 0.25), 1.0, 0.05, 0.5));
   // stray rain
   const clear = ([x, y]) => lay.segs.every(s => Math.hypot(x - s[0], y - s[1]) > h * 5);
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < 16; i++) {
     const p = [rand() * aspect, rand()];
-    if (clear(p)) add(2 + i + jit(1), p[0], p[1], 0.006 + rand() * 0.009, 0.8, 0.8, 0.8);
+    if (clear(p)) add(2 + i * 1.6 + jit(1), p[0], p[1], 0.006 + rand() * 0.009, 0.8, 0.5, 0.35);
   }
 
   // the rain that fills the tank: jittered grids, so nowhere is left out
