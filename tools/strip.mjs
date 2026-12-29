@@ -5,6 +5,7 @@ export default async ({ page, shot, ev, log }) => {
   const at = (e.AT || '3,8,16,26,36,46,56,59.9').split(',').map(Number);
   await page();
   const [h, m, s = 0] = (e.T || '10:07:57').split(':').map(Number);
+  if (e.V) await ev(`__ink.use(${+e.V})`);
   await ev(`__ink.restart(new Date().setHours(${h},${m},${s},0), ${+(e.INK || 0)})`);
   let done = 0;
   for (let c = 0; c < +(e.CYCLES || 1); c++) for (const u of at) {

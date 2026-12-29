@@ -1,7 +1,7 @@
 import { VERSION, INKS, CYCLE, LEAD, SIM } from './config.js';
 import { createSim } from './sim.js';
 import { layout } from './digits.js';
-import { drops, water } from './schedule.js';
+import { VERSIONS } from './versions.js';
 
 const canvas = document.getElementById('tank');
 const msg = document.getElementById('msg');
@@ -10,7 +10,7 @@ const manual = query.has('manual');   // tests drive time themselves
 
 // settings are thrown away whenever the version changes
 const KEY = 'ink-clock';
-let settings = { version: VERSION, speed: 1, hour12: false };
+let settings = { version: VERSION, speed: 1, hour12: false, style: 2 };
 try {
   const saved = JSON.parse(localStorage.getItem(KEY));
   if (saved?.version === VERSION) settings = { ...settings, ...saved };
@@ -29,7 +29,8 @@ try { sim = await createSim(canvas); }
 catch (e) { msg.textContent = e.message; throw e; }
 
 // Time: `target` is the time the tank should show (ms), `now` is how far the simulation has got.
-let target, now, cycle = null, first, list = [], next = 0, active = [], half = 0.02, inkIx = 1;
+const chosen = () => VERSIONS.find(v => v.id === +(query.get('v') || settings.style)) || VERSIONS[1];
+let style = chosen(), target, now, cycle = null, first, list = [], next = 0, active = [], half = 0.02, inkIx = 1;
 const cycleOf = ms => Math.floor((ms / 1000 + LEAD) / CYCLE);
 const startOf = c => (c * CYCLE - LEAD) * 1000;
 
@@ -38,11 +39,12 @@ function begin(c) {
   const at = new Date((c * CYCLE + 1) * 1000);
   let hh = at.getHours();
   if (settings.hour12) hh = hh % 12 || 12;
-  const lay = layout(hh, at.getMinutes(), sim.size().aspect);
+  const lay = layout(hh, at.getMinutes(), sim.size().aspect, style.kind === 'amount' ? 0.81 : 0.88);
   half = lay.half;
   inkIx = ((c - first) + 1) % INKS.length;
   sim.setDigits(lay.segs);
-  list = drops(lay, sim.size().aspect, c * 2654435761);
+  sim.pourNext(inkIx);
+  list = style.drops(lay, sim.size().aspect, c * 2654435761);
   next = 0; active = [];
 }
 
@@ -51,9 +53,35 @@ function restart(t, colourIndex = 0) {
   target = t;
   const c = cycleOf(t);
   first = c - colourIndex;
-  sim.reset(colourIndex % INKS.length);
+  sim.reset(colourIndex % INKS.length, style.kind);
   now = startOf(c);
   begin(c);
+}
+
+// concentrated dye: a falling drop swells as it pours in, a poured one travels along its stroke
+function feed(d, u, dt) {
+  d.age = u - d.t;
+  const a = Math.min(1, d.age / d.dur), share = Math.min(dt, d.dur - (d.age - dt)) / d.dur;
+  let mass = d.conc * Math.PI * d.r * d.r * 0.85;
+  let rad = d.r * (0.4 + 0.6 * Math.sqrt(1 - (1 - a) ** 2));
+  if (d.path) {
+    const p = d.path, lens = p.slice(1).map((q, i) => Math.hypot(q[0] - p[i][0], q[1] - p[i][1]));
+    const total = lens.reduce((s, l) => s + l, 0);
+    let at = total * a, i = 0;
+    while (i < lens.length - 1 && at > lens[i]) at -= lens[i++];
+    const f = Math.min(1, at / (lens[i] || 1));
+    d.x = p[i][0] + (p[i + 1][0] - p[i][0]) * f; d.y = p[i][1] + (p[i + 1][1] - p[i][1]) * f;
+    mass = d.conc * total * 2 * d.r; rad = d.r;
+    if (d.waver) {
+      const t = total * a / d.waver + d.seed;
+      d.x += d.waver * (0.6 * Math.sin(t * 0.83) + 0.4 * Math.sin(t * 1.97));
+      d.y += d.waver * (0.6 * Math.sin(t * 1.13 + 2) + 0.4 * Math.sin(t * 1.61));
+      rad = d.r * (1 + 0.45 * Math.sin(t * 2.3) + 0.25 * Math.sin(t * 5.1));
+    }
+  }
+  d.grow = d.path ? 0.8 : Math.min(Math.max(0, rad - d.rad) / rad * 2 / dt, 6);
+  d.rad = rad;
+  d.amount = mass * share / (Math.PI * rad * rad * 0.85);
 }
 
 function step(dt) {
@@ -62,7 +90,7 @@ function step(dt) {
   now += dt * 1000;
   const u = (now - startOf(cycle)) / 1000;
   while (next < list.length && list[next].t <= u) active.push({ ...list[next++], rad: 0 });
-  for (const d of active) {
+  for (const d of active) if (d.conc) feed(d, u, dt); else {
     d.age = u - d.t;
     const a = Math.min(1, d.age / d.dur);
     const rad = d.r * Math.sqrt(1 - (1 - a) ** 2);
@@ -71,10 +99,10 @@ function step(dt) {
     d.amount = 1 - Math.exp(-dt * 40);
   }
   active = active.filter(d => d.age < d.dur);
-  sim.step(dt, (now / 1000) % 3600, water(u), half, inkIx, active);
+  sim.step(dt, (now / 1000) % 3600, style.water(u), half, inkIx, active);
 }
 
-const ripples = () => active.filter(d => d.age < 0.9).map(d => [d.x, d.y, d.rad + d.age * 0.03, (1 - d.age / 0.9) * Math.min(1, d.r / 0.02)]);
+const ripples = () => active.filter(d => d.age < 0.9 && !d.path).map(d => [d.x, d.y, d.rad + d.age * 0.03, (1 - d.age / 0.9) * Math.min(1, d.r / 0.02)]);
 const draw = () => sim.render((now / 1000) % 3600, ripples());
 
 // run the simulation up to `target`, in small steps, a few per frame
@@ -104,10 +132,17 @@ const button = id => document.getElementById(id);
 const SPEEDS = [1, 4, 12];
 const ahead = () => settings.speed === 1 && target - Date.now() > 3000 && !query.has('t');
 const label = () => {
+  button('style').textContent = `${style.id} · ${style.name}`;
   button('speed').textContent = settings.speed !== 1 ? `${settings.speed}× time` : ahead() ? 'Back to now' : 'Live';
   button('hours').textContent = settings.hour12 ? '12 h' : '24 h';
 };
 const actions = {
+  style: () => {
+    query.delete('v');
+    settings.style = style.id % VERSIONS.length + 1;
+    style = chosen(); save(); label();
+    restart(target, (inkIx + INKS.length - 1) % INKS.length);
+  },
   next: () => { target = Math.max(target, startOf(cycleOf(target) + 1) + 9000); },
   speed: () => {
     // back to the real time after running ahead, on a fresh tank
@@ -126,7 +161,7 @@ const actions = {
 for (const id in actions) button(id).onclick = e => { actions[id](); e.currentTarget.blur(); };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
-  const id = { n: 'next', s: 'speed', h: 'hours', f: 'full' }[e.key.toLowerCase()];
+  const id = { n: 'next', s: 'speed', h: 'hours', f: 'full', v: 'style' }[e.key.toLowerCase()];
   if (id) actions[id]();
 });
 label();
@@ -169,6 +204,7 @@ if (!manual) requestAnimationFrame(frame);
 window.__ink = {
   sim, settings,
   restart: (t, colour) => restart(t, colour),
+  use: id => { settings.style = id; style = chosen(); },
   // advance by s tank seconds with step dt, then draw
   async advance(s, dt = SIM.dt) {
     const end = now + s * 1000;

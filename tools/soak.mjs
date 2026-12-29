@@ -2,6 +2,7 @@
 export default async ({ page, ev, log, shot }) => {
   const e = process.env, from = +(e.FROM || 0), n = +(e.CYCLES || 10);
   await page();
+  if (e.V) await ev(`__ink.use(${+e.V})`);
   await ev(`__ink.restart(new Date(2026, 0, 1, 0, 0, 0).getTime() + ${from} * 60000, ${from % 6})`);
   const t0 = Date.now();
   let worst = 1, worstKm = 0, bad = 0;

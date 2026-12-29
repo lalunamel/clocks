@@ -17,8 +17,8 @@ export async function createSim(canvas) {
 
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
   const buf = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
-  const params = new ArrayBuffer(64), pf = new Float32Array(params), pu = new Uint32Array(params);
-  const pbuf = buf(64, GPUBufferUsage.UNIFORM);
+  const params = new ArrayBuffer(80), pf = new Float32Array(params), pu = new Uint32Array(params);
+  const pbuf = buf(80, GPUBufferUsage.UNIFORM);
   const dropData = new ArrayBuffer(MAX_DROPS * DROP_F * 4), df = new Float32Array(dropData), du = new Uint32Array(dropData);
   const dbuf = buf(dropData.byteLength, GPUBufferUsage.STORAGE);
   const sbuf = buf(MAX_SEGS * 16, GPUBufferUsage.STORAGE);
@@ -29,7 +29,7 @@ export async function createSim(canvas) {
   };
   const pipe = {
     sdf: compute(S.sdf), advectVel: compute(S.advectVel), divergence: compute(S.divergence),
-    jacobi: compute(S.jacobi), project: compute(S.project), advectDye: compute(S.advectDye), correctDye: compute(S.correctDye),
+    jacobi: compute(S.jacobi), project: compute(S.project), advectDye: compute(S.advectDye), correctDye: compute(S.correctDye), correctAmount: compute(S.correctAmount),
   };
 
   // premultiplied "over": new = drop * alpha + old * (1 - alpha), on both ink textures
@@ -48,6 +48,15 @@ export async function createSim(canvas) {
   const addInk = stampPipe('fs', { srcFactor: 'one', dstFactor: 'one' });
   const stampBind = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: pbuf } }, { binding: 2, resource: { buffer: dbuf } }] });
 
+  const pourModule = device.createShaderModule({ code: S.pour });
+  const add = { srcFactor: 'one', dstFactor: 'one' };
+  const pourPipe = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+    vertex: { module: pourModule, entryPoint: 'vs' },
+    fragment: { module: pourModule, entryPoint: 'fs', targets: [0, 1].map(() => ({ format: 'rgba16float', blend: { color: add, alpha: add } })) },
+    primitive: { topology: 'triangle-strip' },
+  });
+
   const showModule = device.createShaderModule({ code: S.show });
   const showPipe = device.createRenderPipeline({
     layout: 'auto', vertex: { module: showModule, entryPoint: 'vs' },
@@ -55,7 +64,7 @@ export async function createSim(canvas) {
   });
 
   // display uniforms: ks 6*3 vec4, lab 6, off 6, toRGB 3*3, size/aspect/time 1, ripples 12
-  const R = new Float32Array((18 + 6 + 6 + 9 + 1 + 12) * 4);
+  const R = new Float32Array((18 + 6 + 6 + 9 + 1 + 12 + 1) * 4);
   pigments(INKS).forEach((pg, i) => {
     pg.ks.forEach((v, b) => { R[i * 12 + b] = v; });
     R.set(pg.lab, 72 + i * 4); R.set(pg.off, 96 + i * 4);
@@ -98,13 +107,24 @@ export async function createSim(canvas) {
 
   let vi = 0, pi = 0, ci = 0;   // which buffers are current
 
-  // fill the whole tank with one ink and stop the water
-  function reset(ink) {
+  let amount = false, under = 0, over = 1, tint = 1, frame = 0;
+  const clearInk = values => {
     const enc = device.createCommandEncoder();
-    const clear = (t, v) => enc.beginRenderPass({ colorAttachments: [{ view: t.createView(), loadOp: 'clear', storeOp: 'store', clearValue: v }] }).end();
-    const one = i => [0, 1, 2, 3].map(k => +(k === i));
-    for (let k = 0; k < 3; k++) { clear(tex.a[k], one(ink)); clear(tex.b[k], one(ink - 4)); }
+    for (let k = 0; k < 3; k++) [tex.a[k], tex.b[k]].forEach((t, j) => enc.beginRenderPass({ colorAttachments: [{ view: t.createView(), loadOp: 'clear', storeOp: 'store', clearValue: values[j] }] }).end());
     device.queue.submit([enc.finish()]);
+  };
+  // in amount versions the last ink becomes the water and the next one starts from none
+  function pourNext(ink) {
+    if (!amount) return;
+    under = (ink + 5) % 6; over = ink;
+    clearInk([[0, 0, 0, 0], [0, 0, 0, 0]]);
+  }
+
+  // fill the whole tank with one ink and stop the water
+  function reset(ink, kind) {
+    amount = kind === 'amount'; under = over = ink;
+    const one = i => [0, 1, 2, 3].map(k => +(!amount && k === i));
+    clearInk([one(ink), one(ink - 4)]);
     const zero = new Float32Array(size.vw * size.vh * 2);
     for (const t of tex.vel) device.queue.writeTexture({ texture: t }, zero, { bytesPerRow: size.vw * 8 }, [size.vw, size.vh]);
     for (const t of tex.prs) device.queue.writeTexture({ texture: t }, zero, { bytesPerRow: size.vw * 4 }, [size.vw, size.vh]);
@@ -134,6 +154,8 @@ export async function createSim(canvas) {
     pf[0] = dt; pf[1] = time; pf[2] = size.aspect; pf[3] = half;
     pf[4] = w.steer; pf[5] = w.stir; pf[6] = w.fine; pf[7] = w.diffuse;
     pf[8] = w.spread; pf[9] = w.damp; pf[10] = w.settle; pu[11] = ink; pu[12] = n;
+    pf[14] = w.vort || 0; pf[15] = w.front || 0; pf[16] = w.maxSpeed || 0.25; pu[17] = frame++;
+    tint = w.tint || 1;
     device.queue.writeBuffer(pbuf, 0, params);
     if (n) device.queue.writeBuffer(dbuf, 0, dropData, 0, n * DROP_F * 4);
 
@@ -141,7 +163,7 @@ export async function createSim(canvas) {
     let pass = enc.beginComputePass();
     const { vw, vh, dw, dh } = size;
     const v0 = tex.vel[vi], v1 = tex.vel[1 - vi];
-    run(pass, pipe.advectVel, bind('av' + vi, pipe.advectVel, [[0, pbuf], [1, sampler], [2, v0], [3, v1], [4, dbuf]]), vw, vh);
+    run(pass, pipe.advectVel, bind(`av${vi}${ci}`, pipe.advectVel, [[0, pbuf], [1, sampler], [2, v0], [3, v1], [4, dbuf], [5, tex.a[ci]]]), vw, vh);
     run(pass, pipe.divergence, bind('dv' + vi, pipe.divergence, [[0, pbuf], [2, v1], [3, tex.div], [4, dbuf]]), vw, vh);
     for (let k = 0; k < SIM.jacobi; k++) {
       run(pass, pipe.jacobi, bind('j' + pi, pipe.jacobi, [[0, tex.prs[pi]], [1, tex.div], [2, tex.prs[1 - pi]]]), vw, vh);
@@ -151,14 +173,16 @@ export async function createSim(canvas) {
     // three ink buffers in rotation: current, forward guess, result
     const src = ci, next = (ci + 1) % 3, tmp = (ci + 2) % 3;
     run(pass, pipe.advectDye, bind(`ad${vi}${src}`, pipe.advectDye, [[0, pbuf], [1, sampler], [2, v0], [3, tex.field], [4, tex.a[src]], [5, tex.b[src]], [6, tex.a[tmp]], [7, tex.b[tmp]]]), dw, dh);
-    run(pass, pipe.correctDye, bind(`cd${vi}${src}`, pipe.correctDye, [[0, pbuf], [1, sampler], [2, v0], [3, tex.field], [4, tex.a[src]], [5, tex.b[src]], [6, tex.a[tmp]], [7, tex.b[tmp]], [8, tex.a[next]], [9, tex.b[next]]]), dw, dh);
+    if (amount) run(pass, pipe.correctAmount, bind(`ca${vi}${src}`, pipe.correctAmount, [[0, pbuf], [1, sampler], [2, v0], [3, tex.field], [4, tex.a[src]], [6, tex.a[tmp]], [8, tex.a[next]]]), dw, dh);
+    else run(pass, pipe.correctDye, bind(`cd${vi}${src}`, pipe.correctDye, [[0, pbuf], [1, sampler], [2, v0], [3, tex.field], [4, tex.a[src]], [5, tex.b[src]], [6, tex.a[tmp]], [7, tex.b[tmp]], [8, tex.a[next]], [9, tex.b[next]]]), dw, dh);
     pass.end();
     ci = next;
     if (n) {
       const rp = enc.beginRenderPass({ colorAttachments: [tex.a[ci], tex.b[ci]].map(t => ({ view: t.createView(), loadOp: 'load', storeOp: 'store' })) });
       rp.setBindGroup(0, stampBind);
+      if (amount) { rp.setPipeline(pourPipe); rp.draw(4, n); }
       // one drop at a time: scale down, then add, so overlapping drops stay a true mix
-      for (let i = 0; i < n; i++) {
+      else for (let i = 0; i < n; i++) {
         rp.setPipeline(scaleDown); rp.draw(4, 1, 0, i);
         rp.setPipeline(addInk); rp.draw(4, 1, 0, i);
       }
@@ -169,7 +193,8 @@ export async function createSim(canvas) {
 
   function render(time, ripples) {
     R[156] = canvas.width; R[157] = canvas.height; R[158] = size.aspect; R[159] = time;
-    R.fill(0, 160);
+    R.fill(0, 160, 208);
+    R[208] = +amount; R[209] = under; R[210] = over; R[211] = tint;
     ripples.slice(-12).forEach((r, i) => R.set(r, 160 + i * 4));
     device.queue.writeBuffer(rbuf, 0, R);
     const enc = device.createCommandEncoder();
@@ -198,6 +223,14 @@ export async function createSim(canvas) {
   }
 
   async function stats(ink) {
+    if (amount) {
+      const a = await read(tex.a[ci], 4, 8), n = a.w * a.h, c = new Float32Array(n);
+      let nan = 0, mean = 0;
+      for (let i = 0; i < n; i++) { c[i] = a.data[i * 4]; if (!Number.isFinite(c[i])) nan++; else mean += c[i] / n; }
+      c.sort();
+      const shown = x => 1 - Math.exp(-tint * x);
+      return { nan, badSum: 0, maxSpeed: 0, amountMean: mean, inkMean: shown(mean), inkP1: +shown(c[n / 100 | 0]).toFixed(3) };
+    }
     const a = await read(tex.a[ci], 4, 8), b = await read(tex.b[ci], 4, 8), v = await read(tex.vel[vi], 4, 8);
     let nan = 0, speed = 0, min = 1, mean = 0, badSum = 0;
     const share = new Array(6).fill(0), n = a.w * a.h;
@@ -219,5 +252,5 @@ export async function createSim(canvas) {
     return { nan, badSum, maxSpeed: speed, inkMean: mean, inkP1: p1 / 100, share };
   }
 
-  return { device, errors, resize, reset, setDigits, step, render, stats, size: () => size };
+  return { device, errors, resize, reset, pourNext, setDigits, step, render, stats, size: () => size };
 }

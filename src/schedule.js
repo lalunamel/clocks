@@ -12,7 +12,7 @@ export function rng(seed) {
 }
 
 // Points spaced evenly along the strokes.
-function along(strokes, spacing, rand) {
+export function along(strokes, spacing, rand) {
   const out = [];
   for (const s of strokes) {
     const len = s.slice(1).reduce((t, p, i) => t + Math.hypot(p[0] - s[i][0], p[1] - s[i][1]), 0);

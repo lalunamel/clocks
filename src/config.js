@@ -1,4 +1,4 @@
-export const VERSION = '1';
+export const VERSION = '2';
 
 // Palette in the order it is poured: each ink is light where the one before is dark.
 export const INKS = [

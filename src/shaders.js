@@ -3,7 +3,8 @@ struct P {
   dt: f32, time: f32, aspect: f32, half: f32,
   steer: f32, stir: f32, fine: f32, diffuse: f32,
   spread: f32, damp: f32, settle: f32, ink: u32,
-  nDrops: u32, nSegs: u32, pad0: u32, pad1: u32,
+  nDrops: u32, nSegs: u32, vort: f32, front: f32,
+  maxSpeed: f32, frame: u32, pad0: u32, pad1: u32,
 };
 struct Drop { pos: vec2f, r: f32, grow: f32, push: f32, curl: f32, seed: f32, ink: u32, age: f32, amount: f32, a: f32, b: f32 };
 @group(0) @binding(0) var<uniform> p: P;
@@ -55,6 +56,11 @@ export const advectVel = common + /* wgsl */`
 @group(0) @binding(2) var vel: texture_2d<f32>;
 @group(0) @binding(3) var out: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(4) var<storage, read> drops: array<Drop>;
+@group(0) @binding(5) var dye: texture_2d<f32>;
+fn curlAt(uv: vec2f, e: vec2f) -> f32 {
+  return (textureSampleLevel(vel, samp, uv + vec2f(e.x, 0), 0.0).y - textureSampleLevel(vel, samp, uv - vec2f(e.x, 0), 0.0).y)
+       - (textureSampleLevel(vel, samp, uv + vec2f(0, e.y), 0.0).x - textureSampleLevel(vel, samp, uv - vec2f(0, e.y), 0.0).x);
+}
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = vec2f(textureDimensions(out));
   if (any(vec2f(id.xy) >= size)) { return; }
@@ -81,10 +87,28 @@ export const advectVel = common + /* wgsl */`
     let tang = cos(th * lobes + d.seed * 2.0);
     v += (n * radial + vec2f(-n.y, n.x) * tang * 0.8) * env * d.curl * d.grow * 0.22 * p.dt / max(d.r, 0.012) * min(d.r * 3.0, 0.06);
   }
+  // thin water keeps its eddies: push them back into shape
+  if (p.vort > 0.0) {
+    let e = 1.0 / size;
+    let w = curlAt(uv, e);
+    var g = vec2f(abs(curlAt(uv + vec2f(e.x, 0), e)) - abs(curlAt(uv - vec2f(e.x, 0), e)),
+                  abs(curlAt(uv + vec2f(0, e.y), e)) - abs(curlAt(uv - vec2f(0, e.y), e)));
+    g /= length(g) + 1e-6;
+    v += vec2f(g.y, -g.x) * w * p.vort * 5.0 * p.dt;
+  }
+  // dye is heavier than water: its fronts roll up and finger
+  if (p.front > 0.0) {
+    let e = vec2f(0.012 / p.aspect, 0.012);
+    let gx = sqrt(textureSampleLevel(dye, samp, uv + vec2f(e.x, 0), 0.0).x) - sqrt(textureSampleLevel(dye, samp, uv - vec2f(e.x, 0), 0.0).x);
+    let gy = sqrt(textureSampleLevel(dye, samp, uv + vec2f(0, e.y), 0.0).x) - sqrt(textureSampleLevel(dye, samp, uv - vec2f(0, e.y), 0.0).x);
+    let n = vec2f(gx, gy);
+    v += vec2f(-n.y, n.x) / (1.0 + length(n)) * (noise(x * 16.0 + vec2f(p.time * 0.2, 0.0)) - 0.5) * p.front * 0.22 * p.dt;
+  }
   // still walls
-  let edge = smoothstep(vec2f(0.0), vec2f(3.0) / size, uv) * smoothstep(vec2f(0.0), vec2f(3.0) / size, 1.0 - uv);
+  let margin = select(vec2f(3.0) / size, vec2f(0.05 / p.aspect, 0.05), p.vort > 0.0);
+  let edge = smoothstep(vec2f(0.0), margin, uv) * smoothstep(vec2f(0.0), margin, 1.0 - uv);
   let sp = length(v);
-  if (sp > 0.25) { v *= 0.25 / sp; }
+  if (sp > p.maxSpeed) { v *= p.maxSpeed / sp; }
   textureStore(out, id.xy, vec4f(v * edge, 0, 0));
 }
 `;
@@ -290,6 +314,7 @@ struct R {
   toRGB: array<array<vec4f, 3>, 3>,
   size: vec2f, aspect: f32, time: f32,
   ripples: array<vec4f, 12>,
+  mode: f32, under: f32, over: f32, tint: f32,
 };
 @group(0) @binding(0) var<uniform> u: R;
 @group(0) @binding(1) var samp: sampler;
@@ -322,6 +347,12 @@ fn colour(uv: vec2f) -> vec3f {
   let a = textureSampleLevel(inkA, samp, uv, 0.0);
   let b = textureSampleLevel(inkB, samp, uv, 0.0);
   var w = array<f32, 6>(a.x, a.y, a.z, a.w, b.x, b.y);
+  if (u.mode > 0.5) {
+    let c = 1.0 - exp(-u.tint * max(a.x, 0.0));
+    w = array<f32, 6>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    w[u32(u.under)] = 1.0 - c;
+    w[u32(u.over)] += c;
+  }
   var k0 = vec4f(0); var k1 = vec4f(0); var k2 = vec4f(0);
   var lab = vec3f(0); var off = vec3f(0); var sum = 0.0;
   for (var i = 0; i < 6; i++) {
@@ -345,6 +376,7 @@ fn colour(uv: vec2f) -> vec3f {
 
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   var uv = pos.xy / u.size;
+  if (u.mode > 0.5) { uv = 0.5 + (uv - 0.5) * 0.91; }
   var x = uv * vec2f(u.aspect, 1.0);
   // ripples where drops land bend the view a little and catch the light
   var glint = 0.0; var bend = vec2f(0);
@@ -372,5 +404,68 @@ fn colour(uv: vec2f) -> vec3f {
   let srgb = select(1.055 * pow(rgb, vec3f(1.0 / 2.4)) - 0.055, rgb * 12.92, rgb <= vec3f(0.0031308));
   let dither = fract(52.9829189 * fract(dot(pos.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
   return vec4f(srgb + dither / 255.0, 1.0);
+}
+`;
+
+// Spreading dye (amount versions): one number per pixel, how much of the new ink is in the water.
+export const correctAmount = dyeVel + /* wgsl */`
+@group(0) @binding(4) var src: texture_2d<f32>;
+@group(0) @binding(6) var fwd: texture_2d<f32>;
+@group(0) @binding(8) var out: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec2i(textureDimensions(out)); let c = vec2i(id.xy);
+  if (any(c >= size)) { return; }
+  let uv = (vec2f(c) + 0.5) / vec2f(size);
+  let step_ = velocity(uv) * p.dt / vec2f(p.aspect, 1.0);
+  let base = vec2i(floor((uv - step_) * vec2f(size) - 0.5));
+  let q0 = textureLoad(src, clamp(base, vec2i(0), size - 1), 0).x;
+  let q1 = textureLoad(src, clamp(base + vec2i(1, 0), vec2i(0), size - 1), 0).x;
+  let q2 = textureLoad(src, clamp(base + vec2i(0, 1), vec2i(0), size - 1), 0).x;
+  let q3 = textureLoad(src, clamp(base + vec2i(1, 1), vec2i(0), size - 1), 0).x;
+  var a = textureLoad(fwd, c, 0).x + 0.5 * (textureLoad(src, c, 0).x - textureSampleLevel(fwd, samp, uv + step_, 0.0).x);
+  a = clamp(a, min(min(q0, q1), min(q2, q3)), max(max(q0, q1), max(q2, q3)));
+
+  // diffusion: a ring of eight whose reach cycles from fine to wide, so edges soften first and then far off
+  let k = min(0.8, p.diffuse * p.dt * 4.0);
+  let octave = f32(p.frame % 4u);
+  let reach = max(1.0, p.spread * exp2(-octave)) * f32(size.y) / 900.0;
+  let turn = f32(p.frame) * 0.3;
+  var ring = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let t = turn + f32(i) * 0.7853982;
+    ring += textureSampleLevel(fwd, samp, uv + vec2f(cos(t), sin(t)) * reach / vec2f(size), 0.0).x;
+  }
+  a = mix(a, ring * 0.125, k);
+  // end of the minute: any water still pale takes up the dye
+  if (p.settle > 0.0) {
+    let s = 1.0 - exp(-p.settle * p.settle * p.dt * 1.2);
+    a = mix(a, max(a, 1.1), s);
+  }
+  textureStore(out, id.xy, vec4f(max(a, 0.0), 0, 0, 0));
+}
+`;
+
+export const pour = common + /* wgsl */`
+@group(0) @binding(2) var<storage, read> drops: array<Drop>;
+struct V { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) i: u32 };
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> V {
+  let d = drops[i];
+  let q = vec2f(f32(v & 1u), f32(v >> 1u)) * 2.0 - 1.0;
+  let x = d.pos + q * d.r * 1.6;
+  var o: V;
+  o.pos = vec4f(x.x / p.aspect * 2.0 - 1.0, 1.0 - x.y * 2.0, 0, 1);
+  o.q = q * 1.6; o.i = i;
+  return o;
+}
+struct O { @location(0) a: vec4f, @location(1) b: vec4f };
+@fragment fn fs(v: V) -> O {
+  let d = drops[v.i];
+  let l = length(v.q);
+  let n = v.q / max(l, 1e-4);
+  let rag = 1.0 + 0.5 * (noise(n * 2.3 + d.seed) - 0.5) + 0.35 * (noise(n * 5.0 - d.seed * 2.0) - 0.5);
+  var o: O;
+  o.a = vec4f((1.0 - smoothstep(0.55, 1.25, l / rag)) * d.amount, 0, 0, 0);
+  o.b = vec4f(0);
+  return o;
 }
 `;

@@ -27,10 +27,10 @@ const GLYPHS = [
 ];
 
 // Returns { segs: [[x0,y0,x1,y1]], half: stroke half width, strokes: [polyline] }
-export function layout(hh, mm, aspect) {
+export function layout(hh, mm, aspect, fill = 0.88) {
   const stacked = aspect < 0.95, gap = 0.30, colon = 0.52;
-  const h = stacked ? Math.min(0.34, aspect * 0.84 / (2 * W + gap))
-    : Math.min(0.50, aspect * 0.88 / (4 * W + 2 * gap + colon));
+  const h = stacked ? Math.min(0.34, aspect * (fill - 0.04) / (2 * W + gap))
+    : Math.min(0.50, aspect * fill / (4 * W + 2 * gap + colon));
   const strokes = [];
   const put = (d, x, y) => { for (const s of GLYPHS[d]) strokes.push(s.map(([u, v]) => [x + u * h, y + v * h])); };
   const digits = [Math.floor(hh / 10), hh % 10, Math.floor(mm / 10), mm % 10];

@@ -1,6 +1,7 @@
 // GPU cost per step and live frame rate.
 export default async ({ page, ev, log, sleep }) => {
   await page();
+  if (process.env.V) await ev(`__ink.use(${+process.env.V})`);
   await ev(`__ink.restart(new Date().setHours(10, 8, 0, 0))`);
   for (const [name, at] of [['forming', 6], ['stirred', 46]]) {
     await ev(`__ink.advance(${at} - __ink.state().u)`);
