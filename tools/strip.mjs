@@ -6,7 +6,7 @@ const [url, prefix, times, size = '1440x900', after] = process.argv.slice(2);
 const [W, H] = size.split('x').map(Number), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rain-shot-'));
 const c = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--use-angle=metal', '--enable-gpu', '--no-first-run', '--remote-debugging-port=0', '--user-data-dir=' + dir, `--window-size=${W},${H}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 const done = code => { c.kill(); setTimeout(() => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} process.exit(code); }, 300); };
-setTimeout(() => { console.error('TIMEOUT'); done(2); }, 110000);
+setTimeout(() => { console.error('TIMEOUT'); done(2); }, +(process.env.TIMEOUT || 110000));
 const port = await new Promise(r => { let s = ''; c.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/127\.0\.0\.1:(\d+)/); if (m) r(m[1]); }); });
 const tab = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(x => x.type === 'page');
 const ws = new WebSocket(tab.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
