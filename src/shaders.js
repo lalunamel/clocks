@@ -152,7 +152,8 @@ fn velocity(uv: vec2f) -> vec2f {
     let f = textureSampleLevel(field, samp, uv, 0.0);
     let n = f.yz / max(length(f.yz), 1e-4);
     // ink that strays outside a stroke drifts back; ink inside is left to the water
-    let out = smoothstep(p.half * 0.8, p.half * 2.0, f.x);
+    // only ink close by is drawn back; far off it is left alone, or it would be pulled into needles
+    let out = smoothstep(p.half * 0.8, p.half * 2.0, f.x) * (1.0 - smoothstep(p.half * 2.2, p.half * 4.0, f.x));
     let pull = min(f.x - p.half * 0.8, 0.05) * 1.3 + 0.004;
     v -= n * out * pull * p.steer;
     // slow flow along the strokes draws blots into filaments
@@ -342,7 +343,7 @@ fn colour(uv: vec2f) -> vec3f {
   }
   // hue and strength from the pigment mix, lightness from the share of each ink, so pale inks cover as well as dark
   let km = oklab(max(rgb, vec3f(0))) + off;
-  return vec3f(mix(km.x, lab.x, 0.8), km.yz);
+  return vec3f(mix(km.x, lab.x, 0.8), mix(km.yz, lab.yz, 0.6));
 }
 
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
