@@ -1,0 +1,71 @@
+# Ink clock
+
+A clock made of ink in water. Each minute the time is written by drops of one pigment falling into a tank of the
+last one. The strokes curl and fray, the rain thickens, and by the end of the minute the tank is solid in the new
+colour. Then the next time is written on top in a contrasting one.
+
+One minute, from the first drops to the next time:
+
+![cycle](shots/cycle.png)
+
+## Run
+
+```bash
+node tools/serve.mjs 8190
+```
+
+Open <http://localhost:8190> in a browser with WebGPU. No dependencies and no build step.
+
+Controls (they hide when the mouse rests): **Next change** (N) fast-forwards to the next time, **Live / 4× / 12×**
+(S), **12 h / 24 h** (H), **Full screen** (F). After running ahead, the middle button reads **Back to now**.
+
+`?t=10:07:50` starts at that time. `?manual` stops the clock for the check scripts.
+
+## One minute
+
+The next digits start 3 s before the minute turns. Seconds below count from then.
+
+| Seconds | What happens |
+|---|---|
+| 0–9 | drops fall along the strokes; the water is settling |
+| 9–30 | readable; slow curls, a few fresh drops |
+| 30–45 | currents rise, rain starts across the whole tank |
+| 45–59 | heavy rain, stirring and diffusion until the tank is one colour |
+
+Colours in order: porcelain, sumi black, saffron, indigo, shell pink, viridian, then round again.
+
+## How it works
+
+- `src/shaders.js`, `src/sim.js`: a 2D fluid (stable fluids with a pressure solve) carrying six pigment shares,
+  advected with a MacCormack step so filaments stay sharp. The shares always sum to one, so colour cannot drift.
+  Each drop paints a ragged disc, pushes the water aside and stirs small vortices at its rim.
+- `src/schedule.js`: where and when drops fall, and how stirred the water is.
+- `src/pigment.js`: each ink is a reflectance spectrum; mixes use Kubelka-Munk, with lightness pulled toward
+  the plain share of each ink so that pale inks cover as well as dark ones.
+- `src/digits.js`: rounded digit skeletons and their layout (two rows on a tall window).
+
+## The hidden help
+
+Real ink never gathers into numbers. Here:
+
+1. Drops land on the strokes of the digits.
+2. The water is kept calm while they are read.
+3. A slow flow along (not toward) each stroke draws the blots into filaments.
+4. In the last 8 s any remaining pale patches take up the new ink, unevenly. It is small, but it is a fade.
+
+An inward pull toward the strokes was tried and removed: it also copies ink elsewhere and leaves flat patches.
+
+## Guessed
+
+Drop sizes, timing, current strengths, diffusion rates, the colours and the lightness/hue balance in mixing were
+all set by eye. None of it is measured from real ink, and the tank is flat: there is no depth or falling plume.
+
+## Checks
+
+```bash
+node tools/drive.mjs tools/strip.mjs   # T=10:07:57 AT=8,30,46,59.9 OUT=dir STATS=1
+node tools/drive.mjs tools/soak.mjs    # FROM=0 CYCLES=10
+node tools/drive.mjs tools/perf.mjs
+```
+
+They need Chrome and the server on port 8190.
