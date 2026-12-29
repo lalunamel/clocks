@@ -4,7 +4,8 @@ A clock made by rain, two ways. Plain ES modules and WebGL2, no dependencies, no
 
     node tools/serve.mjs 8200
 
-- http://localhost:8200 — **plate**: drops land on a tilted slab; the digits are ground that holds water.
+- http://localhost:8200 — **plate**: drops land on a window with a rainy street behind it; the digits are
+  patches of the glass that hold water.
 - http://localhost:8200/page.html — **page**: drops soak into a sheet of paper, then it dries.
 
 Controls: time, Now, Start again, Faster (4x). Nothing is saved. Address options: `?t=11:11&seed=3`.
@@ -16,6 +17,10 @@ merge, conserving volume; heavy ones run down, wandering, leaving small drops an
 of places that hold water: a drop landing there stops, creeps to the middle and grows a bead; beads that touch grow a
 neck and level out into one ridge. An overfull stroke lets a drop out, which runs away. `src/plate-render.js` turns
 the bodies into a height field and lights it as clear water (refraction, rim, bright crescent, glints, shadow).
+
+**Behind the glass** (`src/plate-scene.js`). A dusk street, painted once, soft and out of focus; each frame adds
+falling drops at three depths, splash rings on the road and shimmering lamp reflections. The water on the glass shows
+it upside down, like a small lens.
 
 **Page** (`src/paper-sim.js`, on the GPU). Each texel holds water, dissolved size, what has been left behind and a slow
 memory of damp. Water wicks only above what the fibres cling to, so a wet patch has an edge; it dries fastest there,

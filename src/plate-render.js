@@ -1,7 +1,9 @@
 // The picture of the plate. The sim's round bodies are splatted into a height field, smoothed a little (surface
-// tension rounds the joins), and lit as clear water over a painted slab: refraction, rim, caustic, glints, shadows.
+// tension rounds the joins), and lit as clear water on glass: refraction, rim, caustic, glints.
+// The glass is a window: behind it, the scene of plate-scene.js.
 // All lengths are in world units (plate 1000 high); textures have y up, the world y down.
 import { program, target, use, full, FULL } from './gl.js';
+import { BACK_FS, LIVE_FS } from './plate-scene.js';
 
 const SPLAT_VS = `
 layout(location=0) in vec4 a; layout(location=1) in vec4 b;
@@ -34,26 +36,6 @@ void main() {
   o = vec4(s, 0, 0, 1);
 }`;
 
-const NOISE = `
-float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.0), f.x), f.y); }
-float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= 0.5; } return s; }`;
-
-// what lies under the water: a honed slate with slow clouds of colour and a fine speckle, lit from the upper left
-const SLAB_FS = `${NOISE}
-in vec2 uv; out vec4 o; uniform vec2 world;
-void main() {
-  vec2 p = uv * world;
-  vec2 w = vec2(fbm(p / 340.0), fbm(p / 340.0 + 7.3));
-  float m = fbm(p / 210.0 + w * 2.2), n = fbm(p / 95.0 - w * 1.5 + 3.1);
-  vec3 c = mix(vec3(0.105, 0.135, 0.165), vec3(0.245, 0.285, 0.315), smoothstep(0.25, 0.8, m));
-  c = mix(c, vec3(0.30, 0.255, 0.225), smoothstep(0.5, 0.82, n) * 0.55);
-  c += (fbm(p / 9.0) - 0.5) * 0.05 + (noise(p / 2.2) - 0.5) * 0.028;
-  c *= 1.12 - 0.34 * length((uv - vec2(0.32, 0.72)) * vec2(world.x / world.y, 1.0)) * 0.55;
-  o = vec4(c, 1);
-}`;
-
 const TRAIL_VS = `
 layout(location=0) in vec4 a; layout(location=1) in float r; uniform vec2 world; out vec2 p; flat out vec4 s; flat out float R;
 void main() { vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1); p = mix(min(a.xy, a.zw) - r, max(a.xy, a.zw) + r, c); s = a; R = r;
@@ -75,23 +57,22 @@ void main() {
   float px = fwidth(uv.y) * world.y;                      // world units per pixel
   float wet = smoothstep(0.75, 0.75 + max(px * length(g), 0.25), h);
 
-  // the dry plate: shadow of the water (away from the light) and the darkening where it touches
-  vec2 away = vec2(0.62, -0.78) / world;
-  float sh = texture(wide, uv - away * 9.0).r, ao = texture(wide, uv).r;
+  // the dry glass: a faint mist over the view, which the water running down has wiped clearer
+  float ao = texture(wide, uv).r;
   float film = texture(trail, uv).r;
   vec2 tg = vec2(dFdx(film), dFdy(film));
   vec3 dry = texture(slab, uv - tg * 0.012).rgb;
-  dry *= 1.0 - 0.42 * smoothstep(0.0, 9.0, sh) - 0.2 * smoothstep(0.0, 6.0, ao);
-  dry *= 1.0 - 0.2 * film;                               // a damp trail is darker, with a faint sheen at its edge
+  dry = mix(dry, vec3(0.19, 0.225, 0.27), 0.13 * (1.0 - film));
+  dry *= 1.0 - 0.16 * smoothstep(0.0, 6.0, ao);
   dry += max(dot(tg, vec2(-0.6, 0.8)), 0.0) * 0.25;
   if (wet <= 0.0) { o = vec4(dry, 1); return; }
 
   vec3 n = normalize(vec3(-g * 1.15, 1.0));
   float slope = 1.0 - n.z;
-  // a lens on the plate: what is under it is seen magnified, more strongly toward the rim
-  vec2 off = n.xy * (h * 1.35 + 3.0) / world;
+  // water on a window is a strong lens: it gathers a wide piece of the scene and shows it upside down
+  vec2 off = -n.xy * (h * 3.2 + 26.0) / world;
   vec3 col = vec3(texture(slab, uv + off * 1.04).r, texture(slab, uv + off).g, texture(slab, uv + off * 0.96).b);
-  col *= 1.14;
+  col = col * 1.3 + 0.025;
   col = mix(col, col * vec3(0.82, 0.98, 1.08) + vec3(0.012, 0.03, 0.045), smoothstep(2.0, 24.0, h));   // deeper water
   // the rim turns the view far aside: dark, strongest on the side toward the light
   float toward = dot(normalize(n.xy + 1e-5), normalize(L.xy));
@@ -111,7 +92,7 @@ void main() {
 const SCALE = 0.85;           // height-field pixels per canvas pixel
 
 export function createRenderer(gl) {
-  const splat = program(gl, SPLAT_VS, SPLAT_FS), blur = program(gl, FULL, BLUR_FS), slabP = program(gl, FULL, SLAB_FS),
+  const splat = program(gl, SPLAT_VS, SPLAT_FS), blur = program(gl, FULL, BLUR_FS), backP = program(gl, FULL, BACK_FS), liveP = program(gl, FULL, LIVE_FS),
     trailP = program(gl, TRAIL_VS, TRAIL_FS), copy = program(gl, FULL, COPY_FS), shade = program(gl, FULL, SHADE_FS);
   const data = new Float32Array(8 * 12000);
   const vao = gl.createVertexArray(), vbo = gl.createBuffer();
@@ -122,22 +103,27 @@ export function createRenderer(gl) {
   for (const [i, size, at] of [[0, 4, 0], [1, 1, 16]]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, 20, at); gl.vertexAttribDivisor(i, 1); }
   const empty = gl.createVertexArray();
 
-  let T = null, world = [1600, 1000];
+  let T = null, world = [1600, 1000], time = 0;
   function resize(W, H) {
     world = [W, H];
     T && Object.values(T).flat().forEach(t => t.free());
     const w = Math.round(gl.drawingBufferWidth * SCALE), h = Math.round(gl.drawingBufferHeight * SCALE);
     const q = () => target(gl, w >> 2, h >> 2);
     T = { raw: target(gl, w, h), tmp: target(gl, w, h), hi: target(gl, w, h), w0: q(), w1: q(),
-      slab: target(gl, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA8), trail: [target(gl, w >> 1, h >> 1), target(gl, w >> 1, h >> 1)] };
+      back: target(gl, gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, gl.RGBA8), slab: target(gl, gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, gl.RGBA8),
+      trail: [target(gl, w >> 1, h >> 1), target(gl, w >> 1, h >> 1)] };
     gl.bindVertexArray(empty);
-    use(gl, slabP, T.slab, {}, { world }); full(gl);
+    use(gl, backP, T.back, {}, { world }); full(gl);
   }
 
   function clearTrails() { if (T) for (const t of T.trail) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo); gl.clear(gl.COLOR_BUFFER_BIT); } }
 
-  function draw(plate, dt) {
+  // dt: seconds of the sim since the last picture; real: seconds on the wall, which the rain outside goes by
+  function draw(plate, dt, real = dt) {
     const n = plate.shapes(data);
+    gl.bindVertexArray(empty); gl.disable(gl.BLEND);
+    time = (time + real) % 3600;
+    use(gl, liveP, T.slab, { back: T.back.tex }, { world, time }); full(gl);
     // trails: the old ones fade, the running drops lay new film
     gl.bindVertexArray(empty); gl.disable(gl.BLEND);
     const [a, b] = T.trail;

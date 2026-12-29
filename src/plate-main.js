@@ -30,7 +30,7 @@ function frame(t) {
   let n = 0;
   for (; acc >= 1 / 60 && n < 16; n++) { plate.step(1 / 60); acc -= 1 / 60; }
   if (n === 16) acc = 0;
-  R.draw(plate, dt * ui.speed);
+  R.draw(plate, dt * ui.speed, dt);
   requestAnimationFrame(frame);
 }
 window.clock = {
