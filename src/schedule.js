@@ -46,7 +46,7 @@ export function drops(lay, aspect, seed) {
   second.forEach((p, i) => add(4.0 + 4.5 * i / second.length + jit(0.3), p[0] + jit(h * 0.6), p[1] + jit(h * 0.6), h * (0.75 + rand() * 0.45), 0.8, 0.15, 0.6));
   // the two dots of the colon are small, so they get their own drops
   for (const s of lay.strokes.filter(s => s.length === 2 && Math.abs(s[1][1] - s[0][1]) < 0.002))
-    for (let k = 0; k < 5; k++) add(1 + k * 4 + jit(1), s[0][0] + jit(h * 0.4), s[0][1] + jit(h * 0.4), h * 1.25, 1.0, 0.15, 0.4);
+    for (let k = 0; k < 5; k++) add(1 + k * 4 + jit(1), s[0][0] + jit(h * 0.4), s[0][1] + jit(h * 0.4), h * 1.35, 0.9, 0.15, 0.45);
   // a few fresh drops keep the strokes alive while they are read
   const third = along(lay.strokes, h * 2.2, rand);
   third.forEach((p, i) => add(9 + 15 * i / third.length + jit(0.5), p[0] + jit(h), p[1] + jit(h), h * (0.7 + rand() * 0.45), 1.0, 0.15, 0.7));

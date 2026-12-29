@@ -68,7 +68,7 @@ function step(dt) {
     const rad = d.r * Math.sqrt(1 - (1 - a) ** 2);
     d.grow = Math.min((rad - d.rad) / Math.max(rad, 0.004) * 2 / dt, 6);   // d(area)/area per second
     d.rad = rad;
-    d.amount = 1 - Math.exp(-dt * 9);
+    d.amount = 1 - Math.exp(-dt * 40);
   }
   active = active.filter(d => d.age < d.dur);
   sim.step(dt, (now / 1000) % 3600, water(u), half, inkIx, active);
