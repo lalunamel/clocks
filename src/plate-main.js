@@ -24,12 +24,12 @@ resize();
 
 let last = performance.now(), acc = 0;
 function frame(t) {
-  const dt = Math.min(0.05, Math.max(0, (t - last) / 1000)); last = t;
+  const dt = Math.min(0.2, Math.max(0, (t - last) / 1000)); last = t;
   resize();
   acc += dt * ui.speed;
   let n = 0;
-  for (; acc >= 1 / 60 && n < 8; n++) { plate.step(1 / 60); acc -= 1 / 60; }
-  if (n === 8) acc = 0;
+  for (; acc >= 1 / 60 && n < 16; n++) { plate.step(1 / 60); acc -= 1 / 60; }
+  if (n === 16) acc = 0;
   R.draw(plate, dt * ui.speed);
   requestAnimationFrame(frame);
 }

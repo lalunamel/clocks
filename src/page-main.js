@@ -82,12 +82,12 @@ resize();
 
 let last = performance.now(), acc = 0;
 function frame(now) {
-  acc += Math.min(0.05, Math.max(0, (now - last) / 1000)) * ui.speed; last = now;
+  acc += Math.min(0.2, Math.max(0, (now - last) / 1000)) * ui.speed; last = now;
   resize();
   if (ui.live && ui.speed === 1 && Date.now() > endsAt + 5000) begin(false);
   let n = 0;
-  for (; acc >= DT && n < 8; n++) { step(); acc -= DT; }
-  if (n === 8) acc = 0;
+  for (; acc >= DT && n < 16; n++) { step(); acc -= DT; }
+  if (n === 16) acc = 0;
   R.draw(sim, rain.beads);
   requestAnimationFrame(frame);
 }
