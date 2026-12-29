@@ -4,6 +4,10 @@ A clock made of ink in water. Each minute the time is written by drops of one pi
 last one. The strokes curl and fray, the rain thickens, and by the end of the minute the tank is solid in the new
 colour. Then the next time is written on top in a contrasting one.
 
+One minute, from the first drops to the next time:
+
+![cycle](shots/cycle.png)
+
 ## Run
 
 ```bash
